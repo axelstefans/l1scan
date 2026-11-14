@@ -372,6 +372,23 @@ def test_extract_event_ids_from_text():
     assert "short" not in extracted
 
 
+def test_extract_event_ids_excludes_lowercase_sport_menu_words():
+    from scraper.flashscore_client import extract_event_ids_from_text
+
+    html = """
+    <a href="/partido/voleibol/liga-1/">Voleibol</a>
+    <a href="/partido/ciclismo/ruta/">Ciclismo</a>
+    <a href="/partido/handball/copa/">Handball</a>
+    <div id="g_1_vqw606kt"></div>
+    <div id="g_1_QPinjf7b"></div>
+    """
+    extracted = extract_event_ids_from_text(html)
+    assert extracted == ["vqw606kt", "QPinjf7b"]
+    assert "voleibol" not in extracted
+    assert "ciclismo" not in extracted
+    assert "handball" not in extracted
+
+
 @patch("curl_cffi.requests.get")
 def test_discover_tournament_matches_success(mock_get):
     mock_resp = MagicMock()

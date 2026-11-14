@@ -20,16 +20,18 @@ from .flashscore_parser import process_and_save_flashscore_stats
 
 logger = logging.getLogger(__name__)
 
-# Pattern to capture 8-character alphanumeric Flashscore event IDs from HTML / Feed / URLs
+# Pattern to capture 8-character alphanumeric Flashscore event IDs from HTML / Feed / URLs.
+# Rejects pure 8-lowercase-letter navigation/sport words (e.g. "voleibol", "ciclismo", "handball")
+# while allowing real Flashscore hashes that contain uppercase letters or digits.
 EVENT_ID_REGEX = re.compile(
-    r'(?:~AA÷|AA÷|g_1_|mid[=:]\s*["\']?|data-(?:event-id|mid)=["\']?|/(?:partido|match)/)(?!(?:voleibol|baseball|baloncesto))([a-zA-Z0-9]{8})(?![a-zA-Z0-9_])'
+    r'(?:~AA÷|AA÷|g_1_|mid[=:]\s*["\']?|data-(?:event-id|mid)=["\']?|/(?:partido|match)/)(?![a-z]{8}(?![a-zA-Z0-9_]))([a-zA-Z0-9]{8})(?![a-zA-Z0-9_])'
 )
 
 
 def extract_event_ids_from_text(text: str) -> List[str]:
     """
     Extracts Flashscore match event IDs (8-char alphanumeric) from raw HTML or feed text.
-    Deduplicates IDs while preserving original discovery order.
+    Excludes pure-lowercase menu/sport words and deduplicates IDs preserving order.
 
     Args:
         text: Raw HTML, JSON or feed text from Flashscore.
@@ -41,6 +43,8 @@ def extract_event_ids_from_text(text: str) -> List[str]:
     discovered: List[str] = []
     for match in EVENT_ID_REGEX.finditer(text):
         eid = match.group(1)
+        if not any(ch.isupper() or ch.isdigit() for ch in eid):
+            continue
         if eid not in seen:
             seen.add(eid)
             discovered.append(eid)
