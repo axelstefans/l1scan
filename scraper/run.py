@@ -24,6 +24,8 @@ from scraper.sources.transfermarkt import scrape_and_store_market_values
 from scraper.sources.spatial import scrape_and_store_spatial_events
 from scraper.sources.shotmap import scrape_and_store_shotmaps
 from scraper.sources.percentiles import compute_and_store_percentiles
+from scraper.sources.xt_aggregation import compute_and_store_xt
+from scraper.sources.xt_percentiles import compute_and_store_xt_percentiles
 from scraper.sources.heatmap import scrape_and_store_heatmaps
 from scraper.sources.match_period_stats import scrape_and_store_match_period_stats
 from scraper.sources.team_metrics import recompute_all_team_metrics, recompute_match_team_metrics
@@ -46,6 +48,7 @@ def main(argv=None):
     parser.add_argument("--spatial-only", action="store_true", help="Run only the spatial events (passes) pipeline step")
     parser.add_argument("--shotmap-only", action="store_true", help="Run only the shotmap pipeline step")
     parser.add_argument("--percentiles-only", action="store_true", help="Run only the percentiles calculation pipeline step")
+    parser.add_argument("--xt-only", action="store_true", help="Run only the Expected Threat (xT) calculation pipeline step")
     parser.add_argument("--heatmaps-only", action="store_true", help="Run only the heatmaps pipeline step")
     parser.add_argument("--period-stats-only", action="store_true", help="Run only the match period stats pipeline step")
     parser.add_argument("--team-metrics-only", action="store_true", help="Run only the team match metrics calculation pipeline step")
@@ -129,6 +132,10 @@ def main(argv=None):
 
     if args.percentiles_only or args.full:
         compute_and_store_percentiles(conn)
+
+    if args.xt_only or args.full:
+        compute_and_store_xt(conn)
+        compute_and_store_xt_percentiles(conn)
 
     if args.heatmaps_only or args.full:
         scrape_and_store_heatmaps(conn, api_client)

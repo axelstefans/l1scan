@@ -75,6 +75,14 @@ def backfill_xg(conn: sqlite3.Connection, force_all: bool = True) -> None:
     compute_and_store_percentiles(conn)
     compute_and_store_role_percentiles(conn)
 
+    # 6. Recompute Expected Threat (xT) model, aggregations, and percentiles
+    from scraper.sources.xt_aggregation import compute_and_store_xt
+    from scraper.sources.xt_percentiles import compute_and_store_xt_percentiles
+
+    logger.info("Recomputing Expected Threat (xT) model and percentiles...")
+    compute_and_store_xt(conn)
+    compute_and_store_xt_percentiles(conn)
+
     logger.info("Unified xG backfill complete.")
 
 
