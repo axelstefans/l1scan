@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { 
   Loader2, AlertCircle, RefreshCw, ArrowLeftRight,
-  Square, LayoutGrid, Compass, BarChart3, Target, ShieldAlert,
+  Square, LayoutGrid, Compass, BarChart3, Target, ShieldAlert, Flame,
   ArrowDownWideNarrow, ArrowUpNarrowWide
 } from 'lucide-react';
 import { useTeamMetrics } from '../hooks/useTeam';
@@ -9,6 +9,7 @@ import TeamScatterPlot from '../components/TeamScatterPlot';
 import TeamBarRanking from '../components/analytics/TeamBarRanking';
 import TeamShotZones, { ShotPerspective, ShotDisplayMode } from '../components/analytics/TeamShotZones';
 import RefereeMonitor from '../components/referees/RefereeMonitor';
+import ExpectedThreatTab from '../components/analytics/xt/ExpectedThreatTab';
 import { 
   Team34MetricKey, 
   METRIC_CATALOG, 
@@ -19,7 +20,7 @@ import { getTeamTricode } from '../utils/teams';
 
 type TournamentFilter = 'all' | 'Apertura' | 'Clausura';
 type ViewMode = 'single' | 'multi';
-type ActiveChart = 'scatter' | 'bar_ranking' | 'shot_zones' | 'referees';
+type ActiveChart = 'scatter' | 'bar_ranking' | 'shot_zones' | 'referees' | 'xt';
 type ReferenceLineMode = 'median' | 'mean';
 type SortOrder = 'desc' | 'asc';
 
@@ -214,13 +215,26 @@ export const TeamLeagueAnalytics: React.FC = () => {
               <ShieldAlert className="w-3.5 h-3.5" />
               <span>4. Monitor Arbitral</span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveChart('xt')}
+              className={`inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-semibold border transition-all ${
+                activeChart === 'xt'
+                  ? 'bg-navy text-white border-navy shadow-xs'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              <Flame className="w-3.5 h-3.5" />
+              <span>5. Expected Threat (xT)</span>
+            </button>
           </div>
         )}
 
         {/* =================================================================== */}
         {/* 3. DYNAMIC CONTROL BAR BASED ON ACTIVE CHART (Single View Only)     */}
         {/* =================================================================== */}
-        {viewMode === 'single' && activeChart !== 'referees' && (
+        {viewMode === 'single' && activeChart !== 'referees' && activeChart !== 'xt' && (
           <div className="bg-white border border-slate-200/80 rounded-xl px-4 py-3 shadow-xs space-y-2.5">
             {/* Case A: SCATTER PLOT CONTROLS */}
             {activeChart === 'scatter' && (
@@ -648,6 +662,11 @@ export const TeamLeagueAnalytics: React.FC = () => {
               {/* Option 4: Monitor Arbitral */}
               {activeChart === 'referees' && (
                 <RefereeMonitor tournament={tournament} />
+              )}
+
+              {/* Option 5: Expected Threat (xT) */}
+              {activeChart === 'xt' && (
+                <ExpectedThreatTab teams={teams} tournament={tournament} />
               )}
             </>
           ) : (

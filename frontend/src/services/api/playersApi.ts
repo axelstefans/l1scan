@@ -87,6 +87,22 @@ export interface PlayerSeasonStats {
   cohort_role_group?: string | null;
   cohort_size?: number | null;
   low_confidence_metrics?: string[];
+  xt_pass_pos?: number | null;
+  xt_pass_net?: number | null;
+  xt_pass_loss_origin?: number | null;
+  xt_carry_pos?: number | null;
+  xt_carry_net?: number | null;
+  xt_total_pos?: number | null;
+  xt_total_net?: number | null;
+  xt_total_pos_p90?: number | null;
+  xt_pass_pos_p90?: number | null;
+  xt_carry_pos_p90?: number | null;
+  xt_total_net_p90?: number | null;
+  prog_xt_passes?: number | null;
+  prog_xt_carries?: number | null;
+  xt_total_pos_pct?: number | null;
+  xt_pass_pos_pct?: number | null;
+  xt_carry_pos_pct?: number | null;
 }
 
 export interface PlayerMatchStats {
@@ -214,6 +230,40 @@ export interface SimilarPlayer {
   age?: number | null;
 }
 
+export interface PlayerXtZoneCell {
+  col_idx: number;
+  row_idx: number;
+  x_min: number;
+  x_max: number;
+  y_min: number;
+  y_max: number;
+  grid_xt_value: number;
+  xt_pass_pos: number;
+  xt_carry_pos: number;
+  xt_total_pos: number;
+  xt_total_net: number;
+  actions_count: number;
+}
+
+export interface PlayerXtZonesResponse {
+  player_id: number;
+  season_id: number;
+  model_version: string;
+  minutes_played: number;
+  xt_total_pos: number;
+  xt_pass_pos: number;
+  xt_carry_pos: number;
+  xt_total_net: number;
+  xt_total_pos_p90: number;
+  xt_pass_pos_p90: number;
+  xt_carry_pos_p90: number;
+  xt_total_net_p90: number;
+  xt_pass_loss_origin: number;
+  prog_xt_passes: number;
+  prog_xt_carries: number;
+  cells: PlayerXtZoneCell[];
+}
+
 export const playersApi = {
   search: async (query: string): Promise<PlayerSearchResult[]> => {
     const response = await apiClient.get(`/players/search?q=${query}`);
@@ -257,6 +307,13 @@ export const playersApi = {
     if (percentileBasis) {
       url += `&percentile_basis=${percentileBasis}`;
     }
+    const response = await apiClient.get(url);
+    return response.data;
+  },
+  getXtZones: async (playerId: number, matchId?: number): Promise<PlayerXtZonesResponse> => {
+    const url = matchId
+      ? `/players/${playerId}/xt-zones?match_id=${matchId}`
+      : `/players/${playerId}/xt-zones`;
     const response = await apiClient.get(url);
     return response.data;
   },

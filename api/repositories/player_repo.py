@@ -4,6 +4,7 @@ from datetime import datetime, date
 import numpy as np
 import pandas as pd
 import joblib
+from scraper.sources.xt_model import MODEL_VERSION, compute_p90, coord_to_cell, is_corner_g1
 from ..core.roles import get_cohort_role_group
 
 # Cargar el modelo xG globalmente al iniciar el repositorio
@@ -109,6 +110,10 @@ def get_player_season_stats(
                 pss.*,
                 psrp.role_group as psrp_role_group,
                 psrp.cohort_size as psrp_cohort_size,
+                psx.xt_pass_pos, psx.xt_pass_net, psx.xt_pass_loss_origin,
+                psx.xt_carry_pos, psx.xt_carry_net, psx.xt_total_pos, psx.xt_total_net,
+                psx.xt_total_pos_p90, psx.xt_pass_pos_p90, psx.xt_carry_pos_p90, psx.xt_total_net_p90,
+                psx.prog_xt_passes, psx.prog_xt_carries,
                 COALESCE(psrp.goals_pct, psp.goals_pct) as goals_pct,
                 COALESCE(psrp.assists_pct, psp.assists_pct) as assists_pct,
                 COALESCE(psrp.key_passes_pct, psp.key_passes_pct) as key_passes_pct,
@@ -125,8 +130,14 @@ def get_player_season_stats(
                 COALESCE(psrp.accurate_final_third_passes_pct, psp.accurate_final_third_passes_pct) as accurate_final_third_passes_pct,
                 COALESCE(psrp.clearances_pct, psp.clearances_pct) as clearances_pct,
                 COALESCE(psrp.shots_on_target_pct, psp.shots_on_target_pct) as shots_on_target_pct,
-                COALESCE(psrp.aerial_duels_won_pct, psp.aerial_duels_won_pct) as aerial_duels_won_pct
+                COALESCE(psrp.aerial_duels_won_pct, psp.aerial_duels_won_pct) as aerial_duels_won_pct,
+                COALESCE(psrp.xt_total_pos_pct, psp.xt_total_pos_pct) as xt_total_pos_pct,
+                COALESCE(psrp.xt_pass_pos_pct, psp.xt_pass_pos_pct) as xt_pass_pos_pct,
+                COALESCE(psrp.xt_carry_pos_pct, psp.xt_carry_pos_pct) as xt_carry_pos_pct
             FROM player_season_stats pss
+            LEFT JOIN player_season_xt psx
+                   ON pss.player_id = psx.player_id
+                  AND psx.season_id = (SELECT MAX(season_id) FROM matches)
             LEFT JOIN player_season_role_percentiles psrp ON pss.player_id = psrp.player_id
             LEFT JOIN player_season_percentiles psp ON pss.player_id = psp.player_id
             WHERE pss.player_id = ?
@@ -135,13 +146,21 @@ def get_player_season_stats(
         query = """
             SELECT 
                 pss.*,
+                psx.xt_pass_pos, psx.xt_pass_net, psx.xt_pass_loss_origin,
+                psx.xt_carry_pos, psx.xt_carry_net, psx.xt_total_pos, psx.xt_total_net,
+                psx.xt_total_pos_p90, psx.xt_pass_pos_p90, psx.xt_carry_pos_p90, psx.xt_total_net_p90,
+                psx.prog_xt_passes, psx.prog_xt_carries,
                 psp.goals_pct, psp.assists_pct, psp.key_passes_pct, psp.successful_dribbles_pct,
                 psp.tackles_pct, psp.interceptions_pct, psp.rating_pct, psp.minutes_played_pct,
                 psp.accurate_passes_percentage_pct, psp.ground_duels_won_percentage_pct,
                 psp.saves_pct, psp.clean_sheets_pct,
                 psp.expected_goals_pct, psp.accurate_final_third_passes_pct, psp.clearances_pct,
-                psp.shots_on_target_pct, psp.aerial_duels_won_pct
+                psp.shots_on_target_pct, psp.aerial_duels_won_pct,
+                psp.xt_total_pos_pct, psp.xt_pass_pos_pct, psp.xt_carry_pos_pct
             FROM player_season_stats pss
+            LEFT JOIN player_season_xt psx
+                   ON pss.player_id = psx.player_id
+                  AND psx.season_id = (SELECT MAX(season_id) FROM matches)
             LEFT JOIN player_season_percentiles psp ON pss.player_id = psp.player_id
             WHERE pss.player_id = ?
         """
@@ -597,3 +616,182 @@ def get_similar_players(
 
     results.sort(key=lambda x: x["similarity_pct"], reverse=True)
     return results[:limit]
+
+
+def get_player_xt_zones(
+    db: sqlite3.Connection,
+    player_id: int,
+    match_id: Optional[int] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Fetch precalculated Markovian xT grid and aggregate origin-cell xT breakdown
+    for a player (full season or scoped to a single match_id).
+    """
+    exists_row = db.execute(
+        """
+        SELECT 1 FROM players WHERE player_id = ?
+        UNION ALL
+        SELECT 1 FROM player_season_xt WHERE player_id = ?
+        LIMIT 1
+        """,
+        (player_id, player_id),
+    ).fetchone()
+    if not exists_row:
+        return None
+
+    season_row = db.execute(
+        "SELECT MAX(season_id) AS max_season FROM xt_grid_cells WHERE model_version = ?",
+        (MODEL_VERSION,),
+    ).fetchone()
+    if not season_row or season_row["max_season"] is None:
+        return None
+    season_id = int(season_row["max_season"])
+
+    grid_rows = db.execute(
+        """
+        SELECT col_idx, row_idx, x_min, x_max, y_min, y_max, xt_value
+        FROM xt_grid_cells
+        WHERE season_id = ? AND model_version = ?
+        ORDER BY col_idx ASC, row_idx ASC
+        """,
+        (season_id, MODEL_VERSION),
+    ).fetchall()
+    if not grid_rows:
+        return None
+
+    grid_xt: Dict[tuple, float] = {}
+    cells_map: Dict[tuple, Dict[str, Any]] = {}
+    for r in grid_rows:
+        key = (int(r["col_idx"]), int(r["row_idx"]))
+        xt_val = float(r["xt_value"])
+        grid_xt[key] = xt_val
+        cells_map[key] = {
+            "col_idx": key[0],
+            "row_idx": key[1],
+            "x_min": float(r["x_min"]),
+            "x_max": float(r["x_max"]),
+            "y_min": float(r["y_min"]),
+            "y_max": float(r["y_max"]),
+            "grid_xt_value": xt_val,
+            "xt_pass_pos": 0.0,
+            "xt_carry_pos": 0.0,
+            "xt_total_pos": 0.0,
+            "xt_total_net": 0.0,
+            "actions_count": 0,
+        }
+
+    scope_sql = "m.season_id = ? AND m.status = 'played'"
+    scope_params: List[Any] = [player_id, season_id]
+    if match_id is not None:
+        scope_sql += " AND m.match_id = ?"
+        scope_params.append(match_id)
+
+    mins_row = db.execute(
+        f"""
+        SELECT COALESCE(SUM(pms.minutes_played), 0) AS mins
+        FROM player_match_stats pms
+        JOIN matches m ON pms.match_id = m.match_id
+        WHERE pms.player_id = ?
+          AND {scope_sql}
+          AND COALESCE(pms.minutes_played, 0) > 0
+          AND EXISTS (SELECT 1 FROM player_passes sp WHERE sp.match_id = m.match_id)
+        """,
+        tuple(scope_params),
+    ).fetchone()
+    minutes_played = int(mins_row["mins"] or 0) if mins_row else 0
+
+    pass_rows = db.execute(
+        f"""
+        SELECT pp.x_start, pp.y_start, pp.x_end, pp.y_end, pp.is_successful
+        FROM player_passes pp
+        JOIN matches m ON pp.match_id = m.match_id
+        JOIN player_match_stats pms ON pp.match_id = pms.match_id AND pp.player_id = pms.player_id
+        WHERE pp.player_id = ?
+          AND {scope_sql}
+          AND COALESCE(pms.minutes_played, 0) > 0
+          AND pp.x_start IS NOT NULL AND pp.y_start IS NOT NULL
+        """,
+        tuple(scope_params),
+    ).fetchall()
+
+    carry_rows = db.execute(
+        f"""
+        SELECT DISTINCT pbc.match_id, pbc.player_id, pbc.x_start, pbc.y_start, pbc.x_end, pbc.y_end
+        FROM player_ball_carries pbc
+        JOIN matches m ON pbc.match_id = m.match_id
+        JOIN player_match_stats pms ON pbc.match_id = pms.match_id AND pbc.player_id = pms.player_id
+        WHERE pbc.player_id = ?
+          AND {scope_sql}
+          AND COALESCE(pms.minutes_played, 0) > 0
+          AND EXISTS (SELECT 1 FROM player_passes sp WHERE sp.match_id = m.match_id)
+          AND pbc.x_start IS NOT NULL AND pbc.y_start IS NOT NULL
+          AND pbc.x_end IS NOT NULL AND pbc.y_end IS NOT NULL
+        """,
+        tuple(scope_params),
+    ).fetchall()
+
+    xt_pass_pos = xt_pass_net = xt_pass_loss_origin = 0.0
+    xt_carry_pos = xt_carry_net = 0.0
+    prog_xt_passes = prog_xt_carries = 0
+
+    for pr in pass_rows:
+        xs, ys = float(pr["x_start"]), float(pr["y_start"])
+        if is_corner_g1(xs, ys):
+            continue
+        origin = coord_to_cell(xs, ys)
+        xt_start = grid_xt[origin]
+        if pr["is_successful"] and pr["x_end"] is not None and pr["y_end"] is not None:
+            dest = coord_to_cell(float(pr["x_end"]), float(pr["y_end"]))
+            delta = grid_xt[dest] - xt_start
+            pos_delta = max(0.0, delta)
+            xt_pass_pos += pos_delta
+            xt_pass_net += delta
+            if delta > 0.0:
+                prog_xt_passes += 1
+            cell = cells_map[origin]
+            cell["xt_pass_pos"] += pos_delta
+            cell["xt_total_pos"] += pos_delta
+            cell["xt_total_net"] += delta
+            cell["actions_count"] += 1
+        elif not pr["is_successful"]:
+            xt_pass_loss_origin += xt_start
+
+    for cr in carry_rows:
+        xs, ys = float(cr["x_start"]), float(cr["y_start"])
+        if is_corner_g1(xs, ys):
+            continue
+        origin = coord_to_cell(xs, ys)
+        dest = coord_to_cell(float(cr["x_end"]), float(cr["y_end"]))
+        delta = grid_xt[dest] - grid_xt[origin]
+        pos_delta = max(0.0, delta)
+        xt_carry_pos += pos_delta
+        xt_carry_net += delta
+        if delta > 0.0:
+            prog_xt_carries += 1
+        cell = cells_map[origin]
+        cell["xt_carry_pos"] += pos_delta
+        cell["xt_total_pos"] += pos_delta
+        cell["xt_total_net"] += delta
+        cell["actions_count"] += 1
+
+    xt_total_pos = xt_pass_pos + xt_carry_pos
+    xt_total_net = xt_pass_net + xt_carry_net
+
+    return {
+        "player_id": player_id,
+        "season_id": season_id,
+        "model_version": MODEL_VERSION,
+        "minutes_played": minutes_played,
+        "xt_total_pos": xt_total_pos,
+        "xt_pass_pos": xt_pass_pos,
+        "xt_carry_pos": xt_carry_pos,
+        "xt_total_net": xt_total_net,
+        "xt_total_pos_p90": compute_p90(xt_total_pos, minutes_played),
+        "xt_pass_pos_p90": compute_p90(xt_pass_pos, minutes_played),
+        "xt_carry_pos_p90": compute_p90(xt_carry_pos, minutes_played),
+        "xt_total_net_p90": compute_p90(xt_total_net, minutes_played),
+        "xt_pass_loss_origin": xt_pass_loss_origin,
+        "prog_xt_passes": prog_xt_passes,
+        "prog_xt_carries": prog_xt_carries,
+        "cells": [cells_map[k] for k in sorted(cells_map.keys())],
+    }

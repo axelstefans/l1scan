@@ -76,6 +76,14 @@ export interface TeamMetricEntry {
   set_piece_xg_per_match?: number;
   progressive_passes_p90?: number;
   final_third_passes_p90?: number;
+  xt_pass_pos?: number | null;
+  xt_carry_pos?: number | null;
+  xt_total_pos?: number | null;
+  xt_total_net?: number | null;
+  xt_against_pos?: number | null;
+  xt_against_net?: number | null;
+  xt_total_pos_pg?: number | null;
+  xt_against_pos_pg?: number | null;
 }
 
 export interface TeamMatchItem {

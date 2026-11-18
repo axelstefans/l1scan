@@ -79,6 +79,10 @@ PERCENTAGE_STATS = {
 DIRECT_STATS = {
     "rating": "ROUND(pss.rating, 2)",
     "minutes_played": "pss.minutes_played",
+    "xt_total_pos_p90": "ROUND(psx.xt_total_pos_p90, 3)",
+    "xt_pass_pos_p90": "ROUND(psx.xt_pass_pos_p90, 3)",
+    "xt_carry_pos_p90": "ROUND(psx.xt_carry_pos_p90, 3)",
+    "xt_total_net_p90": "ROUND(psx.xt_total_net_p90, 3)",
 }
 
 # Strict whitelist of allowed fields to sort by to prevent SQL injection
@@ -174,6 +178,9 @@ def get_player_rankings(
             {val_expr} as value
         FROM player_season_stats pss
         JOIN players p ON pss.player_id = p.player_id
+        LEFT JOIN player_season_xt psx
+               ON pss.player_id = psx.player_id
+              AND psx.season_id = (SELECT MAX(season_id) FROM matches)
         LEFT JOIN player_role_groups prg ON p.player_id = prg.player_id
         LEFT JOIN teams t ON p.team_id = t.team_id
         WHERE {where_sql}

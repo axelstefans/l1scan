@@ -263,7 +263,25 @@ def get_team_metrics(
             -- Compatibility metrics
             ROUND(COALESCE(SUM(tmm.xg_for), 0.0) / NULLIF(COUNT(tmm.match_id), 0), 2) as xg_per_match,
             ROUND(COALESCE(SUM(tmm.xg_against), 0.0) / NULLIF(COUNT(tmm.match_id), 0), 2) as xga_per_match,
-            ROUND(CAST(COALESCE(SUM(tmm.shots_for), 0) AS FLOAT) / NULLIF(SUM(tmm.goals_for), 0), 2) as conversion_ratio
+            ROUND(CAST(COALESCE(SUM(tmm.shots_for), 0) AS FLOAT) / NULLIF(SUM(tmm.goals_for), 0), 2) as conversion_ratio,
+
+            -- Expected Threat (xT v1.0-xt)
+            ROUND(COALESCE(SUM(tmm.xt_pass_pos), 0.0), 3) as xt_pass_pos,
+            ROUND(COALESCE(SUM(tmm.xt_carry_pos), 0.0), 3) as xt_carry_pos,
+            ROUND(COALESCE(SUM(tmm.xt_total_pos), 0.0), 3) as xt_total_pos,
+            ROUND(COALESCE(SUM(tmm.xt_total_net), 0.0), 3) as xt_total_net,
+            ROUND(COALESCE(SUM(tmm.xt_against_pos), 0.0), 3) as xt_against_pos,
+            ROUND(COALESCE(SUM(tmm.xt_against_net), 0.0), 3) as xt_against_net,
+            ROUND(
+                COALESCE(SUM(tmm.xt_total_pos), 0.0) /
+                NULLIF(SUM(CASE WHEN tmm.xt_total_pos > 0 OR tmm.xt_against_pos > 0 THEN 1 ELSE 0 END), 0),
+                3
+            ) as xt_total_pos_pg,
+            ROUND(
+                COALESCE(SUM(tmm.xt_against_pos), 0.0) /
+                NULLIF(SUM(CASE WHEN tmm.xt_total_pos > 0 OR tmm.xt_against_pos > 0 THEN 1 ELSE 0 END), 0),
+                3
+            ) as xt_against_pos_pg
 
         FROM teams t
         JOIN team_match_metrics tmm ON t.team_id = tmm.team_id

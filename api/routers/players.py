@@ -3,7 +3,15 @@ from typing import List, Dict, Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 
 from ..core.database import get_db
-from ..schemas.player import PlayerProfile, PlayerSeasonStats, PlayerMatchStats, PlayerSearchResult, PlayerPass, SimilarPlayer
+from ..schemas.player import (
+    PlayerProfile,
+    PlayerSeasonStats,
+    PlayerMatchStats,
+    PlayerSearchResult,
+    PlayerPass,
+    SimilarPlayer,
+    PlayerXtZonesResponse,
+)
 from ..repositories import player_repo
 
 router = APIRouter(prefix="/players", tags=["Players"])
@@ -75,6 +83,18 @@ def get_player_passes(player_id: int, match_id: Optional[int] = None, db: sqlite
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Player not found")
         
     return player_repo.get_player_passes(db, player_id, match_id)
+
+@router.get("/{player_id}/xt-zones", response_model=PlayerXtZonesResponse)
+def get_player_xt_zones(
+    player_id: int,
+    match_id: Optional[int] = Query(None, description="Optional match ID filter"),
+    db: sqlite3.Connection = Depends(get_db),
+):
+    """Get precalculated Markovian xT season summary and 12x8 origin-cell breakdown."""
+    zones = player_repo.get_player_xt_zones(db, player_id, match_id=match_id)
+    if not zones:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Player not found")
+    return zones
 
 @router.get("/{player_id}/defending", response_model=Dict[str, List[Dict[str, Any]]])
 def get_player_defending(

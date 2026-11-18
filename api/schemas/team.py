@@ -96,6 +96,16 @@ class TeamMetricEntry(BaseModel):
     progressive_passes_p90: Optional[float] = None
     final_third_passes_p90: Optional[float] = None
 
+    # Expected Threat (xT v1.0-xt)
+    xt_pass_pos: Optional[float] = None
+    xt_carry_pos: Optional[float] = None
+    xt_total_pos: Optional[float] = None
+    xt_total_net: Optional[float] = None
+    xt_against_pos: Optional[float] = None
+    xt_against_net: Optional[float] = None
+    xt_total_pos_pg: Optional[float] = None
+    xt_against_pos_pg: Optional[float] = None
+
 class ShotZoneCell(BaseModel):
     zone_id: int
     row: int

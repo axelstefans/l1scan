@@ -95,6 +95,58 @@ class PlayerSeasonStats(BaseModel):
     cohort_size: Optional[int] = None
     low_confidence_metrics: List[str] = []
 
+    # --- EXPECTED THREAT (xT v1.0-xt) ---
+    xt_pass_pos: Optional[float] = None
+    xt_pass_net: Optional[float] = None
+    xt_pass_loss_origin: Optional[float] = None
+    xt_carry_pos: Optional[float] = None
+    xt_carry_net: Optional[float] = None
+    xt_total_pos: Optional[float] = None
+    xt_total_net: Optional[float] = None
+    xt_total_pos_p90: Optional[float] = None
+    xt_pass_pos_p90: Optional[float] = None
+    xt_carry_pos_p90: Optional[float] = None
+    xt_total_net_p90: Optional[float] = None
+    prog_xt_passes: Optional[int] = None
+    prog_xt_carries: Optional[int] = None
+    xt_total_pos_pct: Optional[float] = None
+    xt_pass_pos_pct: Optional[float] = None
+    xt_carry_pos_pct: Optional[float] = None
+
+
+class PlayerXtZoneCell(BaseModel):
+    col_idx: int
+    row_idx: int
+    x_min: float
+    x_max: float
+    y_min: float
+    y_max: float
+    grid_xt_value: float
+    xt_pass_pos: float
+    xt_carry_pos: float
+    xt_total_pos: float
+    xt_total_net: float
+    actions_count: int
+
+
+class PlayerXtZonesResponse(BaseModel):
+    player_id: int
+    season_id: int
+    model_version: str
+    minutes_played: int
+    xt_total_pos: float
+    xt_pass_pos: float
+    xt_carry_pos: float
+    xt_total_net: float
+    xt_total_pos_p90: float
+    xt_pass_pos_p90: float
+    xt_carry_pos_p90: float
+    xt_total_net_p90: float
+    xt_pass_loss_origin: float
+    prog_xt_passes: int
+    prog_xt_carries: int
+    cells: List[PlayerXtZoneCell]
+
 class PlayerMatchStats(BaseModel):
     match_id: int
     match_date: str
