@@ -7,9 +7,8 @@ PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-from api.core.roles import init_roles_schema
+from api.core.roles import init_roles_schema, refresh_player_role_groups
 from scraper.db import get_connection, run_migrations
-from scraper.sources.percentiles import compute_and_store_percentiles
 from scraper.sources.role_percentiles import (
     EXPECTED_ROLE_QUALITY_METRICS,
     compute_and_store_role_percentiles,
@@ -25,8 +24,8 @@ MIGRATIONS_DIR = os.path.abspath(
 
 @pytest.fixture
 def migrated_db(tmp_path):
-    """Creates a clean temporary SQLite database with migrations 001..026 applied."""
-    db_file = tmp_path / "test_roles_026.db"
+    """Creates a clean temporary SQLite database with migrations 001..027 applied."""
+    db_file = tmp_path / "test_roles_027.db"
     conn = get_connection(str(db_file))
     conn.row_factory = sqlite3.Row
     run_migrations(conn, MIGRATIONS_DIR)
@@ -90,11 +89,14 @@ def _seed_passes(conn: sqlite3.Connection, player_id: int, y_values: list[float]
         )
 
 
-def test_1_migration_026_applies_cleanly(migrated_db):
-    """1. La migración 026 aplica limpiamente (schema_version = 26)."""
+def test_1_migrations_026_and_027_apply_cleanly(migrated_db):
+    """1. Las migraciones 026 y 027 aplican limpiamente (schema_version = 27)."""
     row = migrated_db.execute("SELECT MAX(version) AS max_v FROM schema_version").fetchone()
+    v26 = migrated_db.execute("SELECT version FROM schema_version WHERE version = 26").fetchone()
+    v27 = migrated_db.execute("SELECT version FROM schema_version WHERE version = 27").fetchone()
     assert row is not None
-    assert row["max_v"] == 26
+    assert row["max_v"] == 27
+    assert v26 is not None and v27 is not None
 
 
 def test_2_position_role_map_uniqueness_and_no_double_counting(migrated_db):
@@ -117,6 +119,7 @@ def test_2_position_role_map_uniqueness_and_no_double_counting(migrated_db):
     _seed_match_stat(migrated_db, 101, 1001, 200, "ST", 0, "starting_xi")
     _seed_match_stat(migrated_db, 101, 1002, 90, "F", 1, "fallback")
     migrated_db.commit()
+    refresh_player_role_groups(migrated_db)
 
     prg = migrated_db.execute(
         "SELECT role_group, classified_minutes FROM player_role_groups WHERE player_id = 101"
@@ -127,7 +130,6 @@ def test_2_position_role_map_uniqueness_and_no_double_counting(migrated_db):
 
 def test_3_sub_incident_inheritance_direct_chained_and_idempotency(migrated_db):
     """3. Reparación: directa, en cadena de 2 niveles y cadena desde titular genérico (no se repara). 2a corrida = 0."""
-    # Cadena 2 niveles desde titular específico: Starter 201 (CAM) -> Sub 202 (M, fallback) -> Sub 203 (F, fallback)
     _seed_player(migrated_db, 201, "Midfielder")
     _seed_player(migrated_db, 202, "Midfielder")
     _seed_player(migrated_db, 203, "Forward")
@@ -142,7 +144,6 @@ def test_3_sub_incident_inheritance_direct_chained_and_idempotency(migrated_db):
         """
     )
 
-    # Cadena desde titular genérico: Starter 204 (F, fallback) -> Sub 205 (F, fallback) -> Sub 206 (M, fallback)
     _seed_player(migrated_db, 204, "Forward")
     _seed_player(migrated_db, 205, "Forward")
     _seed_player(migrated_db, 206, "Midfielder")
@@ -171,7 +172,6 @@ def test_3_sub_incident_inheritance_direct_chained_and_idempotency(migrated_db):
     assert (r202["position"], r202["position_source"], r202["replaced_player_id"]) == ("CAM", "sub_incident", 201)
     assert (r203["position"], r203["position_source"], r203["replaced_player_id"]) == ("CAM", "sub_incident", 202)
 
-    # Los que partieron de titular genérico siguen en fallback
     for pid_gen, orig_pos in [(205, "F"), (206, "M")]:
         row_g = migrated_db.execute(
             "SELECT position, position_source, replaced_player_id FROM player_match_stats WHERE player_id = ?",
@@ -179,7 +179,6 @@ def test_3_sub_incident_inheritance_direct_chained_and_idempotency(migrated_db):
         ).fetchone()
         assert (row_g["position"], row_g["position_source"], row_g["replaced_player_id"]) == (orig_pos, "fallback", None)
 
-    # Segunda ejecución actualiza 0 filas
     repaired_second = repair_sub_incidents(cur, passes=3)
     assert repaired_second == 0
 
@@ -189,11 +188,11 @@ def test_4_unlock_position_group(migrated_db):
     _seed_player(migrated_db, 301, "Midfielder", "M")
     _seed_match_stat(migrated_db, 301, 1001, 500, "RB", 0, "starting_xi")
 
-    # Defender con 250 min de RM y 100 min de RB
     _seed_player(migrated_db, 302, "Defender", "D")
     _seed_match_stat(migrated_db, 302, 1001, 250, "RM", 0, "starting_xi")
     _seed_match_stat(migrated_db, 302, 1002, 100, "RB", 0, "starting_xi")
     migrated_db.commit()
+    refresh_player_role_groups(migrated_db)
 
     r301 = migrated_db.execute(
         "SELECT role_group, classified_minutes FROM player_role_groups WHERE player_id = 301"
@@ -209,22 +208,20 @@ def test_4_unlock_position_group(migrated_db):
 
 
 def test_5_r1_50_spatial_disambiguation_for_lam_ram(migrated_db):
-    """5. R1_50: LAM con pf=65% -> Winger; LAM con pf=35% y ay=20 -> Attacking Mid; <15 eventos -> Winger."""
-    # Jugador 401: LAM 200 min, 20 eventos con 13 en banda (pf = 13/20 = 65%) -> Winger
+    """5. R1_50: LAM con pf=65% -> Winger; LAM con pf=35% y ay=19 -> Attacking Mid; <15 eventos -> Winger."""
     _seed_player(migrated_db, 401, "Midfielder")
     _seed_match_stat(migrated_db, 401, 1001, 200, "LAM", 0, "starting_xi")
     _seed_passes(migrated_db, 401, [10.0] * 13 + [50.0] * 7)
 
-    # Jugador 402: LAM 200 min, 20 eventos con 7 en banda (pf = 35%, y=18 -> |y-50|=32) y 13 en y=39.23 (|y-50|=10.77) -> ay = 20.0 -> Attacking Mid
     _seed_player(migrated_db, 402, "Midfielder")
     _seed_match_stat(migrated_db, 402, 1001, 200, "LAM", 0, "starting_xi")
-    _seed_passes(migrated_db, 402, [18.0] * 7 + [38.0] * 13)  # pf=0.35, ay=(7*32 + 13*12)/20 = 19.0 < 27.5
+    _seed_passes(migrated_db, 402, [18.0] * 7 + [38.0] * 13)
 
-    # Jugador 403: LAM 200 min, solo 10 eventos (< 15) todos centrales (y=50) -> Winger por muestra < 15
     _seed_player(migrated_db, 403, "Midfielder")
     _seed_match_stat(migrated_db, 403, 1001, 200, "LAM", 0, "starting_xi")
     _seed_passes(migrated_db, 403, [50.0] * 10)
     migrated_db.commit()
+    refresh_player_role_groups(migrated_db)
 
     r401 = migrated_db.execute("SELECT role_group FROM player_role_groups WHERE player_id = 401").fetchone()
     r402 = migrated_db.execute("SELECT role_group FROM player_role_groups WHERE player_id = 402").fetchone()
@@ -245,6 +242,7 @@ def test_6_threshold_180_classified_minutes_without_level_2(migrated_db):
     _seed_match_stat(migrated_db, 502, 1001, 180, "ST", 0, "starting_xi")
     _seed_match_stat(migrated_db, 502, 1002, 350, "F", 0, "fallback")
     migrated_db.commit()
+    refresh_player_role_groups(migrated_db)
 
     r501 = migrated_db.execute(
         "SELECT role_group, classified_minutes FROM player_role_groups WHERE player_id = 501"
@@ -259,8 +257,8 @@ def test_6_threshold_180_classified_minutes_without_level_2(migrated_db):
     assert r502["role_group"] == "Striker"
 
 
-def test_7_equivalence_between_migration_026_and_init_roles_schema(migrated_db):
-    """7. Equivalencia: tras la migración y tras init_roles_schema, player_role_groups devuelve resultados idénticos."""
+def test_7_equivalence_between_migration_027_and_init_roles_schema(migrated_db):
+    """7. Equivalencia e idempotencia: tras migración 027 y tras init_roles_schema (x2), resultados idénticos."""
     _seed_player(migrated_db, 601, "Midfielder")
     _seed_match_stat(migrated_db, 601, 1001, 300, "LAM", 0, "starting_xi")
     _seed_passes(migrated_db, 601, [50.0] * 20)
@@ -268,24 +266,35 @@ def test_7_equivalence_between_migration_026_and_init_roles_schema(migrated_db):
     _seed_player(migrated_db, 602, "Midfielder")
     _seed_match_stat(migrated_db, 602, 1001, 300, "RB", 0, "starting_xi")
     migrated_db.commit()
+    refresh_player_role_groups(migrated_db)
 
     before_map = [
         dict(r) for r in migrated_db.execute("SELECT * FROM position_role_map ORDER BY code").fetchall()
     ]
-    before_view = [
+    before_table = [
         dict(r) for r in migrated_db.execute("SELECT * FROM player_role_groups ORDER BY player_id").fetchall()
     ]
+    before_view = [
+        dict(r) for r in migrated_db.execute("SELECT * FROM player_role_groups_v ORDER BY player_id").fetchall()
+    ]
 
+    # Ejecutar init_roles_schema dos veces sobre una BD ya migrada no falla ni altera datos
+    init_roles_schema(migrated_db)
     init_roles_schema(migrated_db)
 
     after_map = [
         dict(r) for r in migrated_db.execute("SELECT * FROM position_role_map ORDER BY code").fetchall()
     ]
-    after_view = [
+    after_table = [
         dict(r) for r in migrated_db.execute("SELECT * FROM player_role_groups ORDER BY player_id").fetchall()
+    ]
+    after_view = [
+        dict(r) for r in migrated_db.execute("SELECT * FROM player_role_groups_v ORDER BY player_id").fetchall()
     ]
 
     assert before_map == after_map
+    assert before_table == before_view
+    assert before_table == after_table
     assert before_view == after_view
 
 
@@ -295,7 +304,6 @@ def test_8_role_metric_quality_20_metrics_order_independence_and_boundary_24_25(
     assert compute_low_confidence_flag(0.0, 24) == 1
     assert compute_low_confidence_flag(0.0, 25) == 0
 
-    # Insertar fila obsoleta 'Wide/AM' para verificar que se limpia
     migrated_db.execute(
         """
         INSERT INTO role_metric_quality (role_group, metric, cohort_size, zero_share, tie_share, low_confidence)
@@ -331,7 +339,6 @@ def test_8_role_metric_quality_20_metrics_order_independence_and_boundary_24_25(
             (pid, mins),
         )
 
-    # Caso borde c_size = 24 en 'Centre Back' (Defender)
     for i in range(1, 25):
         _seed_full_player(700 + i, "Defender", "CB")
     migrated_db.commit()
@@ -339,7 +346,6 @@ def test_8_role_metric_quality_20_metrics_order_independence_and_boundary_24_25(
     compute_and_store_role_percentiles(migrated_db)
     compute_and_store_xt_percentiles(migrated_db)
 
-    # Con 24 jugadores, 'Centre Back' (< 25) no es rol táctico activo; el grupo fallback 'Defender' tiene c_size=24 -> low_confidence=1
     cb_cnt_24 = migrated_db.execute(
         "SELECT COUNT(*) c FROM role_metric_quality WHERE role_group = 'Centre Back'"
     ).fetchone()["c"]
@@ -350,7 +356,6 @@ def test_8_role_metric_quality_20_metrics_order_independence_and_boundary_24_25(
     ).fetchone()["low_confidence"]
     assert def_lc_24 == 1
 
-    # Agregar el jugador #25 en 'Centre Back' -> c_size = 25 (activo y low_confidence = 0 en métricas con zero_share < 0.30)
     _seed_full_player(725, "Defender", "CB")
     migrated_db.commit()
 
@@ -376,8 +381,110 @@ def test_8_role_metric_quality_20_metrics_order_independence_and_boundary_24_25(
     assert len(cb_rows_order2) == EXPECTED_ROLE_QUALITY_METRICS
     assert [dict(r) for r in cb_rows_order1] == [dict(r) for r in cb_rows_order2]
 
-    # Verificar que no queda 'Wide/AM'
     obsolete = migrated_db.execute(
         "SELECT COUNT(*) c FROM role_metric_quality WHERE role_group = 'Wide/AM'"
     ).fetchone()["c"]
     assert obsolete == 0
+
+
+def test_9_sqlite_master_types_and_index(migrated_db):
+    """9. Tipos en sqlite_master: player_role_groups = table, player_role_groups_v = view, índice en role_group."""
+    prg_obj = migrated_db.execute(
+        "SELECT type FROM sqlite_master WHERE name = 'player_role_groups'"
+    ).fetchone()
+    view_obj = migrated_db.execute(
+        "SELECT type FROM sqlite_master WHERE name = 'player_role_groups_v'"
+    ).fetchone()
+    idx_obj = migrated_db.execute(
+        "SELECT type, tbl_name FROM sqlite_master WHERE name = 'idx_player_role_groups_role'"
+    ).fetchone()
+
+    assert prg_obj is not None and prg_obj["type"] == "table"
+    assert view_obj is not None and view_obj["type"] == "view"
+    assert idx_obj is not None and idx_obj["type"] == "index" and idx_obj["tbl_name"] == "player_role_groups"
+
+
+def test_10_staleness_and_refresh_consistency(migrated_db):
+    """10. Obsolescencia: tras modificar datos fuente, la tabla NO cambia hasta refresh y luego EXCEPT = 0."""
+    _seed_player(migrated_db, 801, "Midfielder")
+    _seed_match_stat(migrated_db, 801, 1001, 200, "CDM", 0, "starting_xi")
+    migrated_db.commit()
+
+    inserted = refresh_player_role_groups(migrated_db)
+    assert inserted == 1
+    assert migrated_db.execute(
+        "SELECT role_group FROM player_role_groups WHERE player_id = 801"
+    ).fetchone()["role_group"] == "Defensive Mid"
+
+    # Mutar datos fuente: ahora 300 min en CAM (> 200 min en CDM)
+    _seed_match_stat(migrated_db, 801, 1002, 300, "CAM", 0, "starting_xi")
+    migrated_db.commit()
+
+    # Antes de refresh: la tabla materializada mantiene el valor anterior, mientras la vista ya refleja el cambio
+    assert migrated_db.execute(
+        "SELECT role_group FROM player_role_groups WHERE player_id = 801"
+    ).fetchone()["role_group"] == "Defensive Mid"
+    assert migrated_db.execute(
+        "SELECT role_group FROM player_role_groups_v WHERE player_id = 801"
+    ).fetchone()["role_group"] == "Attacking Mid"
+
+    # Tras refresh: tabla y vista idénticas (EXCEPT en ambos sentidos = 0)
+    refreshed = refresh_player_role_groups(migrated_db)
+    assert refreshed == 1
+
+    diff_a = migrated_db.execute(
+        """
+        SELECT player_id, role_group, classified_minutes FROM player_role_groups
+        EXCEPT
+        SELECT player_id, role_group, classified_minutes FROM player_role_groups_v
+        """
+    ).fetchall()
+    diff_b = migrated_db.execute(
+        """
+        SELECT player_id, role_group, classified_minutes FROM player_role_groups_v
+        EXCEPT
+        SELECT player_id, role_group, classified_minutes FROM player_role_groups
+        """
+    ).fetchall()
+    assert len(diff_a) == 0
+    assert len(diff_b) == 0
+    assert migrated_db.execute(
+        "SELECT role_group FROM player_role_groups WHERE player_id = 801"
+    ).fetchone()["role_group"] == "Attacking Mid"
+
+
+def test_11_refresh_rollback_preserves_existing_rows_on_failure(migrated_db):
+    """11. Rollback atómico: si refresh falla a mitad de INSERT tras DELETE, no deja la tabla vacía ni parcial."""
+    _seed_player(migrated_db, 901, "Defender")
+    _seed_match_stat(migrated_db, 901, 1001, 270, "CB", 0, "starting_xi")
+    _seed_player(migrated_db, 902, "Forward")
+    _seed_match_stat(migrated_db, 902, 1001, 270, "ST", 0, "starting_xi")
+    migrated_db.commit()
+
+    assert refresh_player_role_groups(migrated_db) == 2
+    snapshot_before = [
+        dict(r) for r in migrated_db.execute("SELECT * FROM player_role_groups ORDER BY player_id").fetchall()
+    ]
+
+    # Simular un fallo a mitad del INSERT (en la segunda fila) tras haberse ejecutado DELETE
+    migrated_db.execute(
+        """
+        CREATE TRIGGER trg_fail_second_insert
+        BEFORE INSERT ON player_role_groups
+        WHEN NEW.player_id = 902
+        BEGIN
+            SELECT RAISE(ABORT, 'simulated mid-refresh failure');
+        END;
+        """
+    )
+    migrated_db.commit()
+
+    with pytest.raises(sqlite3.IntegrityError, match="simulated mid-refresh failure"):
+        refresh_player_role_groups(migrated_db)
+
+    # Verificar que el ROLLBACK restauró intactas las 2 filas originales (ni 0 ni 1)
+    snapshot_after = [
+        dict(r) for r in migrated_db.execute("SELECT * FROM player_role_groups ORDER BY player_id").fetchall()
+    ]
+    assert snapshot_after == snapshot_before
+    assert len(snapshot_after) == 2

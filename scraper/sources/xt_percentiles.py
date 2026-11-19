@@ -13,7 +13,11 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 from scipy import stats
 
-from api.core.roles import MIN_QUALIFIED_MINUTES, MIN_COHORT_SIZE
+from api.core.roles import (
+    MIN_QUALIFIED_MINUTES,
+    MIN_COHORT_SIZE,
+    refresh_player_role_groups,
+)
 from scraper.sources.xt_model import compute_p90
 
 logger = logging.getLogger(__name__)
@@ -79,6 +83,13 @@ def compute_and_store_xt_percentiles(
         }
 
     cursor = conn.cursor()
+
+    # 0. Ensure materialized player_role_groups is up to date before reading roles
+    has_view = cursor.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'view' AND name = 'player_role_groups_v'"
+    ).fetchone()
+    if has_view:
+        refresh_player_role_groups(conn)
 
     # 1. Idempotent reset before computing new percentile values
     cursor.execute(

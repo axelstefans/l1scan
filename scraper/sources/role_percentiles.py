@@ -13,7 +13,8 @@ from scipy import stats
 from api.core.roles import (
     MIN_QUALIFIED_MINUTES,
     MIN_COHORT_SIZE,
-    init_roles_schema
+    init_roles_schema,
+    refresh_player_role_groups,
 )
 
 logger = logging.getLogger(__name__)
@@ -58,6 +59,7 @@ def compute_and_store_role_percentiles(conn: sqlite3.Connection) -> None:
     """
     logger.info("Computing player season tactical role percentiles...")
     init_roles_schema(conn)
+    refresh_player_role_groups(conn)
 
     query = """
         SELECT 

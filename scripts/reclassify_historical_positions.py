@@ -158,6 +158,10 @@ def run_reclassification(db_path: str, apply_changes: bool = False):
         conn.commit()
         logger.info("Transacción confirmada exitosamente (COMMIT).")
 
+        from api.core.roles import refresh_player_role_groups
+        refreshed = refresh_player_role_groups(conn)
+        logger.info(f"Tabla materializada player_role_groups refrescada ({refreshed} filas).")
+
         print_player_stats("ESTADO DESPUÉS DE RECLASIFICACIÓN")
 
     except Exception as e:

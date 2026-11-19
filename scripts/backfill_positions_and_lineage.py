@@ -7,6 +7,7 @@ desde match_substitution_incidents.
 import argparse
 import sqlite3
 import logging
+from api.core.roles import refresh_player_role_groups
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger("backfill")
@@ -161,6 +162,9 @@ def run_backfill(db_path: str, apply_changes: bool = False):
 
         conn.commit()
         logger.info("Transacción confirmada exitosamente (COMMIT).")
+
+        refreshed = refresh_player_role_groups(conn)
+        logger.info(f"Tabla materializada player_role_groups refrescada ({refreshed} filas).")
 
         # 5. Reporte Después
         cur.execute(baseline_query)

@@ -26,6 +26,7 @@ from scraper.sources.shotmap import scrape_and_store_shotmaps
 from scraper.sources.percentiles import compute_and_store_percentiles
 from scraper.sources.xt_aggregation import compute_and_store_xt
 from scraper.sources.xt_percentiles import compute_and_store_xt_percentiles
+from api.core.roles import refresh_player_role_groups
 from scraper.sources.heatmap import scrape_and_store_heatmaps
 from scraper.sources.match_period_stats import scrape_and_store_match_period_stats
 from scraper.sources.team_metrics import recompute_all_team_metrics, recompute_match_team_metrics
@@ -105,6 +106,7 @@ def main(argv=None):
         
     if args.match_stats_only or args.full:
         scrape_and_store_match_stats(conn, api_client.sofascore, matches)
+        refresh_player_role_groups(conn)
 
     if args.period_stats_only or args.full:
         scrape_and_store_match_period_stats(conn, api_client, matches, test_mode=args.test_mode)
@@ -120,6 +122,7 @@ def main(argv=None):
         
     if args.spatial_only or args.full:
         scrape_and_store_spatial_events(conn, api_client, matches)
+        refresh_player_role_groups(conn)
 
     if args.shotmap_only or args.full:
         scrape_and_store_shotmaps(conn, api_client, test_mode=False)

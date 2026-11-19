@@ -5,6 +5,7 @@ import time
 from datetime import datetime
 from scraper.http_client import SofaScoreAPIClient
 from scraper.db import get_connection
+from api.core.roles import refresh_player_role_groups
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
@@ -101,7 +102,11 @@ def main():
                 
     finally:
         client.close()
-        
+
+    if not args.dry_run and total_rows_inserted > 0:
+        refreshed = refresh_player_role_groups(conn)
+        logger.info(f"Refreshed materialized player_role_groups ({refreshed} rows).")
+
     logger.info("--- BACKFILL COMPLETE ---")
     logger.info(f"Total Matches Processed: {total_matches_processed}")
     logger.info(f"Total Rows Inserted (simulated if dry-run): {total_rows_inserted}")

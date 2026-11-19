@@ -1,6 +1,7 @@
 """
 Role and Tactical Cohort Definitions for Liga 1 Scout Dashboard.
-Single source of truth for mapping player_match_stats positions to tactical role groups.
+Single source of truth for mapping player_match_stats positions to tactical role groups
+and materializing player_role_groups from player_role_groups_v.
 """
 
 import sqlite3
@@ -62,9 +63,7 @@ ROLE_MAPPINGS = [
 ]
 
 INIT_ROLE_TABLE_SQL = """
-DROP VIEW IF EXISTS player_role_groups;
-DROP TABLE IF EXISTS position_role_map;
-CREATE TABLE position_role_map (
+CREATE TABLE IF NOT EXISTS position_role_map (
     code TEXT PRIMARY KEY,
     role_group TEXT NOT NULL
 );
@@ -97,14 +96,14 @@ CREATE TABLE IF NOT EXISTS player_ball_carries (
 );
 """
 
+# Vista fuente de verdad (player_role_groups_v); idempotente y sin DROP sobre player_role_groups
 INIT_ROLE_VIEW_SQL = f"""
-DROP VIEW IF EXISTS player_role_groups;
 -- Umbrales de clasificación táctica de roles:
 --   * Bandas laterales (flank): y_start <= {FLANK_Y_LOW} OR y_start >= {FLANK_Y_HIGH}
 --   * Regla R1_50 en LAM/RAM: pct_flank >= {R1_PCT_FLANK_THRESHOLD:.2f} OR avg_abs_y_center >= {R1_AVG_ABS_Y_THRESHOLD} -> 'Winger', en caso contrario 'Attacking Mid'
 --   * Muestra espacial mínima para desambiguar LAM/RAM: total_spatial_events >= {MIN_SPATIAL_EVENTS} (si < {MIN_SPATIAL_EVENTS} -> 'Winger')
 --   * Mínimo de minutos clasificados para asignar rol de temporada: classified_minutes >= {MIN_CLASSIFIED_MINUTES} (sin respaldo Nivel 2)
-CREATE VIEW player_role_groups AS
+CREATE VIEW IF NOT EXISTS player_role_groups_v AS
 WITH clean_passes AS (
     SELECT match_id, player_id, x_start, y_start
     FROM player_passes
@@ -196,6 +195,18 @@ LEFT JOIN top_roles tr ON p.player_id = tr.player_id
 GROUP BY p.player_id;
 """
 
+# Tabla física materializada player_role_groups + índice en role_group (sin DROP)
+INIT_MATERIALIZED_ROLE_TABLE_SQL = """
+CREATE TABLE IF NOT EXISTS player_role_groups (
+    player_id INTEGER PRIMARY KEY,
+    role_group TEXT,
+    classified_minutes INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_player_role_groups_role
+    ON player_role_groups (role_group);
+"""
+
 INIT_ROLE_PERCENTILES_TABLES_SQL = """
 CREATE TABLE IF NOT EXISTS player_season_role_percentiles (
     player_id INTEGER PRIMARY KEY,
@@ -235,26 +246,109 @@ CREATE TABLE IF NOT EXISTS role_metric_quality (
 );
 """
 
+
+def refresh_player_role_groups(conn: sqlite3.Connection) -> int:
+    """
+    Refresca la tabla materializada player_role_groups desde la vista fuente
+    player_role_groups_v dentro de una única transacción explícita (sin executescript).
+    Retorna la cantidad de filas insertadas.
+
+    Rutas de escritura que deben invocar refresh_player_role_groups(conn) tras modificar
+    datos fuente (player_match_stats.position/minutes_played, player_passes, player_ball_carries):
+      1. scraper/sources/role_percentiles.py (antes de calcular percentiles por rol).
+      2. scraper/sources/xt_percentiles.py (antes de calcular percentiles xT por rol).
+      3. scraper/run.py (tras --match-stats-only, --rematch-stats y --spatial-only).
+      4. scraper/backfill_ball_carries.py (tras insertar conducciones históricas).
+      5. scripts/backfill_positions_and_lineage.py (tras reparar sub_incident).
+      6. scripts/reclassify_historical_positions.py (tras reclasificar posiciones).
+    Motivo: al ser player_role_groups una tabla física para latencia < 1 ms en la API,
+    cualquier mutación en sus tablas fuente deja los roles desactualizados hasta refrescar.
+    """
+    if not isinstance(conn, sqlite3.Connection):
+        return 0
+    cur = conn.cursor()
+    started_tx = False
+    if not conn.in_transaction:
+        cur.execute("BEGIN IMMEDIATE")
+        started_tx = True
+    try:
+        cur.execute("DELETE FROM player_role_groups")
+        cur.execute(
+            """
+            INSERT INTO player_role_groups (player_id, role_group, classified_minutes)
+            SELECT player_id, role_group, classified_minutes
+            FROM player_role_groups_v
+            """
+        )
+        inserted = cur.rowcount if cur.rowcount is not None and cur.rowcount >= 0 else 0
+        if started_tx:
+            cur.execute("COMMIT")
+        return inserted
+    except Exception:
+        if started_tx and conn.in_transaction:
+            cur.execute("ROLLBACK")
+        raise
+
+
 def init_roles_schema(conn: sqlite3.Connection) -> None:
     """
-    Idempotent initialization of position_role_map table, player_role_groups view,
-    player_season_role_percentiles table, and role_metric_quality table.
-    Matches Migration 026 exactly without reverting any schema or view logic.
+    Idempotent initialization of position_role_map table, player_role_groups_v view,
+    materialized player_role_groups table, player_season_role_percentiles, and
+    role_metric_quality. Never drops an existing player_role_groups table and only
+    refreshes player_role_groups if the table is empty.
     """
     cursor = conn.cursor()
-    cursor.executescript(INIT_SPATIAL_TABLES_IF_MISSING_SQL)
-    cursor.executescript(INIT_ROLE_TABLE_SQL)
+
+    # Ensure spatial tables exist in minimal test databases before creating the view
+    for stmt in INIT_SPATIAL_TABLES_IF_MISSING_SQL.strip().split(";"):
+        s = stmt.strip()
+        if s:
+            cursor.execute(s)
+
+    # Ensure position_role_map exists with PRIMARY KEY (code) without dropping if already migrated
+    cursor.execute(INIT_ROLE_TABLE_SQL)
+    prm_cols = [r[1] for r in cursor.execute("PRAGMA table_info(position_role_map)").fetchall()]
+    if "position_group" in prm_cols:
+        cursor.execute("DROP TABLE position_role_map")
+        cursor.execute(INIT_ROLE_TABLE_SQL)
+
     cursor.executemany(
         """
-        INSERT INTO position_role_map (code, role_group)
+        INSERT OR REPLACE INTO position_role_map (code, role_group)
         VALUES (?, ?);
         """,
-        ROLE_MAPPINGS
+        ROLE_MAPPINGS,
     )
-    cursor.executescript(INIT_ROLE_VIEW_SQL)
-    cursor.executescript(INIT_ROLE_PERCENTILES_TABLES_SQL)
-    conn.commit()
-    logger.info("Position role map table, player_role_groups view, and role percentiles tables initialized successfully.")
+
+    # Create source-of-truth view player_role_groups_v (IF NOT EXISTS)
+    cursor.execute(INIT_ROLE_VIEW_SQL)
+
+    # Create materialized table + index (IF NOT EXISTS, never DROP on table player_role_groups)
+    for stmt in INIT_MATERIALIZED_ROLE_TABLE_SQL.strip().split(";"):
+        s = stmt.strip()
+        if s:
+            cursor.execute(s)
+
+    # Create percentile/quality tables if missing
+    for stmt in INIT_ROLE_PERCENTILES_TABLES_SQL.strip().split(";"):
+        s = stmt.strip()
+        if s:
+            cursor.execute(s)
+
+    if conn.in_transaction:
+        conn.commit()
+
+    # Populate materialized table ONLY if empty (avoid rewriting on every API startup)
+    has_players = cursor.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'players'"
+    ).fetchone()
+    if has_players:
+        row_count = cursor.execute("SELECT COUNT(*) FROM player_role_groups").fetchone()[0]
+        if row_count == 0:
+            refresh_player_role_groups(conn)
+
+    logger.info("Position role map, player_role_groups_v view, materialized player_role_groups table, and role percentile tables initialized successfully.")
+
 
 def get_cohort_role_group(db: sqlite3.Connection, role_group: Optional[str]) -> Optional[str]:
     """
