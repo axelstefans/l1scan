@@ -13,6 +13,7 @@ export interface DefendingPitchCardProps {
   tacklesCount: number;
   recoveriesCount: number;
   aerialCount: number;
+  isLoading?: boolean;
   getDefendingCellFill?: ((count: number) => DefendingCellFillResult) | ((count: number) => string);
   t: any;
 }
@@ -29,6 +30,7 @@ export const DefendingPitchCard: React.FC<DefendingPitchCardProps> = memo(({
   tacklesCount,
   recoveriesCount,
   aerialCount,
+  isLoading = false,
   getDefendingCellFill,
   t,
 }) => {
@@ -62,9 +64,31 @@ export const DefendingPitchCard: React.FC<DefendingPitchCardProps> = memo(({
     return { fill: clubThemeColor || '#10b981', opacity };
   };
 
-  const subtitleText = t?.floor3?.defendingSubtitle
-    ? t.floor3.defendingSubtitle(totalDefendingActions, tacklesCount, recoveriesCount, aerialCount)
-    : `${totalDefendingActions} total · ${tacklesCount} Tackles · ${recoveriesCount} Recoveries · ${aerialCount} Aerial`;
+  const subtitleText =
+    totalDefendingActions === 0
+      ? 'Sin acciones defensivas registradas'
+      : t?.floor3?.defendingSubtitle
+        ? t.floor3.defendingSubtitle(totalDefendingActions, tacklesCount, recoveriesCount, aerialCount)
+        : `${totalDefendingActions} total · ${tacklesCount} Tackles · ${recoveriesCount} Recoveries · ${aerialCount} Aerial`;
+
+  if (isLoading) {
+    return (
+      <div
+        className="relative w-full h-full flex flex-col justify-center items-center gap-3 overflow-hidden select-none"
+        style={{
+          background: '#fafafa',
+          border: '1px solid #e0e0e0',
+          borderRadius: '6px',
+          padding: '12px',
+          boxSizing: 'border-box',
+        }}
+      >
+        <div className="h-3.5 w-40 bg-slate-200 animate-pulse rounded" />
+        <div className="h-2.5 w-32 bg-slate-200 animate-pulse rounded" />
+        <div className="w-full flex-1 min-h-[260px] bg-slate-200/80 animate-pulse rounded-[6px]" />
+      </div>
+    );
+  }
 
   return (
     <div
@@ -221,6 +245,24 @@ export const DefendingPitchCard: React.FC<DefendingPitchCardProps> = memo(({
                   </text>
                 );
               })
+            )}
+            {/* Estado vacío cuando el jugador tiene 0 acciones defensivas reales */}
+            {totalDefendingActions === 0 && (
+              <g pointerEvents="none">
+                <rect x="6" y="61" width="56" height="11" rx="2" fill="rgba(255,255,255,0.92)" stroke="#cbd5e1" strokeWidth="0.3" />
+                <text
+                  x="34"
+                  y="66.5"
+                  dy="0.35em"
+                  fontSize="2.7"
+                  fontWeight="600"
+                  textAnchor="middle"
+                  fill="#64748b"
+                  fontFamily="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
+                >
+                  Sin acciones defensivas registradas
+                </text>
+              </g>
             )}
           </g>
         </svg>

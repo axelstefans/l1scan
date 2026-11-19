@@ -70,29 +70,15 @@ export function computeDefendingGrid(
       grid[row][col]++;
     }
   });
+  void validCount;
 
-  const defendingGrid =
-    validCount === 0
-      ? [
-          [0, 1, 0, 0, 0],
-          [5, 2, 1, 1, 1],
-          [10, 11, 1, 1, 1],
-          [22, 16, 0, 3, 8],
-          [39, 37, 9, 5, 5],
-          [15, 11, 9, 8, 2],
-        ]
-      : grid;
-
-  const totalDefendingActions = defensiveActionsList.length || 224;
-  const tacklesCount =
-    defensiveActionsList.filter((a) => a.action_type === 'tackle').length ||
-    (seasonStats?.tackles ?? 42);
-  const recoveriesCount =
-    defensiveActionsList.filter((a) => a.action_type === 'ball-recovery').length || 151;
-  const aerialCount = seasonStats?.aerial_duels_won ?? 23;
+  const totalDefendingActions = defensiveActionsList.length;
+  const tacklesCount = defensiveActionsList.filter((a) => a.action_type === 'tackle').length;
+  const recoveriesCount = defensiveActionsList.filter((a) => a.action_type === 'ball-recovery').length;
+  const aerialCount = seasonStats?.aerial_duels_won ?? 0;
 
   return {
-    defendingGrid,
+    defendingGrid: grid,
     totalDefendingActions,
     tacklesCount,
     recoveriesCount,
@@ -120,6 +106,8 @@ export interface Floor03CohortFilterContext {
   similarPlayers: SimilarPlayer[] | undefined;
   similarPlayersMap: Map<number, SimilarPlayer>;
   selectedPositionGroup: string;
+  targetRoleGroup: string | null;
+  playerPositionGroup: string | null;
   excludedTeamNames: Set<string>;
   minAge: number;
   maxAge: number;
@@ -173,6 +161,8 @@ export function buildScatterPlotData(
     similarPlayers,
     similarPlayersMap,
     selectedPositionGroup,
+    targetRoleGroup,
+    playerPositionGroup,
     excludedTeamNames,
     minAge,
     maxAge,
@@ -209,13 +199,20 @@ export function buildScatterPlotData(
       if (minutes < 300) return;
 
       const posGroup = itemX.position_group || yObj.entry.position_group;
-      if (
-        selectedPositionGroup &&
-        selectedPositionGroup !== 'All Positions' &&
-        posGroup &&
-        posGroup !== selectedPositionGroup
-      ) {
-        return;
+      const itemRole = itemX.role_group ?? yObj.entry.role_group ?? null;
+
+      if (targetRoleGroup) {
+        if (itemRole !== targetRoleGroup) {
+          return;
+        }
+      } else {
+        const activePosGroup =
+          selectedPositionGroup && selectedPositionGroup !== 'All Positions'
+            ? selectedPositionGroup
+            : playerPositionGroup;
+        if (activePosGroup && posGroup && posGroup !== activePosGroup) {
+          return;
+        }
       }
 
       const isTarget = itemX.player_id === playerId;
@@ -257,7 +254,7 @@ export function buildScatterPlotData(
     });
 
     const targetInList = rawScatterPoints.some((p) => p.player_id === playerId);
-    if (!targetInList && profile && seasonStats) {
+    if (!targetInList && profile && seasonStats && profile.player_id === playerId && seasonStats.player_id === playerId) {
       let rawX = Number((seasonStats as any)[scatterMetricX]);
       let rawY = Number((seasonStats as any)[scatterMetricY]);
       const min = seasonStats.minutes_played || 0;
@@ -269,7 +266,7 @@ export function buildScatterPlotData(
         rawScatterPoints.push({
           player_id: playerId,
           name: profile.name,
-          team_name: profile.team?.name || 'Alianza Lima',
+          team_name: profile.team?.name || '-',
           position: profile.position,
           position_group: profile.position_group,
           minutes_played: min,
@@ -430,6 +427,8 @@ export function computeBeeswarmStrip(
     seasonStats,
     similarPlayersMap,
     selectedPositionGroup,
+    targetRoleGroup,
+    playerPositionGroup,
     excludedTeamNames,
     minAge,
     maxAge,
@@ -486,16 +485,6 @@ export function computeBeeswarmStrip(
     const minutes = item.minutes_played ?? 0;
     if (minutes < 300) return;
 
-    if (
-      benchmarkMode !== 'all' &&
-      selectedPositionGroup &&
-      selectedPositionGroup !== 'All Positions' &&
-      item.position_group &&
-      item.position_group !== selectedPositionGroup
-    ) {
-      return;
-    }
-
     const isTarget = item.player_id === playerId;
     const simMatch = similarPlayersMap.get(item.player_id);
     const computedAge =
@@ -503,19 +492,24 @@ export function computeBeeswarmStrip(
         ? calculateAge(profile.date_of_birth)
         : resolvePlayerAge(item) ?? resolvePlayerAge(simMatch);
 
+    if (targetRoleGroup) {
+      if ((item.role_group ?? null) !== targetRoleGroup) {
+        return;
+      }
+    } else {
+      const activePosGroup =
+        selectedPositionGroup && selectedPositionGroup !== 'All Positions'
+          ? selectedPositionGroup
+          : playerPositionGroup;
+      if (activePosGroup && item.position_group && item.position_group !== activePosGroup) {
+        return;
+      }
+    }
+
     if (!isTarget) {
       const teamLower = (item.team_name || '').toLowerCase();
 
       if (excludedTeamNames.has(teamLower)) return;
-
-      if (
-        selectedPositionGroup &&
-        selectedPositionGroup !== 'All Positions' &&
-        item.position_group &&
-        item.position_group !== selectedPositionGroup
-      ) {
-        return;
-      }
 
       if (computedAge !== null && (computedAge < minAge || computedAge > maxAge)) return;
 
@@ -548,7 +542,7 @@ export function computeBeeswarmStrip(
     ? rawPoints.find((p) => p.player_id === playerId)!.val
     : null;
 
-  if (!targetInList && profile && seasonStats) {
+  if (!targetInList && profile && seasonStats && profile.player_id === playerId && seasonStats.player_id === playerId) {
     let rawTarget = Number((seasonStats as any)[metricKey]);
     const min = seasonStats.minutes_played || 0;
     if (!isNaN(rawTarget)) {
@@ -559,7 +553,7 @@ export function computeBeeswarmStrip(
       rawPoints.push({
         player_id: playerId,
         name: profile.name,
-        team_name: profile.team?.name || 'Alianza Lima',
+        team_name: profile.team?.name || '-',
         position: profile.position || profile.position_group,
         position_group: profile.position_group,
         minutes_played: min,

@@ -592,9 +592,9 @@ const ScoutingConfigPanel: React.FC<ScoutingConfigPanelProps> = ({
               className="w-full flex items-center justify-between border border-[#e0e0e0] rounded-lg px-3 py-1.5 text-xs font-medium text-slate-800 bg-white shadow-2xs hover:border-slate-300 focus:outline-none text-left truncate cursor-pointer"
             >
               <span className="truncate font-medium">
-                {isProfileLoading
+                {isProfileLoading || !profile || profile.player_id !== playerId
                   ? t.config.loading
-                  : `${profile?.name || `Player #${playerId}`} — ${profile?.team?.name || 'Alianza Lima'}`}
+                  : `${profile.name} — ${profile.team?.name || '-'}`}
               </span>
               <ChevronDown className="w-4 h-4 text-slate-400 flex-shrink-0 ml-1" />
             </button>

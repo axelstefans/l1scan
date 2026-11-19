@@ -40,6 +40,7 @@ export interface ScoutingFloor01Props {
   lang: ScoutingLang;
   playerId: number;
   playerName: string;
+  isPlayerLoading: boolean;
   profile: PlayerProfile | undefined;
   seasonStats: PlayerSeasonStats | undefined;
   matchStats: PlayerMatchStats[] | undefined;
@@ -73,6 +74,7 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
   lang,
   playerId,
   playerName,
+  isPlayerLoading,
   profile,
   seasonStats,
   matchStats,
@@ -103,172 +105,233 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
         <div className="bg-[#fafafa] border border-[#e0e0e0] rounded-[6px] p-[8px] flex flex-col justify-start box-border flex-[1.3_1_0px] overflow-hidden">
           {/* White Inner Container */}
           <div className="w-full bg-white border border-[#e0e0e0] rounded-[6px] p-3 flex flex-col items-center gap-[10px] shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
-            {/* Top Identity Row (3 elements: Crest, Name/Club, Liga 1 Logo) */}
-            <div className="flex items-center justify-between w-full px-1">
-              <img
-                src={getTeamCrestUrl(profile?.team?.team_id, profile?.team?.logo_url)}
-                alt=""
-                onError={(e) => {
-                  const target = e.currentTarget;
-                  if (target.src !== '/liga1-logo.png') {
-                    target.src = '/liga1-logo.png';
-                  }
-                }}
-                className="w-[32px] h-[32px] object-contain shrink-0"
-              />
-              <div className="min-w-0 text-center">
-                <div className="text-[14px] font-bold text-[#1a1d1c] leading-tight">
-                  {playerName}
+            {isPlayerLoading ? (
+              <>
+                <div className="flex items-center justify-between w-full px-1">
+                  <div className="w-[32px] h-[32px] rounded-full bg-slate-200 animate-pulse shrink-0" />
+                  <div className="flex-1 flex flex-col items-center gap-1.5 px-2">
+                    <div className="h-3.5 w-28 bg-slate-200 animate-pulse rounded" />
+                    <div className="h-3 w-20 bg-slate-200 animate-pulse rounded" />
+                  </div>
+                  <div className="w-[28px] h-[28px] rounded-full bg-slate-200 animate-pulse shrink-0" />
                 </div>
-                <div className="text-[12px] text-[#666666] mt-[1px] leading-tight">
-                  {profile?.team?.name || 'Alianza Lima'}
+                <div className="w-[95px] h-[95px] rounded-full bg-slate-200 animate-pulse shrink-0 my-1" />
+                <div className="grid grid-cols-[auto_1fr] gap-x-[12px] gap-y-[6px] w-full text-[11px] mt-1">
+                  {[
+                    t.floor1.position,
+                    t.floor1.age,
+                    t.floor1.minutes,
+                    t.floor1.country,
+                    t.floor1.shirtNumber,
+                    t.floor1.league,
+                  ].map((label) => (
+                    <React.Fragment key={label}>
+                      <span className="text-[#888888] font-normal text-left">{label}</span>
+                      <div className="h-3.5 w-20 bg-slate-200 animate-pulse rounded" />
+                    </React.Fragment>
+                  ))}
                 </div>
-              </div>
-              <img
-                src="/liga1-logo.png"
-                alt="Liga 1"
-                className="w-[28px] h-[28px] object-contain shrink-0"
-                onError={(e) => {
-                  e.currentTarget.style.display = 'none';
-                }}
-              />
-            </div>
+              </>
+            ) : (
+              <>
+                {/* Top Identity Row (3 elements: Crest, Name/Club, Liga 1 Logo) */}
+                <div className="flex items-center justify-between w-full px-1">
+                  <img
+                    src={getTeamCrestUrl(profile?.team?.team_id, profile?.team?.logo_url)}
+                    alt=""
+                    onError={(e) => {
+                      const target = e.currentTarget;
+                      if (target.src !== '/liga1-logo.png') {
+                        target.src = '/liga1-logo.png';
+                      }
+                    }}
+                    className="w-[32px] h-[32px] object-contain shrink-0"
+                  />
+                  <div className="min-w-0 text-center">
+                    <div className="text-[14px] font-bold text-[#1a1d1c] leading-tight">
+                      {playerName || '-'}
+                    </div>
+                    <div className="text-[12px] text-[#666666] mt-[1px] leading-tight">
+                      {profile?.team?.name || '-'}
+                    </div>
+                  </div>
+                  <img
+                    src="/liga1-logo.png"
+                    alt="Liga 1"
+                    className="w-[28px] h-[28px] object-contain shrink-0"
+                    onError={(e) => {
+                      e.currentTarget.style.display = 'none';
+                    }}
+                  />
+                </div>
 
-            {/* Centered Circular Photo */}
-            <img
-              src={`/players/${playerId}.png`}
-              alt={playerName}
-              className="w-[95px] h-[95px] rounded-full object-cover shrink-0 my-1"
-              onError={(e) => {
-                const target = e.currentTarget;
-                target.onerror = null;
-                target.src = '/liga1-logo.png';
-              }}
-            />
-
-            {/* Demographic Data Grid (6 rows) */}
-            <div className="grid grid-cols-[auto_1fr] gap-x-[12px] gap-y-[3px] w-full text-[11px] mt-1">
-              <span className="text-[#888888] font-normal text-left">{t.floor1.position}</span>
-              <span className="text-[#1a1d1c] font-semibold text-left">
-                {positionLabel}
-              </span>
-
-              <span className="text-[#888888] font-normal text-left">{t.floor1.age}</span>
-              <span className="text-[#1a1d1c] font-semibold text-left">
-                {playerAge || 24}
-              </span>
-
-              <span className="text-[#888888] font-normal text-left">{t.floor1.minutes}</span>
-              <span className="text-[#1a1d1c] font-semibold text-left">
-                {(seasonStats?.minutes_played || 1869).toLocaleString()}
-              </span>
-
-              <span className="text-[#888888] font-normal text-left">{t.floor1.country}</span>
-              <span className="text-[#1a1d1c] font-semibold text-left flex items-center gap-1">
+                {/* Centered Circular Photo */}
                 <img
-                  src={`https://flagcdn.com/w20/${countryCode}.png`}
-                  crossOrigin="anonymous"
-                  alt=""
-                  className="w-3.5 h-2.5 object-cover rounded-xs shrink-0"
+                  src={`/players/${playerId}.png`}
+                  alt={playerName}
+                  className="w-[95px] h-[95px] rounded-full object-cover shrink-0 my-1"
+                  onError={(e) => {
+                    const target = e.currentTarget;
+                    target.onerror = null;
+                    target.src = '/liga1-logo.png';
+                  }}
                 />
-                <span>
-                  {t.floor1.countries[(profile?.nationality || 'peru').toLowerCase()] ||
-                    profile?.nationality ||
-                    t.floor1.countries.peru}
-                </span>
-              </span>
 
-              <span className="text-[#888888] font-normal text-left">{t.floor1.shirtNumber}</span>
-              <span className="text-[#1a1d1c] font-semibold text-left">
-                {profile?.shirt_number || '23'}
-              </span>
+                {/* Demographic Data Grid (6 rows) */}
+                <div className="grid grid-cols-[auto_1fr] gap-x-[12px] gap-y-[3px] w-full text-[11px] mt-1">
+                  <span className="text-[#888888] font-normal text-left">{t.floor1.position}</span>
+                  <span className="text-[#1a1d1c] font-semibold text-left">
+                    {positionLabel || '-'}
+                  </span>
 
-              <span className="text-[#888888] font-normal text-left">{t.floor1.league}</span>
-              <span className="text-[#1a1d1c] font-semibold text-left">Liga 1</span>
-            </div>
+                  <span className="text-[#888888] font-normal text-left">{t.floor1.age}</span>
+                  <span className="text-[#1a1d1c] font-semibold text-left">
+                    {playerAge !== null && playerAge !== undefined ? playerAge : '-'}
+                  </span>
+
+                  <span className="text-[#888888] font-normal text-left">{t.floor1.minutes}</span>
+                  <span className="text-[#1a1d1c] font-semibold text-left">
+                    {seasonStats?.minutes_played !== undefined && seasonStats?.minutes_played !== null
+                      ? seasonStats.minutes_played.toLocaleString()
+                      : '-'}
+                  </span>
+
+                  <span className="text-[#888888] font-normal text-left">{t.floor1.country}</span>
+                  <span className="text-[#1a1d1c] font-semibold text-left flex items-center gap-1">
+                    {profile?.nationality ? (
+                      <>
+                        {countryCode && (
+                          <img
+                            src={`https://flagcdn.com/w20/${countryCode}.png`}
+                            crossOrigin="anonymous"
+                            alt=""
+                            className="w-3.5 h-2.5 object-cover rounded-xs shrink-0"
+                          />
+                        )}
+                        <span>
+                          {t.floor1.countries[profile.nationality.toLowerCase()] ||
+                            profile.nationality}
+                        </span>
+                      </>
+                    ) : (
+                      <span>-</span>
+                    )}
+                  </span>
+
+                  <span className="text-[#888888] font-normal text-left">{t.floor1.shirtNumber}</span>
+                  <span className="text-[#1a1d1c] font-semibold text-left">
+                    {profile?.shirt_number ?? '-'}
+                  </span>
+
+                  <span className="text-[#888888] font-normal text-left">{t.floor1.league}</span>
+                  <span className="text-[#1a1d1c] font-semibold text-left">Liga 1</span>
+                </div>
+              </>
+            )}
           </div>
         </div>
 
         {/* Card 2: Standalone Percentile Mini-Table (Bottom) */}
         <div className="bg-[#fafafa] border border-[#e0e0e0] rounded-[6px] p-[8px] flex flex-col justify-start box-border flex-[1_1_0px] overflow-hidden">
-          {/* Cohort Header */}
-          <div className="text-[10px] text-[#888888] px-[6px] pb-[4px] font-medium normal-case tracking-normal">
-            {cohortHeaderLabel.toLowerCase()}
-          </div>
-
-          {/* Metric Rows: top-aligned without accordion stretching */}
-          <div className="flex flex-col justify-start w-full overflow-hidden divide-y divide-[#f0f0f0]">
-            {activeMetrics.map((metric) => {
-              let rawPct = seasonStats ? (seasonStats[metric.pctKey] as number | undefined | null) : null;
-              if ((rawPct === null || rawPct === undefined) && metric.key === 'expected_goals') {
-                rawPct = seasonStats?.expected_goals_pct ?? 50;
-              }
-              const pct = typeof rawPct === 'number' && !isNaN(rawPct) ? Math.round(rawPct) : 50;
-              let rawVal = seasonStats
-                ? (seasonStats[metric.key as keyof PlayerSeasonStats] as number | undefined | null)
-                : null;
-              if ((rawVal === null || rawVal === undefined) && metric.key === 'expected_goals') {
-                rawVal = seasonStats?.expected_goals ?? 0;
-              }
-              const minutes = seasonStats?.minutes_played || 1;
-              const numVal = metric.isPercentage ? (rawVal ?? 0) : ((rawVal ?? 0) / minutes) * 90;
-              const signPrefix = numVal > 0 ? '+' : '';
-              const valStr = metric.isPercentage
-                ? `${signPrefix}${numVal.toFixed(1)}%`
-                : `${signPrefix}${numVal.toFixed(2)}`;
-
-              const badgeBg =
-                pct >= 90
-                  ? 'bg-emerald-600'
-                  : pct >= 70
-                    ? 'bg-emerald-500'
-                    : pct >= 40
-                      ? 'bg-amber-400'
-                      : 'bg-rose-500';
-
-              const arrowInfo =
-                pct >= 80
-                  ? { symbol: '▲▲', color: 'text-emerald-600' }
-                  : pct >= 55
-                    ? { symbol: '▲', color: 'text-emerald-600' }
-                    : pct >= 40
-                      ? { symbol: '►', color: 'text-amber-500' }
-                      : { symbol: '▼', color: 'text-rose-500' };
-
-              const isHovered = hoveredMetric === metric.key;
-
-              return (
-                <div
-                  key={metric.key}
-                  className={`grid grid-cols-[1fr_auto] py-[3.5px] px-[6px] text-[11px] items-center min-h-[22px] transition-colors cursor-pointer ${
-                    isHovered ? 'bg-blue-50/80 ring-1 ring-blue-200/60' : 'hover:bg-slate-100/70'
-                  }`}
-                  onMouseEnter={() => setHoveredMetric(metric.key)}
-                  onMouseLeave={() => setHoveredMetric(null)}
-                >
-                  <span
-                    className="text-[11px] font-medium text-[#1a1d1c] truncate pr-2"
-                    title={(t.metrics[metric.key]?.short || metric.label).replace(/\*/g, '')}
-                  >
-                    {(t.metrics[metric.key]?.short || metric.label).replace(/\*/g, '')}
-                  </span>
-                  <div className="flex items-center gap-[4px] font-mono tabular-nums shrink-0">
-                    <span className={`text-[9px] font-bold ${arrowInfo.color}`}>
-                      {arrowInfo.symbol}
-                    </span>
-                    <span className="text-[10.5px] font-bold text-[#1a1d1c]">
-                      {valStr}
-                    </span>
-                    <span
-                      className={`text-[10px] font-bold text-white rounded-[3px] px-1.5 min-w-[22px] h-[18px] flex items-center justify-center shrink-0 ${badgeBg}`}
-                    >
-                      {pct}
-                    </span>
-                  </div>
+          {isPlayerLoading ? (
+            <div className="flex flex-col gap-2 p-1">
+              <div className="h-3 w-24 bg-slate-200 animate-pulse rounded" />
+              {Array.from({ length: 8 }).map((_, idx) => (
+                <div key={`sk-row-${idx}`} className="flex items-center justify-between py-1">
+                  <div className="h-3 w-24 bg-slate-200 animate-pulse rounded" />
+                  <div className="h-4 w-12 bg-slate-200 animate-pulse rounded" />
                 </div>
-              );
-            })}
-          </div>
+              ))}
+            </div>
+          ) : (
+            <>
+              {/* Cohort Header */}
+              <div className="text-[10px] text-[#888888] px-[6px] pb-[4px] font-medium normal-case tracking-normal">
+                {cohortHeaderLabel ? cohortHeaderLabel.toLowerCase() : '-'}
+              </div>
+
+              {/* Metric Rows: top-aligned without accordion stretching */}
+              <div className="flex flex-col justify-start w-full overflow-hidden divide-y divide-[#f0f0f0]">
+                {activeMetrics.map((metric) => {
+                  const rawPct = seasonStats ? (seasonStats[metric.pctKey] as number | undefined | null) : null;
+                  const hasPct = typeof rawPct === 'number' && !isNaN(rawPct);
+                  const pct = hasPct ? Math.round(rawPct) : null;
+                  const rawVal = seasonStats
+                    ? (seasonStats[metric.key as keyof PlayerSeasonStats] as number | undefined | null)
+                    : null;
+                  const hasVal = typeof rawVal === 'number' && !isNaN(rawVal);
+                  const minutes = seasonStats?.minutes_played ?? 0;
+                  let valStr = '-';
+                  if (hasVal) {
+                    const numVal = metric.isPercentage
+                      ? rawVal
+                      : minutes > 0
+                        ? (rawVal / minutes) * 90
+                        : 0;
+                    const signPrefix = numVal > 0 ? '+' : '';
+                    valStr = metric.isPercentage
+                      ? `${signPrefix}${numVal.toFixed(1)}%`
+                      : `${signPrefix}${numVal.toFixed(2)}`;
+                  }
+
+                  const badgeBg =
+                    pct === null
+                      ? 'bg-slate-400'
+                      : pct >= 90
+                        ? 'bg-emerald-600'
+                        : pct >= 70
+                          ? 'bg-emerald-500'
+                          : pct >= 40
+                            ? 'bg-amber-400'
+                            : 'bg-rose-500';
+
+                  const arrowInfo =
+                    pct === null
+                      ? { symbol: '–', color: 'text-slate-400' }
+                      : pct >= 80
+                        ? { symbol: '▲▲', color: 'text-emerald-600' }
+                        : pct >= 55
+                          ? { symbol: '▲', color: 'text-emerald-600' }
+                          : pct >= 40
+                            ? { symbol: '►', color: 'text-amber-500' }
+                            : { symbol: '▼', color: 'text-rose-500' };
+
+                  const isHovered = hoveredMetric === metric.key;
+
+                  return (
+                    <div
+                      key={metric.key}
+                      className={`grid grid-cols-[1fr_auto] py-[3.5px] px-[6px] text-[11px] items-center min-h-[22px] transition-colors cursor-pointer ${
+                        isHovered ? 'bg-blue-50/80 ring-1 ring-blue-200/60' : 'hover:bg-slate-100/70'
+                      }`}
+                      onMouseEnter={() => setHoveredMetric(metric.key)}
+                      onMouseLeave={() => setHoveredMetric(null)}
+                    >
+                      <span
+                        className="text-[11px] font-medium text-[#1a1d1c] truncate pr-2"
+                        title={(t.metrics[metric.key]?.short || metric.label).replace(/\*/g, '')}
+                      >
+                        {(t.metrics[metric.key]?.short || metric.label).replace(/\*/g, '')}
+                      </span>
+                      <div className="flex items-center gap-[4px] font-mono tabular-nums shrink-0">
+                        <span className={`text-[9px] font-bold ${arrowInfo.color}`}>
+                          {arrowInfo.symbol}
+                        </span>
+                        <span className="text-[10.5px] font-bold text-[#1a1d1c]">
+                          {valStr}
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold text-white rounded-[3px] px-1.5 min-w-[22px] h-[18px] flex items-center justify-center shrink-0 ${badgeBg}`}
+                        >
+                          {pct !== null ? pct : '-'}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
         </div>
       </div>
 
@@ -277,6 +340,12 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
         <div className="flex flex-col xl:flex-row gap-[12px] items-start w-full min-w-0 max-w-full">
           {/* Center Pizza Chart Canvas Wrapper */}
           <div className="flex-[2_1_0px] min-w-0 w-full flex items-center justify-center select-none">
+            {isPlayerLoading ? (
+              <div className="w-full max-w-[640px] aspect-[700/740] flex flex-col items-center justify-center gap-4 p-8">
+                <div className="w-64 h-64 sm:w-80 sm:h-80 rounded-full bg-slate-200/80 animate-pulse border border-slate-300/60" />
+                <div className="h-3 w-36 bg-slate-200 animate-pulse rounded" />
+              </div>
+            ) : (
             <svg
               viewBox="0 0 700 740"
               preserveAspectRatio="xMidYMid meet"
@@ -453,6 +522,7 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
                 })}
               </g>
             </svg>
+            )}
           </div>
 
           {/* Top 10 Leaders Panel in natural flex flow */}

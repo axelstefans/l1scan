@@ -65,7 +65,7 @@ const ScoutingReport: React.FC = () => {
     beeswarm1, setBeeswarm1, beeswarm2, setBeeswarm2, beeswarm3, setBeeswarm3,
     selectedPositionGroup, setSelectedPositionGroup,
     playerSearchRef, isPlayerSearchOpen, setIsPlayerSearchOpen,
-    isProfileLoading, profile, playerSearchQuery, setPlayerSearchQuery, isSearchLoading, searchResults,
+    isProfileLoading, isPlayerLoading, isDefendingLoading, profile, playerSearchQuery, setPlayerSearchQuery, isSearchLoading, searchResults,
     radarDropdownRef, isRadarDropdownOpen, setIsRadarDropdownOpen,
     activeRadarSlices, setActiveRadarSlices, radarSliceOptions, toggleRadarSlice,
     dossierRef, seasonStats, matchStats, activeMetrics, radarGeometry,
@@ -157,6 +157,7 @@ const ScoutingReport: React.FC = () => {
           lang={lang}
           playerId={playerId}
           playerName={playerName}
+          isPlayerLoading={isPlayerLoading}
           profile={profile}
           seasonStats={seasonStats}
           matchStats={matchStats}
@@ -224,6 +225,7 @@ const ScoutingReport: React.FC = () => {
           tacklesCount={tacklesCount}
           recoveriesCount={recoveriesCount}
           aerialCount={aerialCount}
+          isDefendingLoading={isDefendingLoading}
           getDefendingCellFill={getDefendingCellFill}
           t={t}
         />

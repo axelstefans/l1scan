@@ -83,7 +83,7 @@ export function useScoutingReportData() {
   const [beeswarm1, setBeeswarm1] = useState<string>('key_passes');
   const [beeswarm2, setBeeswarm2] = useState<string>('accurate_final_third_passes');
   const [beeswarm3, setBeeswarm3] = useState<string>('successful_dribbles');
-  const [selectedPositionGroup, setSelectedPositionGroup] = useState<string>('Defender');
+  const [selectedPositionGroup, setSelectedPositionGroup] = useState<string>('All Positions');
   const [activeRadarSlices, setActiveRadarSlices] = useState<string[]>(RADAR_SLICE_OPTIONS);
 
   // Interactive Hover for Radar, Leaderboard, Scatterplot and Beeswarms
@@ -117,20 +117,41 @@ export function useScoutingReportData() {
   // --------------------------------------------------------------------------
   // Data Queries
   // --------------------------------------------------------------------------
-  const { data: profile, isLoading: isProfileLoading } = usePlayerProfile(playerId);
+  const {
+    data: profile,
+    isLoading: isProfileLoading,
+    isFetching: isProfileFetching,
+  } = usePlayerProfile(playerId);
+  const {
+    data: seasonStats,
+    isLoading: isSeasonStatsLoading,
+    isFetching: isSeasonStatsFetching,
+  } = usePlayerSeasonStats(playerId, 'role');
+  const { data: matchStats } = usePlayerMatchStats(playerId);
+
+  const isPlayerLoading =
+    isProfileLoading ||
+    isSeasonStatsLoading ||
+    !profile ||
+    !seasonStats ||
+    profile.player_id !== playerId ||
+    seasonStats.player_id !== playerId;
+
   const clubThemeColor = useMemo(() => {
+    if (isPlayerLoading) return '#64748b';
     return getTeamThemeColor(profile?.team?.name, profile?.team?.primary_color, profile?.team?.team_id);
-  }, [profile?.team?.name, profile?.team?.primary_color, profile?.team?.team_id]);
+  }, [isPlayerLoading, profile?.team?.name, profile?.team?.primary_color, profile?.team?.team_id]);
   const clubTextColor = useMemo(() => {
+    if (isPlayerLoading) return '#334155';
     return getTeamTextColor(profile?.team?.name, profile?.team?.primary_color, profile?.team?.team_id);
-  }, [profile?.team?.name, profile?.team?.primary_color, profile?.team?.team_id]);
+  }, [isPlayerLoading, profile?.team?.name, profile?.team?.primary_color, profile?.team?.team_id]);
   const clubTextRgb = useMemo(() => hexToRgb(clubTextColor), [clubTextColor]);
 
   const radarBadgeTextColor = useMemo(() => getBadgeTextColor(clubThemeColor), [clubThemeColor]);
-  const { data: seasonStats } = usePlayerSeasonStats(playerId, 'role');
-  const { data: matchStats } = usePlayerMatchStats(playerId);
 
-  const currentRole = seasonStats?.cohort_role_group || profile?.cohort_role_group;
+  const currentRole = !isPlayerLoading
+    ? (seasonStats?.cohort_role_group || profile?.cohort_role_group || null)
+    : null;
   const prevRoleRef = useRef<string | null | undefined>(undefined);
 
   const applyPreset = useCallback((role?: string | null) => {
@@ -143,7 +164,7 @@ export function useScoutingReportData() {
   }, []);
 
   useEffect(() => {
-    if (isProfileLoading || !profile) return;
+    if (isPlayerLoading) return;
 
     const resolvedRole = currentRole ?? null;
 
@@ -157,7 +178,7 @@ export function useScoutingReportData() {
       prevRoleRef.current = resolvedRole;
       applyPreset(resolvedRole);
     }
-  }, [currentRole, isProfileLoading, profile, applyPreset]);
+  }, [currentRole, isPlayerLoading, applyPreset]);
 
   const { data: similarPlayers, isLoading: isSimilarLoading } = useSimilarPlayers(
     playerId,
@@ -170,8 +191,17 @@ export function useScoutingReportData() {
   // Live Event Queries for Floor 2 Mini Pitches
   const { data: shotsData } = usePlayerShots(playerId);
   const { data: passesData } = usePlayerPasses(playerId);
-  const { data: defendingData } = usePlayerDefensiveActions(playerId);
+  const {
+    data: defendingData,
+    isLoading: isDefendingQueryLoading,
+    isFetching: isDefendingQueryFetching,
+  } = usePlayerDefensiveActions(playerId);
   const { data: heatmapData } = usePlayerHeatmap(playerId);
+
+  const isDefendingLoading =
+    isPlayerLoading ||
+    isDefendingQueryLoading ||
+    (isDefendingQueryFetching && !defendingData);
 
   const { data: teams } = useQuery<TeamBase[]>({
     queryKey: ['teams-list'],
@@ -211,13 +241,23 @@ export function useScoutingReportData() {
 
   // Active Metric for Leaderboard: if hovered, use hovered; fallback to 'accurate_passes_percentage'
   const currentLeaderboardStat = hoveredMetric || 'accurate_passes_percentage';
-  const playerPositionGroup = profile?.position_group || 'Defender';
+  const playerPositionGroup = !isPlayerLoading ? (profile?.position_group || null) : null;
+  const targetRoleGroup = !isPlayerLoading
+    ? (seasonStats?.cohort_role_group || profile?.cohort_role_group || null)
+    : null;
 
   const { data: topPlayersRaw, isLoading: isTopPlayersLoading } = useQuery<PlayerRankingEntry[]>({
-    queryKey: ['top-ranking-players', currentLeaderboardStat, playerPositionGroup],
+    queryKey: ['top-ranking-players', currentLeaderboardStat, targetRoleGroup, playerPositionGroup],
     queryFn: async () => {
-      return await rankingsApi.getTopPlayers(currentLeaderboardStat, 40, playerPositionGroup, 450);
+      return await rankingsApi.getTopPlayers(
+        currentLeaderboardStat,
+        40,
+        targetRoleGroup ? undefined : (playerPositionGroup ?? undefined),
+        450,
+        targetRoleGroup ?? undefined
+      );
     },
+    enabled: !isPlayerLoading && Boolean(targetRoleGroup || playerPositionGroup),
     staleTime: 1000 * 60 * 10,
   });
 
@@ -257,19 +297,23 @@ export function useScoutingReportData() {
   // 2D League Scatterplot Queries for Floor 3
   const scatterMetricX = xAxisMetric;
   const scatterMetricY = yAxisMetric;
-  const targetRoleGroup = profile?.cohort_role_group || undefined;
+  const rankingPosGroupParam = targetRoleGroup ? undefined : (playerPositionGroup ?? undefined);
+  const rankingRoleGroupParam = targetRoleGroup ?? undefined;
+  const cohortQueriesEnabled = !isPlayerLoading && Boolean(targetRoleGroup || playerPositionGroup);
 
   const { data: xRankings } = useQuery<PlayerRankingEntry[]>({
-    queryKey: ['scatter-rankings-x', scatterMetricX, targetRoleGroup],
+    queryKey: ['scatter-rankings-x', scatterMetricX, rankingRoleGroupParam, rankingPosGroupParam],
     queryFn: () =>
-      rankingsApi.getTopPlayers(scatterMetricX, 500, undefined, undefined, targetRoleGroup),
+      rankingsApi.getTopPlayers(scatterMetricX, 500, rankingPosGroupParam, undefined, rankingRoleGroupParam),
+    enabled: cohortQueriesEnabled,
     staleTime: 1000 * 60 * 10,
   });
 
   const { data: yRankings } = useQuery<PlayerRankingEntry[]>({
-    queryKey: ['scatter-rankings-y', scatterMetricY, targetRoleGroup],
+    queryKey: ['scatter-rankings-y', scatterMetricY, rankingRoleGroupParam, rankingPosGroupParam],
     queryFn: () =>
-      rankingsApi.getTopPlayers(scatterMetricY, 500, undefined, undefined, targetRoleGroup),
+      rankingsApi.getTopPlayers(scatterMetricY, 500, rankingPosGroupParam, undefined, rankingRoleGroupParam),
+    enabled: cohortQueriesEnabled,
     staleTime: 1000 * 60 * 10,
   });
 
@@ -279,23 +323,26 @@ export function useScoutingReportData() {
   const beeswarmMetric3 = beeswarm3;
 
   const { data: b1Rankings } = useQuery<PlayerRankingEntry[]>({
-    queryKey: ['beeswarm-rankings-1', beeswarmMetric1, targetRoleGroup],
+    queryKey: ['beeswarm-rankings-1', beeswarmMetric1, rankingRoleGroupParam, rankingPosGroupParam],
     queryFn: () =>
-      rankingsApi.getTopPlayers(beeswarmMetric1, 500, undefined, undefined, targetRoleGroup),
+      rankingsApi.getTopPlayers(beeswarmMetric1, 500, rankingPosGroupParam, undefined, rankingRoleGroupParam),
+    enabled: cohortQueriesEnabled,
     staleTime: 1000 * 60 * 10,
   });
 
   const { data: b2Rankings } = useQuery<PlayerRankingEntry[]>({
-    queryKey: ['beeswarm-rankings-2', beeswarmMetric2, targetRoleGroup],
+    queryKey: ['beeswarm-rankings-2', beeswarmMetric2, rankingRoleGroupParam, rankingPosGroupParam],
     queryFn: () =>
-      rankingsApi.getTopPlayers(beeswarmMetric2, 500, undefined, undefined, targetRoleGroup),
+      rankingsApi.getTopPlayers(beeswarmMetric2, 500, rankingPosGroupParam, undefined, rankingRoleGroupParam),
+    enabled: cohortQueriesEnabled,
     staleTime: 1000 * 60 * 10,
   });
 
   const { data: b3Rankings } = useQuery<PlayerRankingEntry[]>({
-    queryKey: ['beeswarm-rankings-3', beeswarmMetric3, targetRoleGroup],
+    queryKey: ['beeswarm-rankings-3', beeswarmMetric3, rankingRoleGroupParam, rankingPosGroupParam],
     queryFn: () =>
-      rankingsApi.getTopPlayers(beeswarmMetric3, 500, undefined, undefined, targetRoleGroup),
+      rankingsApi.getTopPlayers(beeswarmMetric3, 500, rankingPosGroupParam, undefined, rankingRoleGroupParam),
+    enabled: cohortQueriesEnabled,
     staleTime: 1000 * 60 * 10,
   });
 
@@ -306,10 +353,10 @@ export function useScoutingReportData() {
 
   // Sync position group when profile loads
   useEffect(() => {
-    if (profile?.position_group) {
+    if (!isPlayerLoading && profile?.position_group) {
       setSelectedPositionGroup(profile.position_group);
     }
-  }, [profile?.position_group]);
+  }, [isPlayerLoading, profile?.position_group]);
 
   // Click outside handlers
   useEffect(() => {
@@ -382,8 +429,8 @@ export function useScoutingReportData() {
   );
 
   const radarGeometry = useMemo(
-    () => computeRadarGeometry(activeMetrics, seasonStats),
-    [activeMetrics, seasonStats]
+    () => (isPlayerLoading ? [] : computeRadarGeometry(activeMetrics, seasonStats)),
+    [isPlayerLoading, activeMetrics, seasonStats]
   );
 
   // --------------------------------------------------------------------------
@@ -396,8 +443,8 @@ export function useScoutingReportData() {
     recoveriesCount,
     aerialCount,
   } = useMemo(
-    () => computeDefendingGrid(defendingData, seasonStats),
-    [defendingData, seasonStats]
+    () => computeDefendingGrid(isDefendingLoading ? null : defendingData, isPlayerLoading ? null : seasonStats),
+    [isDefendingLoading, defendingData, isPlayerLoading, seasonStats]
   );
 
   const getDefendingCellFill = useCallback(
@@ -413,11 +460,13 @@ export function useScoutingReportData() {
         scatterMetricX,
         scatterMetricY,
         playerId,
-        profile,
-        seasonStats,
+        profile: isPlayerLoading ? undefined : profile,
+        seasonStats: isPlayerLoading ? undefined : seasonStats,
         similarPlayers,
         similarPlayersMap,
         selectedPositionGroup,
+        targetRoleGroup,
+        playerPositionGroup,
         excludedTeamNames,
         minAge,
         maxAge,
@@ -431,11 +480,14 @@ export function useScoutingReportData() {
       scatterMetricX,
       scatterMetricY,
       playerId,
+      isPlayerLoading,
       profile,
       seasonStats,
       similarPlayers,
       similarPlayersMap,
       selectedPositionGroup,
+      targetRoleGroup,
+      playerPositionGroup,
       excludedTeamNames,
       minAge,
       maxAge,
@@ -455,11 +507,13 @@ export function useScoutingReportData() {
         b2Rankings,
         b3Rankings,
         playerId,
-        profile,
-        seasonStats,
+        profile: isPlayerLoading ? undefined : profile,
+        seasonStats: isPlayerLoading ? undefined : seasonStats,
         similarPlayers,
         similarPlayersMap,
         selectedPositionGroup,
+        targetRoleGroup,
+        playerPositionGroup,
         excludedTeamNames,
         minAge,
         maxAge,
@@ -475,11 +529,14 @@ export function useScoutingReportData() {
       b2Rankings,
       b3Rankings,
       playerId,
+      isPlayerLoading,
       profile,
       seasonStats,
       similarPlayers,
       similarPlayersMap,
       selectedPositionGroup,
+      targetRoleGroup,
+      playerPositionGroup,
       excludedTeamNames,
       minAge,
       maxAge,
@@ -494,19 +551,21 @@ export function useScoutingReportData() {
     [similarPlayers]
   );
 
-  const playerAge = calculateAge(profile?.date_of_birth);
-  const countryCode = getCountryCode(profile?.nationality);
-  const playerName = profile?.name || 'Marco Huamán';
+  const playerAge = isPlayerLoading ? null : calculateAge(profile?.date_of_birth);
+  const countryCode = isPlayerLoading ? '' : getCountryCode(profile?.nationality);
+  const playerName = isPlayerLoading ? '' : (profile?.name || '');
   const positionLabel = (() => {
+    if (isPlayerLoading) return '';
     const role = seasonStats?.cohort_role_group || profile?.cohort_role_group;
     if (role) {
       return t.floor1.roles[role] || role;
     }
-    const rawPos =
-      (profile?.position === 'D' ? 'Full Back' : profile?.position) ||
-      selectedPositionGroup ||
-      'Full Back';
-    return t.floor1.roles[rawPos] || rawPos;
+    const posGroup = profile?.position_group;
+    if (posGroup) {
+      return t.floor1.roles[posGroup] || posGroup;
+    }
+    const rawPos = profile?.position;
+    return rawPos ? (t.floor1.roles[rawPos] || rawPos) : '';
   })();
 
   const formatCohortAbbr = (role: string | null | undefined): string | null => {
@@ -520,18 +579,21 @@ export function useScoutingReportData() {
   };
 
   const cohortCount = useMemo(() => {
+    if (isPlayerLoading) return null;
     if (scatterResult.rawScatterPoints && scatterResult.rawScatterPoints.length > 0) {
       return scatterResult.rawScatterPoints.length;
     }
     if (xRankings && xRankings.length > 0) {
       return xRankings.length;
     }
-    return 34;
-  }, [scatterResult.rawScatterPoints, xRankings]);
+    return null;
+  }, [isPlayerLoading, scatterResult.rawScatterPoints, xRankings]);
 
   const cohortHeaderLabel = useMemo(() => {
+    if (isPlayerLoading) return '';
     const size = seasonStats?.cohort_size ?? cohortCount;
-    const role = seasonStats?.cohort_role_group;
+    if (size === null || size === undefined) return '';
+    const role = seasonStats?.cohort_role_group || profile?.cohort_role_group;
     if (role) {
       const abbr = formatCohortAbbr(role);
       return `vs ${size} ${abbr}`;
@@ -539,8 +601,10 @@ export function useScoutingReportData() {
     const posPlural = getPositionGroupPlural(profile?.position_group || playerPositionGroup);
     return `vs ${size} ${posPlural}`;
   }, [
+    isPlayerLoading,
     seasonStats?.cohort_role_group,
     seasonStats?.cohort_size,
+    profile?.cohort_role_group,
     cohortCount,
     profile?.position_group,
     playerPositionGroup,
@@ -648,6 +712,11 @@ export function useScoutingReportData() {
     isPlayerSearchOpen,
     setIsPlayerSearchOpen,
     isProfileLoading,
+    isProfileFetching,
+    isSeasonStatsLoading,
+    isSeasonStatsFetching,
+    isPlayerLoading,
+    isDefendingLoading,
     profile,
     playerSearchQuery,
     setPlayerSearchQuery,

@@ -5,7 +5,7 @@ export const RADAR_CENTER_Y = 350;
 export const RADAR_MAX_RADIUS = 252;
 export const RADAR_LABEL_RADIUS = 307;
 
-export const DEFAULT_PLAYER_ID = 1090720; // Marco Huamán
+export const DEFAULT_PLAYER_ID = 1090720;
 
 export const RADAR_METRICS: RadarMetricDef[] = [
   // Attacking / Finishing (Shades of Crimson Red)

@@ -33,6 +33,7 @@ export interface ScoutingFloor03Props {
   tacklesCount: number;
   recoveriesCount: number;
   aerialCount: number;
+  isDefendingLoading?: boolean;
   getDefendingCellFill: (count: number) => string;
   t: ScoutingTranslations;
 }
@@ -58,6 +59,7 @@ export const ScoutingFloor03: React.FC<ScoutingFloor03Props> = ({
   tacklesCount,
   recoveriesCount,
   aerialCount,
+  isDefendingLoading = false,
   getDefendingCellFill,
   t,
 }) => {
@@ -123,6 +125,7 @@ export const ScoutingFloor03: React.FC<ScoutingFloor03Props> = ({
           tacklesCount={tacklesCount}
           recoveriesCount={recoveriesCount}
           aerialCount={aerialCount}
+          isLoading={isDefendingLoading}
           getDefendingCellFill={getDefendingCellFill}
           t={t}
         />
