@@ -13,98 +13,184 @@ logger = logging.getLogger(__name__)
 MIN_CLASSIFIED_MINUTES = 180
 MIN_COHORT_SIZE = 25
 MIN_QUALIFIED_MINUTES = 450
+MIN_SPATIAL_EVENTS = 15
+FLANK_Y_LOW = 22.0
+FLANK_Y_HIGH = 78.0
+R1_PCT_FLANK_THRESHOLD = 0.50
+R1_AVG_ABS_Y_THRESHOLD = 27.5
 
-# Mapping: (code, position_group, role_group)
+# Mapping: (code, role_group) — PRIMARY KEY (code) without position_group lock
 ROLE_MAPPINGS = [
-    # Defender
-    ('CB', 'Defender', 'Centre Back'),
-    ('LCB', 'Defender', 'Centre Back'),
-    ('RCB', 'Defender', 'Centre Back'),
-    ('LB', 'Defender', 'Full Back'),
-    ('RB', 'Defender', 'Full Back'),
-    ('LWB', 'Defender', 'Full Back'),
-    ('RWB', 'Defender', 'Full Back'),
-    # Midfielder
-    ('LDM', 'Midfielder', 'Defensive Mid'),
-    ('RDM', 'Midfielder', 'Defensive Mid'),
-    ('CDM', 'Midfielder', 'Defensive Mid'),
-    ('LCDM', 'Midfielder', 'Defensive Mid'),
-    ('RCDM', 'Midfielder', 'Defensive Mid'),
-    ('LCM', 'Midfielder', 'Central Mid'),
-    ('RCM', 'Midfielder', 'Central Mid'),
-    ('CM', 'Midfielder', 'Central Mid'),
-    ('CAM', 'Midfielder', 'Wide/AM'),
-    ('LAM', 'Midfielder', 'Wide/AM'),
-    ('RAM', 'Midfielder', 'Wide/AM'),
-    ('LCAM', 'Midfielder', 'Wide/AM'),
-    ('LM', 'Midfielder', 'Wide/AM'),
-    ('RM', 'Midfielder', 'Wide/AM'),
-    ('LW', 'Midfielder', 'Wide/AM'),
-    ('RW', 'Midfielder', 'Wide/AM'),
-    ('LWM', 'Midfielder', 'Wide/AM'),
-    ('RWM', 'Midfielder', 'Wide/AM'),
-    ('LW', 'Forward', 'Wide/AM'),
-    ('RW', 'Forward', 'Wide/AM'),
+    # Centre Back
+    ('CB', 'Centre Back'),
+    ('LCB', 'Centre Back'),
+    ('RCB', 'Centre Back'),
+    # Full Back
+    ('LB', 'Full Back'),
+    ('RB', 'Full Back'),
+    ('LWB', 'Full Back'),
+    ('RWB', 'Full Back'),
+    # Defensive Mid
+    ('LDM', 'Defensive Mid'),
+    ('RDM', 'Defensive Mid'),
+    ('CDM', 'Defensive Mid'),
+    ('LCDM', 'Defensive Mid'),
+    ('RCDM', 'Defensive Mid'),
+    # Central Mid
+    ('LCM', 'Central Mid'),
+    ('RCM', 'Central Mid'),
+    ('CM', 'Central Mid'),
+    # Attacking Mid
+    ('CAM', 'Attacking Mid'),
+    ('LCAM', 'Attacking Mid'),
+    ('RCAM', 'Attacking Mid'),
+    # Winger (includes LAM/RAM base fallback when total_spatial_events < 15)
+    ('LW', 'Winger'),
+    ('RW', 'Winger'),
+    ('LM', 'Winger'),
+    ('RM', 'Winger'),
+    ('LWM', 'Winger'),
+    ('RWM', 'Winger'),
+    ('LAM', 'Winger'),
+    ('RAM', 'Winger'),
     # Striker
-    ('ST', 'Forward', 'Striker'),
-    ('CF', 'Forward', 'Striker'),
-    ('SS', 'Forward', 'Striker'),
-    ('RS', 'Forward', 'Striker'),
-    ('LS', 'Forward', 'Striker'),
-    ('ST', 'Midfielder', 'Striker'),
-    ('CF', 'Midfielder', 'Striker'),
-    ('SS', 'Midfielder', 'Striker'),
-    ('RS', 'Midfielder', 'Striker'),
-    ('LS', 'Midfielder', 'Striker'),
+    ('ST', 'Striker'),
+    ('CF', 'Striker'),
+    ('SS', 'Striker'),
+    ('RS', 'Striker'),
+    ('LS', 'Striker'),
 ]
 
 INIT_ROLE_TABLE_SQL = """
-CREATE TABLE IF NOT EXISTS position_role_map (
-    code TEXT NOT NULL,
-    position_group TEXT NOT NULL,
-    role_group TEXT NOT NULL,
-    PRIMARY KEY (code, position_group)
+DROP VIEW IF EXISTS player_role_groups;
+DROP TABLE IF EXISTS position_role_map;
+CREATE TABLE position_role_map (
+    code TEXT PRIMARY KEY,
+    role_group TEXT NOT NULL
+);
+"""
+
+INIT_SPATIAL_TABLES_IF_MISSING_SQL = """
+CREATE TABLE IF NOT EXISTS player_passes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    match_id INTEGER,
+    player_id INTEGER,
+    x_start REAL,
+    y_start REAL,
+    x_end REAL,
+    y_end REAL,
+    is_successful BOOLEAN,
+    created_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS player_ball_carries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    match_id INTEGER,
+    player_id INTEGER,
+    season_id INTEGER,
+    x_start REAL,
+    y_start REAL,
+    x_end REAL,
+    y_end REAL,
+    is_home BOOLEAN,
+    created_at TEXT NOT NULL DEFAULT ''
 );
 """
 
 INIT_ROLE_VIEW_SQL = f"""
 DROP VIEW IF EXISTS player_role_groups;
+-- Umbrales de clasificación táctica de roles:
+--   * Bandas laterales (flank): y_start <= {FLANK_Y_LOW} OR y_start >= {FLANK_Y_HIGH}
+--   * Regla R1_50 en LAM/RAM: pct_flank >= {R1_PCT_FLANK_THRESHOLD:.2f} OR avg_abs_y_center >= {R1_AVG_ABS_Y_THRESHOLD} -> 'Winger', en caso contrario 'Attacking Mid'
+--   * Muestra espacial mínima para desambiguar LAM/RAM: total_spatial_events >= {MIN_SPATIAL_EVENTS} (si < {MIN_SPATIAL_EVENTS} -> 'Winger')
+--   * Mínimo de minutos clasificados para asignar rol de temporada: classified_minutes >= {MIN_CLASSIFIED_MINUTES} (sin respaldo Nivel 2)
 CREATE VIEW player_role_groups AS
-WITH player_roles AS (
-    SELECT 
+WITH clean_passes AS (
+    SELECT match_id, player_id, x_start, y_start
+    FROM player_passes
+    WHERE x_start IS NOT NULL AND y_start IS NOT NULL
+      AND x_end IS NOT NULL AND y_end IS NOT NULL
+      AND NOT (x_start = 0 AND y_start = 0 AND x_end = 0 AND y_end = 0)
+      AND x_start BETWEEN 0 AND 100 AND y_start BETWEEN 0 AND 100
+      AND x_end BETWEEN 0 AND 100 AND y_end BETWEEN 0 AND 100
+),
+clean_carries AS (
+    SELECT match_id, player_id, x_start, y_start
+    FROM player_ball_carries
+    WHERE x_start IS NOT NULL AND y_start IS NOT NULL
+      AND x_end IS NOT NULL AND y_end IS NOT NULL
+      AND NOT (x_start = 0 AND y_start = 0 AND x_end = 0 AND y_end = 0)
+      AND x_start BETWEEN 0 AND 100 AND y_start BETWEEN 0 AND 100
+      AND x_end BETWEEN 0 AND 100 AND y_end BETWEEN 0 AND 100
+    GROUP BY match_id, player_id, x_start, y_start, x_end, y_end
+),
+all_spatial_events AS (
+    SELECT match_id, player_id, x_start, y_start FROM clean_passes
+    UNION ALL
+    SELECT match_id, player_id, x_start, y_start FROM clean_carries
+),
+player_spatial_footprint AS (
+    SELECT
+        player_id,
+        COUNT(*) AS total_spatial_events,
+        AVG(CASE WHEN y_start <= {FLANK_Y_LOW} OR y_start >= {FLANK_Y_HIGH} THEN 1.0 ELSE 0.0 END) AS pct_flank,
+        AVG(ABS(y_start - 50.0)) AS avg_abs_y_center
+    FROM all_spatial_events
+    GROUP BY player_id
+),
+match_effective_roles AS (
+    SELECT
         p.player_id,
-        prm.role_group,
-        SUM(COALESCE(pms.minutes_played, 0)) as role_minutes
+        CASE
+            WHEN pms.position IN ('LAM', 'RAM') THEN
+                CASE
+                    WHEN COALESCE(psf.total_spatial_events, 0) < {MIN_SPATIAL_EVENTS} THEN 'Winger'
+                    WHEN psf.pct_flank >= {R1_PCT_FLANK_THRESHOLD:.2f} OR psf.avg_abs_y_center >= {R1_AVG_ABS_Y_THRESHOLD} THEN 'Winger'
+                    ELSE 'Attacking Mid'
+                END
+            ELSE prm.role_group
+        END AS effective_role_group,
+        COALESCE(pms.minutes_played, 0) AS minutes_played
     FROM players p
     JOIN player_match_stats pms ON p.player_id = pms.player_id
-    JOIN position_role_map prm ON pms.position = prm.code AND p.position_group = prm.position_group
-    GROUP BY p.player_id, prm.role_group
+    JOIN position_role_map prm ON pms.position = prm.code
+    LEFT JOIN player_spatial_footprint psf ON p.player_id = psf.player_id
+),
+player_roles AS (
+    SELECT
+        player_id,
+        effective_role_group AS role_group,
+        SUM(minutes_played) AS role_minutes
+    FROM match_effective_roles
+    GROUP BY player_id, effective_role_group
 ),
 player_totals AS (
-    SELECT 
+    SELECT
         player_id,
-        SUM(role_minutes) as classified_minutes,
-        MAX(role_minutes) as max_minutes
+        SUM(role_minutes) AS classified_minutes,
+        MAX(role_minutes) AS max_minutes
     FROM player_roles
     GROUP BY player_id
 ),
 top_roles AS (
-    SELECT 
+    SELECT
         pr.player_id,
         pr.role_group,
         pt.classified_minutes,
-        COUNT(*) OVER (PARTITION BY pr.player_id) as top_role_count
+        COUNT(*) OVER (PARTITION BY pr.player_id) AS top_role_count
     FROM player_roles pr
-    JOIN player_totals pt ON pr.player_id = pt.player_id AND pr.role_minutes = pt.max_minutes
+    JOIN player_totals pt
+      ON pr.player_id = pt.player_id
+     AND pr.role_minutes = pt.max_minutes
 )
-SELECT 
+SELECT
     p.player_id,
-    CASE 
+    CASE
         WHEN tr.classified_minutes < {MIN_CLASSIFIED_MINUTES} THEN NULL
         WHEN tr.top_role_count > 1 THEN NULL
         ELSE tr.role_group
-    END as role_group,
-    COALESCE(tr.classified_minutes, 0) as classified_minutes
+    END AS role_group,
+    COALESCE(tr.classified_minutes, 0) AS classified_minutes
 FROM players p
 LEFT JOIN top_roles tr ON p.player_id = tr.player_id
 GROUP BY p.player_id;
@@ -132,6 +218,9 @@ CREATE TABLE IF NOT EXISTS player_season_role_percentiles (
     clearances_pct REAL,
     shots_on_target_pct REAL,
     aerial_duels_won_pct REAL,
+    xt_total_pos_pct REAL,
+    xt_pass_pos_pct REAL,
+    xt_carry_pos_pct REAL,
     FOREIGN KEY (player_id) REFERENCES players(player_id)
 );
 
@@ -150,14 +239,15 @@ def init_roles_schema(conn: sqlite3.Connection) -> None:
     """
     Idempotent initialization of position_role_map table, player_role_groups view,
     player_season_role_percentiles table, and role_metric_quality table.
-    Safe to run repeatedly on startup or migration.
+    Matches Migration 026 exactly without reverting any schema or view logic.
     """
     cursor = conn.cursor()
-    cursor.execute(INIT_ROLE_TABLE_SQL)
+    cursor.executescript(INIT_SPATIAL_TABLES_IF_MISSING_SQL)
+    cursor.executescript(INIT_ROLE_TABLE_SQL)
     cursor.executemany(
         """
-        INSERT OR REPLACE INTO position_role_map (code, position_group, role_group)
-        VALUES (?, ?, ?);
+        INSERT INTO position_role_map (code, role_group)
+        VALUES (?, ?);
         """,
         ROLE_MAPPINGS
     )

@@ -35,7 +35,8 @@ const ROLE_FILTER_OPTIONS: { value: string; label: string }[] = [
   { value: 'Full Back', label: 'Full Back' },
   { value: 'Defensive Mid', label: 'Defensive Mid' },
   { value: 'Central Mid', label: 'Central Mid' },
-  { value: 'Wide/AM', label: 'Wide/AM' },
+  { value: 'Attacking Mid', label: 'Mediapuntas (AM)' },
+  { value: 'Winger', label: 'Extremos (W)' },
   { value: 'Striker', label: 'Striker' },
 ];
 

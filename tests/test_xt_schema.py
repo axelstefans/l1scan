@@ -31,12 +31,16 @@ def _get_table_info(conn: sqlite3.Connection, table_name: str):
 
 
 def test_migrations_apply_cleanly_to_version_25(migrated_conn):
-    """1. Aplicar 001..025 sobre una BD limpia sin errores; MAX(version) de schema_version = 25."""
+    """1. Aplicar migraciones sobre una BD limpia sin errores; version 25 presente en schema_version."""
     row = migrated_conn.execute(
         "SELECT MAX(version) AS max_version FROM schema_version"
     ).fetchone()
+    v25 = migrated_conn.execute(
+        "SELECT version FROM schema_version WHERE version = 25"
+    ).fetchone()
     assert row is not None
-    assert row["max_version"] == 25
+    assert row["max_version"] >= 25
+    assert v25 is not None and v25["version"] == 25
 
 
 def test_xt_grid_cells_schema_and_pk(migrated_conn):
@@ -177,8 +181,12 @@ def test_player_match_xt_indexes(migrated_conn):
 
 def test_run_migrations_idempotent_on_second_call(migrated_conn):
     """5. Llamar run_migrations por segunda vez no falla ni cambia la versión."""
+    before = migrated_conn.execute(
+        "SELECT MAX(version) AS max_version FROM schema_version"
+    ).fetchone()["max_version"]
     run_migrations(migrated_conn, MIGRATIONS_DIR)
     row = migrated_conn.execute(
         "SELECT MAX(version) AS max_version FROM schema_version"
     ).fetchone()
-    assert row["max_version"] == 25
+    assert row["max_version"] == before
+    assert row["max_version"] >= 25

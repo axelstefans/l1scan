@@ -31,6 +31,9 @@ NON_VOLUME_STATS = [
 
 ALL_STATS = VOLUME_STATS + NON_VOLUME_STATS
 
+# Total expected metrics per active role in role_metric_quality (17 base stats + 3 xT stats = 20)
+EXPECTED_ROLE_QUALITY_METRICS = len(ALL_STATS) + 3
+
 ROLE_PERCENTILE_COLUMNS = [
     'player_id', 'role_group', 'cohort_size',
     'goals_pct', 'assists_pct', 'key_passes_pct', 'successful_dribbles_pct',
@@ -41,11 +44,17 @@ ROLE_PERCENTILE_COLUMNS = [
     'shots_on_target_pct', 'aerial_duels_won_pct'
 ]
 
+
+def compute_low_confidence_flag(zero_share: float, cohort_size: int) -> int:
+    """Returns 1 if zero_share >= 0.30 or cohort_size < MIN_COHORT_SIZE (25), else 0."""
+    return 1 if (zero_share >= 0.30 or cohort_size < MIN_COHORT_SIZE) else 0
+
+
 def compute_and_store_role_percentiles(conn: sqlite3.Connection) -> None:
     """
     Compute percentiles within tactical role cohorts and populate:
     1. player_season_role_percentiles
-    2. role_metric_quality
+    2. role_metric_quality (bounded delete on ALL_STATS + cleanup of inactive roles)
     """
     logger.info("Computing player season tactical role percentiles...")
     init_roles_schema(conn)
@@ -90,7 +99,7 @@ def compute_and_store_role_percentiles(conn: sqlite3.Connection) -> None:
     # Fallback cohort sizes by position_group
     pos_cohort_sizes = qual_df.groupby('position_group').size().to_dict()
 
-    # Valid role cohorts (must have >= MIN_COHORT_SIZE qualified players and be outfield defense/midfield)
+    # Valid role cohorts (must have >= MIN_COHORT_SIZE qualified players and be outfield tactical role)
     role_counts = qual_df[qual_df['role_group'].notna()].groupby('role_group').size().to_dict()
     valid_roles = {r for r, count in role_counts.items() if count >= MIN_COHORT_SIZE and r not in ('Forward', 'Goalkeeper')}
 
@@ -183,7 +192,24 @@ def compute_and_store_role_percentiles(conn: sqlite3.Connection) -> None:
     tuples = [tuple(r.get(c) for c in ROLE_PERCENTILE_COLUMNS) for r in result_records]
     cursor.executemany(upsert_role_pct_sql, tuples)
 
-    # 4. Compute role_metric_quality for valid roles and fallback position groups
+    # 4. Compute role_metric_quality for active groups (valid tactical roles + fallback position groups)
+    active_groups = sorted(set(valid_roles) | set(pos_cohort_sizes.keys()))
+
+    # Bounded delete: remove only the 17 metrics managed by this module, plus any obsolete role_group
+    stat_placeholders = ", ".join(["?"] * len(ALL_STATS))
+    cursor.execute(
+        f"DELETE FROM role_metric_quality WHERE metric IN ({stat_placeholders})",
+        tuple(ALL_STATS),
+    )
+    if active_groups:
+        role_placeholders = ", ".join(["?"] * len(active_groups))
+        cursor.execute(
+            f"DELETE FROM role_metric_quality WHERE role_group NOT IN ({role_placeholders})",
+            tuple(active_groups),
+        )
+    else:
+        cursor.execute("DELETE FROM role_metric_quality")
+
     quality_records = []
 
     # Valid tactical roles
@@ -194,7 +220,7 @@ def compute_and_store_role_percentiles(conn: sqlite3.Connection) -> None:
             col = f'{stat}_p90' if stat in VOLUME_STATS else stat
             zero_share = float((sub[col] == 0).mean())
             tie_share = float(sub[col].duplicated(keep=False).mean())
-            low_conf = 1 if (zero_share >= 0.30 or c_size < 40) else 0
+            low_conf = compute_low_confidence_flag(zero_share, c_size)
             quality_records.append((role, stat, c_size, round(zero_share, 4), round(tie_share, 4), low_conf))
 
     # Fallback position groups
@@ -205,7 +231,7 @@ def compute_and_store_role_percentiles(conn: sqlite3.Connection) -> None:
             col = f'{stat}_p90' if stat in VOLUME_STATS else stat
             zero_share = float((sub[col] == 0).mean())
             tie_share = float(sub[col].duplicated(keep=False).mean())
-            low_conf = 1 if (zero_share >= 0.30 or c_size < 40) else 0
+            low_conf = compute_low_confidence_flag(zero_share, c_size)
             quality_records.append((pos, stat, c_size, round(zero_share, 4), round(tie_share, 4), low_conf))
 
     upsert_quality_sql = """

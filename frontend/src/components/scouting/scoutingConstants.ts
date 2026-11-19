@@ -84,6 +84,32 @@ export const ROLE_RADAR_KEYS: Record<string, string[]> = {
     'accurate_final_third_passes',
     'accurate_passes_percentage',
   ],
+  'Winger': [
+    'goals',
+    'expected_goals',
+    'assists',
+    'key_passes',
+    'successful_dribbles',
+    'accurate_final_third_passes',
+  ],
+  'Striker': [
+    'goals',
+    'expected_goals',
+    'shots_on_target',
+    'assists',
+    'key_passes',
+    'aerial_duels_won',
+  ],
+  'Wide/AM': [
+    'goals',
+    'expected_goals',
+    'shots_on_target',
+    'assists',
+    'key_passes',
+    'successful_dribbles',
+    'accurate_final_third_passes',
+    'accurate_passes_percentage',
+  ],
 };
 
 export const RADAR_SLICE_OPTIONS = RADAR_METRICS.map(m => m.key);
@@ -115,6 +141,20 @@ export const ROLE_METRIC_PRESETS: Record<string, RoleMetricPreset> = {
     beeswarm1: 'shots_on_target',
     beeswarm2: 'big_chances_missed',
     beeswarm3: 'aerial_duels_won',
+  },
+  'Attacking Mid': {
+    xAxis: 'key_passes',
+    yAxis: 'assists',
+    beeswarm1: 'accurate_final_third_passes',
+    beeswarm2: 'expected_goals',
+    beeswarm3: 'successful_dribbles',
+  },
+  'Winger': {
+    xAxis: 'successful_dribbles',
+    yAxis: 'key_passes',
+    beeswarm1: 'assists',
+    beeswarm2: 'expected_goals',
+    beeswarm3: 'accurate_crosses',
   },
   'Wide/AM': {
     xAxis: 'key_passes',

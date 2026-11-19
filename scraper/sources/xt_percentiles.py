@@ -3,7 +3,8 @@ Batch calculation of Expected Threat (xT) percentiles (v1.0-xt) for:
   - player_season_percentiles (position_group cohort, minutes_played >= 450)
   - player_season_role_percentiles (tactical role_group cohort, minutes_played >= 450,
     excluding Forward/Goalkeeper and requiring MIN_COHORT_SIZE = 25, with fallback to
-    player_season_percentiles).
+    player_season_percentiles)
+  - role_metric_quality (bounded update for xt_total_pos, xt_pass_pos, xt_carry_pos).
 """
 
 import logging
@@ -12,14 +13,26 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 from scipy import stats
 
+from api.core.roles import MIN_QUALIFIED_MINUTES, MIN_COHORT_SIZE
 from scraper.sources.xt_model import compute_p90
 
 logger = logging.getLogger(__name__)
 
-MIN_QUALIFIED_MINUTES = 450
-MIN_COHORT_SIZE = 25
 EXCLUDED_ROLE_GROUPS = ("Forward", "Goalkeeper")
 XT_METRICS = ("xt_total_pos", "xt_pass_pos", "xt_carry_pos")
+
+
+def _compute_quality_stats(arr: np.ndarray) -> tuple[int, float, float, int]:
+    """Computes (cohort_size, zero_share, tie_share, low_confidence) for a 1D array."""
+    c_size = int(len(arr))
+    if c_size == 0:
+        return 0, 1.0, 0.0, 1
+    zero_share = float(np.mean(arr == 0))
+    _, counts = np.unique(arr, return_counts=True)
+    tie_count = int(np.sum(counts[counts > 1]))
+    tie_share = float(tie_count / c_size)
+    low_conf = 1 if (zero_share >= 0.30 or c_size < MIN_COHORT_SIZE) else 0
+    return c_size, round(zero_share, 4), round(tie_share, 4), low_conf
 
 
 def _resolve_active_and_target_season(
@@ -41,8 +54,9 @@ def compute_and_store_xt_percentiles(
 ) -> Dict[str, Any]:
     """
     Computes xt_total_pos_pct, xt_pass_pos_pct, and xt_carry_pos_pct using
-    scipy.stats.percentileofscore(..., kind='weak') and updates existing rows in
-    player_season_percentiles and player_season_role_percentiles.
+    scipy.stats.percentileofscore(..., kind='weak'), updates existing rows in
+    player_season_percentiles and player_season_role_percentiles, and populates
+    role_metric_quality for the 3 xT metrics across active roles.
     """
     if not isinstance(conn, sqlite3.Connection):
         return {"season_id": None, "skipped": True, "updated_group": 0, "updated_role": 0}
@@ -137,9 +151,9 @@ def compute_and_store_xt_percentiles(
     qualified = [p for p in players_data if p["minutes_played"] >= MIN_QUALIFIED_MINUTES]
 
     # Global cohorts by position_group (replicates scraper/sources/percentiles.py)
-    pos_groups = {p["position_group"] for p in players_data}
-    pos_distributions: Dict[Any, Dict[str, np.ndarray]] = {}
-    for pos in pos_groups:
+    pos_groups = {p["position_group"] for p in players_data if p["position_group"] is not None}
+    pos_distributions: Dict[str, Dict[str, np.ndarray]] = {}
+    for pos in sorted(pos_groups):
         pos_qual = [p for p in qualified if p["position_group"] == pos]
         if pos_qual:
             pos_distributions[pos] = {
@@ -157,7 +171,7 @@ def compute_and_store_xt_percentiles(
         rg for rg, cnt in role_counts.items() if cnt >= MIN_COHORT_SIZE
     }
     role_distributions: Dict[str, Dict[str, np.ndarray]] = {}
-    for rg in valid_roles:
+    for rg in sorted(valid_roles):
         role_qual = [p for p in qualified if p["role_group"] == rg]
         role_distributions[rg] = {
             m: np.array([p[m] for p in role_qual], dtype=float) for m in XT_METRICS
@@ -230,6 +244,43 @@ def compute_and_store_xt_percentiles(
         role_updates,
     )
 
+    # 5. Bounded update of role_metric_quality for the 3 xT metrics across active groups
+    active_groups = sorted(set(valid_roles) | set(pos_distributions.keys()))
+    xt_placeholders = ", ".join(["?"] * len(XT_METRICS))
+    cursor.execute(
+        f"DELETE FROM role_metric_quality WHERE metric IN ({xt_placeholders})",
+        tuple(XT_METRICS),
+    )
+    if active_groups:
+        role_placeholders = ", ".join(["?"] * len(active_groups))
+        cursor.execute(
+            f"DELETE FROM role_metric_quality WHERE role_group NOT IN ({role_placeholders})",
+            tuple(active_groups),
+        )
+    else:
+        cursor.execute("DELETE FROM role_metric_quality")
+
+    quality_records = []
+    for role in sorted(valid_roles):
+        for m in XT_METRICS:
+            c_size, z_share, t_share, low_conf = _compute_quality_stats(role_distributions[role][m])
+            quality_records.append((role, m, c_size, z_share, t_share, low_conf))
+
+    for pos in sorted(pos_distributions.keys()):
+        for m in XT_METRICS:
+            c_size, z_share, t_share, low_conf = _compute_quality_stats(pos_distributions[pos][m])
+            quality_records.append((pos, m, c_size, z_share, t_share, low_conf))
+
+    if quality_records:
+        cursor.executemany(
+            """
+            INSERT OR REPLACE INTO role_metric_quality (
+                role_group, metric, cohort_size, zero_share, tie_share, low_confidence
+            ) VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            quality_records,
+        )
+
     conn.commit()
     updated_group = cursor.execute(
         "SELECT COUNT(*) FROM player_season_percentiles WHERE xt_total_pos_pct IS NOT NULL"
@@ -240,7 +291,8 @@ def compute_and_store_xt_percentiles(
 
     logger.info(
         f"Updated xT percentiles for season {target_season}: "
-        f"{updated_group} in player_season_percentiles, {updated_role} in player_season_role_percentiles."
+        f"{updated_group} in player_season_percentiles, {updated_role} in player_season_role_percentiles, "
+        f"{len(quality_records)} xT entries in role_metric_quality."
     )
     return {
         "season_id": target_season,
