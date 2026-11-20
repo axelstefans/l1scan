@@ -28,91 +28,19 @@ export const RADAR_METRICS: RadarMetricDef[] = [
   { key: 'clearances', pctKey: 'clearances_pct', label: 'Clearances', shortLabel: 'Clearances', category: 'Defending', color: '#0F766E', hoverColor: '#0D9488' },
 ];
 
-export const ROLE_RADAR_KEYS: Record<string, string[]> = {
-  'Full Back': [
-    'key_passes',
-    'assists',
-    'accurate_final_third_passes',
-    'successful_dribbles',
-    'accurate_passes_percentage',
-    'tackles',
-    'interceptions',
-    'ground_duels_won_percentage',
-    'aerial_duels_won',
-    'clearances',
-  ],
-  'Centre Back': [
-    'accurate_passes_percentage',
-    'accurate_final_third_passes',
-    'key_passes',
-    'tackles',
-    'interceptions',
-    'clearances',
-    'aerial_duels_won',
-    'ground_duels_won_percentage',
-  ],
-  'Defensive Mid': [
-    'accurate_passes_percentage',
-    'accurate_final_third_passes',
-    'key_passes',
-    'successful_dribbles',
-    'tackles',
-    'interceptions',
-    'ground_duels_won_percentage',
-    'aerial_duels_won',
-    'clearances',
-  ],
-  'Central Mid': [
-    'accurate_passes_percentage',
-    'accurate_final_third_passes',
-    'key_passes',
-    'assists',
-    'successful_dribbles',
-    'tackles',
-    'interceptions',
-    'ground_duels_won_percentage',
-    'goals',
-    'expected_goals',
-  ],
-  'Attacking Mid': [
-    'goals',
-    'expected_goals',
-    'shots_on_target',
-    'assists',
-    'key_passes',
-    'successful_dribbles',
-    'accurate_final_third_passes',
-    'accurate_passes_percentage',
-  ],
-  'Winger': [
-    'goals',
-    'expected_goals',
-    'assists',
-    'key_passes',
-    'successful_dribbles',
-    'accurate_final_third_passes',
-  ],
-  'Striker': [
-    'goals',
-    'expected_goals',
-    'shots_on_target',
-    'assists',
-    'key_passes',
-    'aerial_duels_won',
-  ],
-  'Wide/AM': [
-    'goals',
-    'expected_goals',
-    'shots_on_target',
-    'assists',
-    'key_passes',
-    'successful_dribbles',
-    'accurate_final_third_passes',
-    'accurate_passes_percentage',
-  ],
-};
-
 export const RADAR_SLICE_OPTIONS = RADAR_METRICS.map(m => m.key);
+
+export const ROLE_RADAR_KEYS: Record<string, string[]> = {
+  'Centre Back': [...RADAR_SLICE_OPTIONS],
+  'Full Back': [...RADAR_SLICE_OPTIONS],
+  'Defensive Mid': [...RADAR_SLICE_OPTIONS],
+  'Central Mid': [...RADAR_SLICE_OPTIONS],
+  'Attacking Mid': [...RADAR_SLICE_OPTIONS],
+  'Winger': [...RADAR_SLICE_OPTIONS],
+  'Striker': [...RADAR_SLICE_OPTIONS],
+  'Goalkeeper': [...RADAR_SLICE_OPTIONS],
+  'Wide/AM': [...RADAR_SLICE_OPTIONS],
+};
 
 export const AVAILABLE_METRICS = [
   { key: 'goals', label: 'Goals', category: 'Attacking' },

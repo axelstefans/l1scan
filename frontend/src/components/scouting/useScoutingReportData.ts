@@ -413,7 +413,7 @@ export function useScoutingReportData() {
 
   useEffect(() => {
     setActiveRadarSlices(roleMetrics.map((m) => m.key));
-  }, [seasonStats?.cohort_role_group, playerId, roleMetrics]);
+  }, [seasonStats?.cohort_role_group, selectedPositionGroup, playerId, roleMetrics]);
 
   const activeMetrics = useMemo(() => {
     const allowedKeys = new Set(radarSliceOptions);
