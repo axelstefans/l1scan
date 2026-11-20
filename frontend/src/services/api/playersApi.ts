@@ -121,6 +121,7 @@ export interface PlayerMatchStats {
   result: string | null;
   score: string | null;
   position?: string | null;
+  position_source?: string | null;
   round?: number | null;
   tournament_name?: string | null;
 }

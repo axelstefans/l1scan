@@ -68,7 +68,7 @@ const ScoutingReport: React.FC = () => {
     isProfileLoading, isPlayerLoading, isDefendingLoading, profile, playerSearchQuery, setPlayerSearchQuery, isSearchLoading, searchResults,
     radarDropdownRef, isRadarDropdownOpen, setIsRadarDropdownOpen,
     activeRadarSlices, setActiveRadarSlices, radarSliceOptions, toggleRadarSlice,
-    dossierRef, seasonStats, matchStats, activeMetrics, radarGeometry,
+    dossierRef, seasonStats, matchStats, isMatchStatsLoading, activeMetrics, radarGeometry,
     hoveredMetric, setHoveredMetric, clubThemeColor, clubTextColor, clubTextRgb, radarBadgeTextColor,
     getSplitMetricLabel, currentLeaderboardStat, activeHoveredMetricDef, isTopPlayersLoading, topPlayers,
     teamMap, similarPlayers, similarPlayersMap, isSimilarLoading,
@@ -161,6 +161,7 @@ const ScoutingReport: React.FC = () => {
           profile={profile}
           seasonStats={seasonStats}
           matchStats={matchStats}
+          isMatchStatsLoading={isMatchStatsLoading}
           positionLabel={positionLabel}
           playerAge={playerAge}
           countryCode={countryCode}

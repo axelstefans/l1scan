@@ -127,7 +127,10 @@ export function useScoutingReportData() {
     isLoading: isSeasonStatsLoading,
     isFetching: isSeasonStatsFetching,
   } = usePlayerSeasonStats(playerId, 'role');
-  const { data: matchStats } = usePlayerMatchStats(playerId);
+  const {
+    data: matchStats,
+    isLoading: isMatchStatsLoading,
+  } = usePlayerMatchStats(playerId);
 
   const isPlayerLoading =
     isProfileLoading ||
@@ -734,6 +737,7 @@ export function useScoutingReportData() {
     dossierRef,
     seasonStats,
     matchStats,
+    isMatchStatsLoading,
     activeMetrics,
     radarGeometry,
     hoveredMetric,

@@ -4,6 +4,7 @@ import { ScoutingLang, TRANSLATIONS } from '../i18n/scoutingReport';
 
 interface TimeInPositionProps {
   matchStats: PlayerMatchStats[] | undefined;
+  isLoading?: boolean;
   themeColor?: string;
   title?: string;
   titleClassName?: string;
@@ -12,6 +13,12 @@ interface TimeInPositionProps {
   playerName?: string;
   minPctThreshold?: number;
   lang?: ScoutingLang;
+}
+
+interface PositionStat {
+  pos: string;
+  mins: number;
+  pct: number;
 }
 
 const VERTICAL_POSITION_COORDS: Record<string, { x: number; y: number }> = {
@@ -65,9 +72,53 @@ const POSITION_ALIASES: Record<string, string> = {
   CF: 'ST',
 };
 
-const GENERIC_POSITIONS = new Set(['D', 'M', 'F', 'G']);
+const GENERIC_POSITIONS = new Set(['D', 'M', 'F', 'G', 'UNKNOWN']);
 
-const MIN_PCT_THRESHOLD = 8;
+const MIN_TACTICAL_MINS = 15;
+const MIN_TACTICAL_SHARE = 0.01;
+const MIN_SUB_ONLY_SHARE = 0.05;
+const MAX_TABLE_POSITIONS = 5;
+
+const allocateHareNiemeyerPercentages = (
+  entries: Array<{ pos: string; totalMins: number }>
+): PositionStat[] => {
+  const totalDisplayedMins = entries.reduce((sum, item) => sum + item.totalMins, 0);
+  if (totalDisplayedMins <= 0 || entries.length === 0) return [];
+  if (entries.length === 1) {
+    return [{ pos: entries[0].pos, mins: entries[0].totalMins, pct: 100 }];
+  }
+
+  const rawShares = entries.map((item) => (item.totalMins / totalDisplayedMins) * 100);
+  const floors = rawShares.map(Math.floor);
+  const remainder = 100 - floors.reduce((a, b) => a + b, 0);
+
+  const remaindersWithMeta = rawShares
+    .map((share, idx) => ({
+      rem: share - floors[idx],
+      mins: entries[idx].totalMins,
+      idx,
+    }))
+    .sort((a, b) => {
+      if (Math.abs(b.rem - a.rem) > 1e-9) {
+        return b.rem - a.rem;
+      }
+      if (b.mins !== a.mins) {
+        return b.mins - a.mins;
+      }
+      return a.idx - b.idx;
+    });
+
+  const adjustedPcts = [...floors];
+  for (let i = 0; i < remainder; i++) {
+    adjustedPcts[remaindersWithMeta[i].idx] += 1;
+  }
+
+  return entries.map((item, idx) => ({
+    pos: item.pos,
+    mins: item.totalMins,
+    pct: adjustedPcts[idx],
+  }));
+};
 
 const getSphereRadius = (pct: number) => {
   const clamped = Math.max(1, Math.min(100, pct));
@@ -81,11 +132,11 @@ const getSphereOpacity = (pct: number, isPrimary: boolean) => {
 
 const TimeInPosition: React.FC<TimeInPositionProps> = ({
   matchStats,
+  isLoading = false,
   themeColor,
   title,
   className,
   playerName,
-  minPctThreshold = MIN_PCT_THRESHOLD,
   lang = 'en',
 }) => {
   const t1 = TRANSLATIONS[lang].floor1;
@@ -94,113 +145,112 @@ const TimeInPosition: React.FC<TimeInPositionProps> = ({
 
   const { positionStats, pitchStats, totalMinutes } = useMemo(() => {
     if (!matchStats || matchStats.length === 0) {
-      // Graceful fallback for Marco Huamán / demo mode
-      const demoPitch = [
-        { pos: 'LB', mins: 1499, pct: 70.08 },
-        { pos: 'LWB', mins: 360, pct: 16.83 },
-        { pos: 'RB', mins: 270, pct: 12.62 },
-      ];
       return {
-        positionStats: [
-          { pos: 'LB', mins: 1499, pct: 70 },
-          { pos: 'LWB', mins: 360, pct: 17 },
-          { pos: 'RB', mins: 270, pct: 13 },
-        ],
-        pitchStats: demoPitch,
-        totalMinutes: 2139,
-      };
-    }
-
-    let totalSeasonMins = 0;
-    const minsByPos: Record<string, number> = {};
-
-    matchStats.forEach((m) => {
-      if (m.position && m.minutes_played) {
-        let pos = m.position.toUpperCase().trim();
-        if (POSITION_ALIASES[pos]) {
-          pos = POSITION_ALIASES[pos];
-        }
-        minsByPos[pos] = (minsByPos[pos] || 0) + m.minutes_played;
-        totalSeasonMins += m.minutes_played;
-      }
-    });
-
-    if (totalSeasonMins === 0) {
-      return {
-        positionStats: [],
-        pitchStats: [],
+        positionStats: [] as PositionStat[],
+        pitchStats: [] as PositionStat[],
         totalMinutes: 0,
       };
     }
 
-    // 1. Calculate genuine season-share percentages strictly relative to totalSeasonMins
-    const rawStats = Object.entries(minsByPos)
-      .map(([pos, mins]) => ({
-        pos,
-        mins,
-        pct: (mins / totalSeasonMins) * 100,
-      }))
-      .sort((a, b) => b.mins - a.mins);
+    let totalSeasonMins = 0;
+    const accByPos: Record<string, { totalMins: number; startingMins: number; subMins: number }> = {};
 
-    // 2. Pitch SVG: all positions with recognizable tactical coordinates
-    const validPitchStats = rawStats.filter((stat) => {
-      if (GENERIC_POSITIONS.has(stat.pos)) return false;
-      const coords = VERTICAL_POSITION_COORDS[stat.pos];
-      return coords !== undefined && coords !== null;
+    matchStats.forEach((m) => {
+      const mins = m.minutes_played ?? 0;
+      if (mins <= 0) return;
+
+      totalSeasonMins += mins;
+
+      if (!m.position) return;
+      let pos = m.position.toUpperCase().trim();
+      if (POSITION_ALIASES[pos]) {
+        pos = POSITION_ALIASES[pos];
+      }
+      if (GENERIC_POSITIONS.has(pos) || !VERTICAL_POSITION_COORDS[pos]) {
+        return;
+      }
+
+      if (!accByPos[pos]) {
+        accByPos[pos] = { totalMins: 0, startingMins: 0, subMins: 0 };
+      }
+      accByPos[pos].totalMins += mins;
+      if (m.position_source === 'sub_incident') {
+        accByPos[pos].subMins += mins;
+      } else {
+        accByPos[pos].startingMins += mins;
+      }
     });
 
-    // 3. Bottom table: tactical positions with pctSeason >= minPctThreshold (fallback #1, max 5)
-    const tacticalRoles = rawStats.filter((stat) => !GENERIC_POSITIONS.has(stat.pos));
-    const qualified = tacticalRoles.filter((stat) => stat.pct >= (minPctThreshold ?? MIN_PCT_THRESHOLD));
-    const selectedRoles = (qualified.length > 0 ? qualified : tacticalRoles.slice(0, 1)).slice(0, 5);
+    const rawEntries = Object.entries(accByPos)
+      .map(([pos, acc]) => ({
+        pos,
+        totalMins: acc.totalMins,
+        startingMins: acc.startingMins,
+        subMins: acc.subMins,
+      }))
+      .sort((a, b) => b.totalMins - a.totalMins);
 
-    // 4. Hare-Niemeyer normalization (Largest Remainder Method) over sumQualifiedMins
-    const sumQualifiedMins = selectedRoles.reduce((sum, r) => sum + r.mins, 0);
-    let tableStats: Array<{ pos: string; mins: number; pct: number }> = [];
-
-    if (sumQualifiedMins > 0) {
-      if (selectedRoles.length === 1) {
-        tableStats = [{ pos: selectedRoles[0].pos, mins: selectedRoles[0].mins, pct: 100 }];
-      } else {
-        const rawShares = selectedRoles.map((r) => (r.mins / sumQualifiedMins) * 100);
-        const floors = rawShares.map(Math.floor);
-        const remainder = 100 - floors.reduce((a, b) => a + b, 0);
-
-        const remaindersWithMeta = rawShares
-          .map((share, idx) => ({
-            rem: share - floors[idx],
-            mins: selectedRoles[idx].mins,
-            idx,
-          }))
-          .sort((a, b) => {
-            if (Math.abs(b.rem - a.rem) > 1e-6) {
-              return b.rem - a.rem;
-            }
-            return b.mins - a.mins;
-          });
-
-        const adjustedPcts = [...floors];
-        for (let i = 0; i < remainder; i++) {
-          adjustedPcts[remaindersWithMeta[i].idx] += 1;
-        }
-
-        tableStats = selectedRoles.map((r, idx) => ({
-          pos: r.pos,
-          mins: r.mins,
-          pct: adjustedPcts[idx],
-        }));
-      }
+    const rawTacticalMins = rawEntries.reduce((sum, item) => sum + item.totalMins, 0);
+    if (rawTacticalMins === 0) {
+      return {
+        positionStats: [] as PositionStat[],
+        pitchStats: [] as PositionStat[],
+        totalMinutes: totalSeasonMins,
+      };
     }
 
+    const hasAnyStart = rawEntries.some((item) => item.startingMins > 0);
+
+    let filteredEntries = rawEntries.filter((item) => {
+      const rawShare = item.totalMins / rawTacticalMins;
+      if (item.totalMins < MIN_TACTICAL_MINS || rawShare < MIN_TACTICAL_SHARE) {
+        return false;
+      }
+      if (hasAnyStart && item.startingMins === 0 && rawShare < MIN_SUB_ONLY_SHARE) {
+        return false;
+      }
+      return true;
+    });
+
+    if (filteredEntries.length === 0 && rawEntries.length > 0) {
+      filteredEntries = [rawEntries[0]];
+    }
+
+    const unifiedPitchStats = allocateHareNiemeyerPercentages(filteredEntries);
+    const unifiedTableStats = unifiedPitchStats.slice(0, MAX_TABLE_POSITIONS);
+
     return {
-      positionStats: tableStats,
-      pitchStats: validPitchStats,
+      positionStats: unifiedTableStats,
+      pitchStats: unifiedPitchStats,
       totalMinutes: totalSeasonMins,
     };
-  }, [matchStats, minPctThreshold]);
+  }, [matchStats]);
 
   const topStats = positionStats;
   const primaryColor = themeColor || '#1e3a8a';
+
+  if (isLoading) {
+    return (
+      <div className={className || 'w-full h-full flex-1 flex flex-col gap-[8px] min-h-0'}>
+        <div className="bg-[#fafafa] border border-[#e0e0e0] rounded-[6px] p-2 flex-[3] flex flex-col justify-between min-h-0">
+          <div className="px-1 flex flex-col items-center gap-1.5 py-1">
+            <div className="h-3.5 w-36 bg-slate-200 rounded animate-pulse" />
+            <div className="h-2.5 w-28 bg-slate-200 rounded animate-pulse" />
+          </div>
+          <div className="flex-1 w-full min-h-[190px] bg-slate-200/80 rounded animate-pulse mt-1" />
+        </div>
+        <div className="bg-[#fafafa] border border-[#e0e0e0] rounded-[6px] p-4 flex-[1] flex flex-col justify-start gap-2.5 min-h-0 overflow-hidden">
+          {[0, 1, 2].map((idx) => (
+            <div key={idx} className="grid grid-cols-[auto_1fr_auto] gap-3 items-center py-[2px]">
+              <div className="w-[36px] h-[22px] rounded-full bg-slate-200 animate-pulse" />
+              <div className="h-3 w-12 mx-auto bg-slate-200 rounded animate-pulse" />
+              <div className="h-3 w-8 bg-slate-200 rounded animate-pulse" />
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={className || 'w-full h-full flex-1 flex flex-col gap-[8px] min-h-0'}>
@@ -314,7 +364,7 @@ const TimeInPosition: React.FC<TimeInPositionProps> = ({
                     textAnchor="middle"
                     fill="#1a1d1c"
                     fontWeight="bold"
-                    fontSize="7.8"
+                    fontSize="7.2"
                     className="select-none pointer-events-none"
                   >
                     {displayPos}
@@ -326,7 +376,7 @@ const TimeInPosition: React.FC<TimeInPositionProps> = ({
         )}
       </div>
 
-      {/* Bottom Card (Minutes List - normalized to 100%, comfortable padding) */}
+      {/* Bottom Card (Top 5 Positions - exact unified integer % from pitch) */}
       {topStats.length > 0 && (
         <div className="bg-[#fafafa] border border-[#e0e0e0] rounded-[6px] p-4 flex-[1] flex flex-col justify-start min-h-0 overflow-hidden">
           {topStats.map((stat) => {
@@ -337,7 +387,7 @@ const TimeInPosition: React.FC<TimeInPositionProps> = ({
                 className="grid grid-cols-[auto_1fr_auto] gap-3 items-center py-[4px] text-[11px]"
               >
                 <span
-                  className="w-[24px] h-[24px] rounded-full text-[9px] font-bold flex items-center justify-center font-sans text-white shrink-0"
+                  className="min-w-[36px] px-1.5 h-[22px] rounded-full text-[8.5px] font-bold flex items-center justify-center font-sans text-white shrink-0 whitespace-nowrap"
                   style={{ backgroundColor: primaryColor }}
                 >
                   {displayPos}
@@ -346,7 +396,7 @@ const TimeInPosition: React.FC<TimeInPositionProps> = ({
                   {stat.mins.toLocaleString()}
                 </span>
                 <span className="tabular-nums text-[#888888] text-right font-medium">
-                  {Math.round(stat.pct)}%
+                  {stat.pct}%
                 </span>
               </div>
             );

@@ -44,6 +44,7 @@ export interface ScoutingFloor01Props {
   profile: PlayerProfile | undefined;
   seasonStats: PlayerSeasonStats | undefined;
   matchStats: PlayerMatchStats[] | undefined;
+  isMatchStatsLoading?: boolean;
   positionLabel: string;
   playerAge: number | null;
   countryCode: string;
@@ -78,6 +79,7 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
   profile,
   seasonStats,
   matchStats,
+  isMatchStatsLoading,
   positionLabel,
   playerAge,
   countryCode,
@@ -609,6 +611,7 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
       <div className="w-full h-full flex flex-col gap-[8px] min-w-0">
         <TimeInPosition
           matchStats={matchStats}
+          isLoading={isPlayerLoading || Boolean(isMatchStatsLoading)}
           themeColor={clubThemeColor}
           orientation="vertical"
           playerName={playerName}

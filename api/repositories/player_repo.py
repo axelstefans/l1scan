@@ -214,6 +214,7 @@ def get_player_match_stats(db: sqlite3.Connection, player_id: int) -> List[Dict[
             CASE WHEN strftime('%m', m.match_date) >= '06' THEN 'Clausura' ELSE 'Apertura' END as tournament_name,
             pms.minutes_played,
             pms.position,
+            pms.position_source,
             pms.sofascore_rating,
             pms.goals,
             pms.assists,
