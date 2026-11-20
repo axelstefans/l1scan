@@ -1391,15 +1391,15 @@ def _get_team_shot_map_impl(
     shots = []
     for r in matched_rows:
         # Longitudinal coordinate normalization:
-        # In player_shots, coord_x represents distance in meters from target goal line (0 = goal line).
-        # We normalize to 0-100 scale where 0 is own goal line and 100 is target goal line.
+        # In player_shots, coord_x is on Sofascore's 0-100 scale (0 = target goal line, 100 = own goal line).
+        # Convert to attacking-forward 0-100 scale (0 = own goal line, 100 = target goal line).
         if r["coord_x"] is not None:
             raw_x = float(r["coord_x"])
-            norm_x = round(max(0.0, min(100.0, 100.0 - (raw_x / 105.0) * 100.0)), 1)
+            norm_x = round(max(0.0, min(100.0, 100.0 - raw_x)), 1)
         else:
             norm_x = 85.0
 
-        # Lateral coordinate: 0-100 scale
+        # Lateral coordinate: 0-100 scale (player_shots already has 0 = left flank, 100 = right flank)
         if r["coord_y"] is not None:
             norm_y = round(max(0.0, min(100.0, float(r["coord_y"]))), 1)
         else:
@@ -1563,7 +1563,11 @@ def _is_in_penalty_box(x: Optional[float], y: Optional[float]) -> bool:
 
 
 def _get_tactical_channel_id(y: Optional[float]) -> str:
-    """Map lateral coordinate y (0-100) to one of the 5 standard tactical channels."""
+    """
+    Map canonical lateral coordinate y (0 = left flank, 100 = right flank) to one of the 5 tactical channels.
+    Callers must normalize Opta/Sofascore pass/carry/dribble y (where 100 = left, 0 = right) via `100.0 - y`,
+    while player_shots.coord_y already follows 0 = left, 100 = right.
+    """
     if y is None:
         return "center"
     val = float(y)
@@ -1782,6 +1786,8 @@ def _get_team_attack_zones_impl(
     player_actions_by_channel = defaultdict(lambda: defaultdict(int))
 
     # Process passes and carries
+    # Polarity note: player_passes and player_ball_carries use Opta/Sofascore attacking X->100
+    # where y=100 is Left flank and y=0 is Right flank -> invert via (100.0 - y_s) for canonical channel mapping.
     for row in list(passes_rows) + list(carries_rows):
         x_s, y_s = float(row["x_start"]), float(row["y_start"])
         x_e, y_e = float(row["x_end"]), float(row["y_end"])
@@ -1791,22 +1797,22 @@ def _get_team_attack_zones_impl(
         enters_box = (not _is_in_penalty_box(x_s, y_s) and _is_in_penalty_box(x_e, y_e))
 
         if enters_final_third or enters_box:
-            ch = _get_tactical_channel_id(y_s)
+            ch = _get_tactical_channel_id(100.0 - y_s)
             entries_by_channel[ch] += 1
             player_actions_by_channel[ch][player_name] += 1
 
         if enters_box:
-            ch = _get_tactical_channel_id(y_s)
+            ch = _get_tactical_channel_id(100.0 - y_s)
             box_by_channel[ch] += 1
 
-    # Process dribbles / take-ons
+    # Process dribbles / take-ons (same Opta/Sofascore polarity: y=100 is Left, y=0 is Right)
     for row in dribbles_rows:
         y_val = float(row["y"])
-        ch = _get_tactical_channel_id(y_val)
+        ch = _get_tactical_channel_id(100.0 - y_val)
         player_name = row["player_name"] or "Jugador"
         player_actions_by_channel[ch][player_name] += 1
 
-    # Process shots
+    # Process shots (player_shots is rotated 180 deg with goal at X=0: coord_y=0 is Left, coord_y=100 is Right)
     for row in shots_rows:
         y_val = float(row["coord_y"]) if row["coord_y"] is not None else 50.0
         ch = _get_tactical_channel_id(y_val)

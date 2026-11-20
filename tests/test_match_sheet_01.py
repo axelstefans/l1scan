@@ -182,8 +182,8 @@ def _create_temp_match_db() -> sqlite3.Connection:
 
 def test_coordinate_normalization_and_rule_4a_own_half():
     """
-    Verify coordinate normalization x' = 100 - (coord_x / 105) * 100 and Rule 4A:
-    shots from own half (coord_x > 52.5m => raw_x < 50.0) are clamped to x = 50.0 with from_own_half = True.
+    Verify coordinate normalization x' = 100 - coord_x (Sofascore 0-100 scale) and Rule 4A:
+    shots from own half (coord_x > 50.0 => raw_x < 50.0) are clamped to x = 50.0 with from_own_half = True.
     """
     conn = _create_temp_match_db()
     cur = conn.cursor()
@@ -196,8 +196,8 @@ def test_coordinate_normalization_and_rule_4a_own_half():
         [(1001, 1, 100, 90), (1001, 3, 200, 90)],
     )
 
-    # 1 home goal close to goal line (coord_x = 10.5m => raw_x = 90.0)
-    # 1 away shot from own half (coord_x = 63.0m => raw_x = 40.0 => clamped x = 50.0, from_own_half = True)
+    # 1 home goal close to goal line (coord_x = 10.5 => raw_x = 89.5)
+    # 1 away shot from own half (coord_x = 63.0 => raw_x = 37.0 => clamped x = 50.0, from_own_half = True)
     cur.executemany(
         "INSERT INTO player_shots VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)",
         [
@@ -217,15 +217,15 @@ def test_coordinate_normalization_and_rule_4a_own_half():
     payload = _build_sheet_01_chances(conn, match_id=1001)
 
     home_shot = payload["module_03_home_shots"]["shots"][0]
-    assert home_shot["raw_x"] == 90.0
-    assert home_shot["x"] == 90.0
+    assert home_shot["raw_x"] == 89.5
+    assert home_shot["x"] == 89.5
     assert home_shot["y"] == 48.5
     assert home_shot["from_own_half"] is False
     assert home_shot["is_goal"] is True
     assert home_shot["outcome"] == "goal"
 
     away_shot = payload["module_04_away_shots"]["shots"][0]
-    assert away_shot["raw_x"] == 40.0
+    assert away_shot["raw_x"] == 37.0
     assert away_shot["x"] == 50.0
     assert away_shot["y"] == 30.0
     assert away_shot["from_own_half"] is True
@@ -475,7 +475,7 @@ def test_real_db_matches_with_and_without_xgot():
     assert without_xgot["module_06_shot_outcomes"]["away"]["woodwork"] == 1
     assert without_xgot["module_04_away_shots"]["own_half_shots_count"] == 1
     own_half_shot = [s for s in without_xgot["module_04_away_shots"]["shots"] if s["from_own_half"]][0]
-    assert own_half_shot["raw_x"] == 49.0
+    assert own_half_shot["raw_x"] == 46.4
     assert own_half_shot["x"] == 50.0
 
     # Contours also present in match 15607096

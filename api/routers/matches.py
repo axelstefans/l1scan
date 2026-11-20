@@ -565,7 +565,7 @@ def _compute_opponent_half_density_grids(
         grids[team_id][r_idx][c_idx] += 1
         raw_points[team_id].append((xf_clamped, yf_clamped))
 
-    # 1. Passes across entire pitch
+    # 1. Passes across entire pitch (Opta/Sofascore: y=100 is Left/top -> flip via 100 - y to match SVG top=0=Left)
     pass_pts = cursor.execute(
         """
         SELECT pms.team_id, pp.x_start, pp.y_start, pp.x_end, pp.y_end, pp.is_successful
@@ -579,11 +579,11 @@ def _compute_opponent_half_density_grids(
     for r in pass_pts:
         tid = int(r["team_id"])
         if r["x_start"] is not None and r["y_start"] is not None:
-            _add_point(tid, r["x_start"], r["y_start"])
+            _add_point(tid, r["x_start"], 100.0 - float(r["y_start"]))
         if r["is_successful"] == 1 and r["x_end"] is not None and r["y_end"] is not None:
-            _add_point(tid, r["x_end"], r["y_end"])
+            _add_point(tid, r["x_end"], 100.0 - float(r["y_end"]))
 
-    # 2. Ball carries across entire pitch (carry origin only per Decision 1A)
+    # 2. Ball carries across entire pitch (carry origin only per Decision 1A; flip y via 100 - y)
     carry_pts = cursor.execute(
         """
         SELECT
@@ -599,9 +599,9 @@ def _compute_opponent_half_density_grids(
     for r in carry_pts:
         tid = int(r["team_id"])
         if r["x_start"] is not None and r["y_start"] is not None:
-            _add_point(tid, r["x_start"], r["y_start"])
+            _add_point(tid, r["x_start"], 100.0 - float(r["y_start"]))
 
-    # 3. Dribbles across entire pitch
+    # 3. Dribbles across entire pitch (Opta/Sofascore: y=100 is Left -> flip via 100 - y)
     dribble_pts = cursor.execute(
         """
         SELECT pms.team_id, pd.x, pd.y
@@ -614,9 +614,9 @@ def _compute_opponent_half_density_grids(
     ).fetchall()
     for r in dribble_pts:
         if r["x"] is not None and r["y"] is not None:
-            _add_point(int(r["team_id"]), r["x"], r["y"])
+            _add_point(int(r["team_id"]), r["x"], 100.0 - float(r["y"]))
 
-    # 4. Defensive actions across entire pitch (if table exists in SQLite schema)
+    # 4. Defensive actions across entire pitch (Opta/Sofascore: y=100 is Left -> flip via 100 - y)
     def_pts = []
     try:
         def_pts = cursor.execute(
@@ -633,13 +633,13 @@ def _compute_opponent_half_density_grids(
         ).fetchall()
         for r in def_pts:
             if r["x"] is not None and r["y"] is not None:
-                _add_point(int(r["team_id"]), r["x"], r["y"])
+                _add_point(int(r["team_id"]), r["x"], 100.0 - float(r["y"]))
     except Exception:
         def_pts = []
 
     has_tracking_events = (len(pass_pts) + len(carry_pts) + len(dribble_pts) + len(def_pts)) > 0
 
-    # 5. Shots across entire pitch
+    # 5. Shots across entire pitch (player_shots.coord_y already uses 0=Left/top, 100=Right/bottom)
     if has_tracking_events:
         for s in processed_shots:
             raw_x_val = float(s.get("raw_x", s["x"]))
@@ -860,12 +860,13 @@ def _build_sheet_01_chances(db: sqlite3.Connection, match_id: int) -> Dict[str, 
         (match_id,),
     ).fetchall()
 
-    # Process shots and normalize coordinates (Option 4A: clamp x' < 50 to 50.0 with from_own_half = True)
+    # Process shots and normalize coordinates (player_shots.coord_x is on Sofascore 0-100 scale, 0 = target goal)
+    # Option 4A: clamp x' < 50 to 50.0 with from_own_half = True; norm_y stays unchanged (0 = left/top, 100 = right/bottom)
     processed_shots: List[Dict[str, Any]] = []
     for idx, r in enumerate(shot_rows):
         if r["coord_x"] is not None:
-            coord_x_m = float(r["coord_x"])
-            raw_norm_x = round(max(0.0, min(100.0, 100.0 - (coord_x_m / PITCH_LENGTH_M) * 100.0)), 1)
+            raw_x = float(r["coord_x"])
+            raw_norm_x = round(max(0.0, min(100.0, 100.0 - raw_x)), 1)
         else:
             raw_norm_x = 85.0
 
@@ -1815,8 +1816,8 @@ def _build_sheet_02_buildup(db: sqlite3.Connection, match_id: int) -> Dict[str, 
         density_shots = []
         for r in shot_rows:
             if r["coord_x"] is not None:
-                coord_x_m = float(r["coord_x"])
-                raw_norm_x = round(max(0.0, min(100.0, 100.0 - (coord_x_m / PITCH_LENGTH_M) * 100.0)), 1)
+                raw_x = float(r["coord_x"])
+                raw_norm_x = round(max(0.0, min(100.0, 100.0 - raw_x)), 1)
             else:
                 raw_norm_x = 85.0
             norm_y = round(max(0.0, min(100.0, float(r["coord_y"]))), 1) if r["coord_y"] is not None else 50.0
@@ -1911,16 +1912,17 @@ def _build_sheet_02_buildup(db: sqlite3.Connection, match_id: int) -> Dict[str, 
     )
 
     # 8. Module 06: Entry Origin Lane (Left / Centre / Right)
+    # Opta/Sofascore pass & carry lateral convention: y_start > 66.67 is Left flank, y_start < 33.33 is Right flank
     home_entries = m03_home["entries"]
     away_entries = m04_away["entries"]
 
-    home_lane_left = sum(1 for e in home_entries if e["y_start"] < 33.33)
+    home_lane_left = sum(1 for e in home_entries if e["y_start"] > 66.67)
     home_lane_centre = sum(1 for e in home_entries if 33.33 <= e["y_start"] <= 66.67)
-    home_lane_right = sum(1 for e in home_entries if e["y_start"] > 66.67)
+    home_lane_right = sum(1 for e in home_entries if e["y_start"] < 33.33)
 
-    away_lane_left = sum(1 for e in away_entries if e["y_start"] < 33.33)
+    away_lane_left = sum(1 for e in away_entries if e["y_start"] > 66.67)
     away_lane_centre = sum(1 for e in away_entries if 33.33 <= e["y_start"] <= 66.67)
-    away_lane_right = sum(1 for e in away_entries if e["y_start"] > 66.67)
+    away_lane_right = sum(1 for e in away_entries if e["y_start"] < 33.33)
 
     m06_lanes = [
         {"key": "left", "label": "Left", "home_val": home_lane_left, "away_val": away_lane_left},

@@ -169,18 +169,18 @@ def test_match_sheet_02_real_match_16280844():
     lanes_by_key = {lane["key"]: lane for lane in m06["lanes"]}
     assert set(lanes_by_key.keys()) == {"left", "centre", "right"}
 
-    assert lanes_by_key["left"]["home_val"] == 3
+    assert lanes_by_key["left"]["home_val"] == 11
     assert lanes_by_key["centre"]["home_val"] == 5
-    assert lanes_by_key["right"]["home_val"] == 11
+    assert lanes_by_key["right"]["home_val"] == 3
     assert (
         lanes_by_key["left"]["home_val"]
         + lanes_by_key["centre"]["home_val"]
         + lanes_by_key["right"]["home_val"]
     ) == m03["total_entries"]
 
-    assert lanes_by_key["left"]["away_val"] == 8
+    assert lanes_by_key["left"]["away_val"] == 2
     assert lanes_by_key["centre"]["away_val"] == 3
-    assert lanes_by_key["right"]["away_val"] == 2
+    assert lanes_by_key["right"]["away_val"] == 8
     assert (
         lanes_by_key["left"]["away_val"]
         + lanes_by_key["centre"]["away_val"]
