@@ -81,7 +81,7 @@ export interface ScoutingTranslations {
   };
   floor2: {
     mostSimilarTo: (name: string) => string;
-    closestSubtitle: (pos: string, count: number) => string;
+    closestSubtitle: (pos: string, count: number, similarCount?: number) => string;
     noSimilarFound: string;
     shotsTitle: string;
     shotsSubtitle: (shots: number, goals: number, xg: string) => string;
@@ -451,7 +451,7 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
     },
     floor2: {
       mostSimilarTo: (name) => `Más similares a ${name}`,
-      closestSubtitle: (pos, count) => `15 más cercanos en ${pos} · ${count} métricas`,
+      closestSubtitle: (pos, count, similarCount = 10) => `${similarCount} más cercanos en ${pos} · ${count} métricas`,
       noSimilarFound: 'No se encontraron jugadores similares.',
       shotsTitle: 'Tiros',
       shotsSubtitle: (shots, goals, xg) => `${shots} Tiros · ${goals} Goles · ${xg} xG`,
@@ -917,7 +917,7 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
     },
     floor2: {
       mostSimilarTo: (name) => `Most similar to ${name}`,
-      closestSubtitle: (pos, count) => `15 closest in ${pos} · ${count} metrics`,
+      closestSubtitle: (pos, count, similarCount = 10) => `${similarCount} closest in ${pos} · ${count} metrics`,
       noSimilarFound: 'No similar players found.',
       shotsTitle: 'Shots',
       shotsSubtitle: (shots, goals, xg) => `${shots} Shots · ${goals} Goals · ${xg} xG`,

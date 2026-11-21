@@ -338,7 +338,7 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
             {t.floor2.mostSimilarTo(playerName)}
           </h3>
           <p className="text-[10.5px] text-slate-400 font-sans mt-0.5">
-            {t.floor2.closestSubtitle(positionLabel, 15)}
+            {t.floor2.closestSubtitle(positionLabel, 15, similarPlayers?.length ?? 10)}
           </p>
         </div>
 
@@ -346,7 +346,7 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
         <div className="flex-1 flex flex-col justify-between divide-y divide-slate-100 min-h-0 border border-slate-200/80 rounded-lg overflow-hidden bg-white shadow-2xs">
           {isSimilarLoading && (
             <>
-              {Array.from({ length: 15 }).map((_, i) => (
+              {Array.from({ length: 10 }).map((_, i) => (
                 <div
                   key={i}
                   className="grid grid-cols-[16px_24px_115px_1fr_44px] items-center gap-2.5 px-2.5 flex-1 min-h-0 animate-pulse"
@@ -365,7 +365,7 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
           )}
 
           {!isSimilarLoading && similarPlayers && similarPlayers.length > 0 ? (
-            similarPlayers.slice(0, 15).map((p, idx) => {
+            similarPlayers.slice(0, 10).map((p, idx) => {
               const team = p.team_id && teamMap ? teamMap.get(p.team_id) : null;
               const clubCrestUrl = getTeamCrestUrl(p.team_id, team?.logo_url);
               const clubName = team?.short_name || team?.name || p.team_name || 'Liga 1';

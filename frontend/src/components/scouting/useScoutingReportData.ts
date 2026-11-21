@@ -185,7 +185,7 @@ export function useScoutingReportData() {
 
   const { data: similarPlayers, isLoading: isSimilarLoading } = useSimilarPlayers(
     playerId,
-    15,
+    10,
     true,
     'role'
   );

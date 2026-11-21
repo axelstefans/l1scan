@@ -113,7 +113,7 @@ def get_player_defending(
 def get_similar_players(
     player_id: int,
     limit: int = Query(10, ge=1, le=50, description="Maximum number of similar players to return"),
-    min_minutes: int = Query(300, ge=0, description="Minimum minutes played for candidates"),
+    min_minutes: int = Query(450, ge=0, description="Minimum minutes played for candidates"),
     same_role: bool = Query(False, description="Filter candidates by the same tactical role group if qualified"),
     percentile_basis: str = Query("group", description="Percentile basis: 'group' (default) or 'role'"),
     db: sqlite3.Connection = Depends(get_db)
