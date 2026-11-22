@@ -24,6 +24,7 @@ from scraper.sources.transfermarkt import scrape_and_store_market_values
 from scraper.sources.spatial import scrape_and_store_spatial_events
 from scraper.sources.shotmap import scrape_and_store_shotmaps
 from scraper.sources.percentiles import compute_and_store_percentiles
+from scraper.sources.role_percentiles import compute_and_store_role_percentiles
 from scraper.sources.xt_aggregation import compute_and_store_xt
 from scraper.sources.xt_percentiles import compute_and_store_xt_percentiles
 from api.core.roles import refresh_player_role_groups
@@ -135,6 +136,7 @@ def main(argv=None):
 
     if args.percentiles_only or args.full:
         compute_and_store_percentiles(conn)
+        compute_and_store_role_percentiles(conn)
 
     if args.xt_only or args.full:
         compute_and_store_xt(conn)

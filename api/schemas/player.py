@@ -56,6 +56,18 @@ class PlayerSeasonStats(BaseModel):
     total_crosses: Optional[int] = None
     saves: Optional[int] = None
     clean_sheets: Optional[int] = None
+    saved_shots_inside_box: Optional[int] = None
+    saved_shots_outside_box: Optional[int] = None
+    goals_conceded_inside_box: Optional[int] = None
+    goals_conceded_outside_box: Optional[int] = None
+    high_claims: Optional[int] = None
+    runs_out: Optional[int] = None
+    successful_runs_out: Optional[int] = None
+    punches: Optional[int] = None
+    accurate_long_balls_percentage: Optional[float] = None
+    save_pct: Optional[float] = None
+    goals_conceded_p90: Optional[float] = None
+    clean_sheets_rate: Optional[float] = None
     
     # --- NUEVAS MÉTRICAS DEL GRÁFICO INTERACTIVO ---
     big_chances_missed: Optional[int] = None
@@ -85,6 +97,12 @@ class PlayerSeasonStats(BaseModel):
     tackles_pct: Optional[float] = None
     saves_pct: Optional[float] = None
     clean_sheets_pct: Optional[float] = None
+    save_pct_pct: Optional[float] = None
+    goals_conceded_p90_pct: Optional[float] = None
+    high_claims_pct: Optional[float] = None
+    successful_runs_out_pct: Optional[float] = None
+    punches_pct: Optional[float] = None
+    accurate_long_balls_percentage_pct: Optional[float] = None
     minutes_played_pct: Optional[float] = None
     expected_goals_pct: Optional[float] = None
     accurate_final_third_passes_pct: Optional[float] = None

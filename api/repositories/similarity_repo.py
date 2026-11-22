@@ -13,6 +13,19 @@ SIMILARITY_METRICS = [
     'xt_carry_pos_pct',
 ]
 
+GK_SIMILARITY_METRICS = [
+    'saves_pct',
+    'save_pct_pct',
+    'goals_conceded_p90_pct',
+    'clean_sheets_pct',
+    'high_claims_pct',
+    'successful_runs_out_pct',
+    'punches_pct',
+    'accurate_passes_percentage_pct',
+    'accurate_long_balls_percentage_pct',
+    'xt_pass_pos_pct',
+]
+
 
 def _compute_age(dob: Any, today: date) -> Optional[int]:
     if not dob:
@@ -34,9 +47,11 @@ def get_similar_players(
 ) -> Optional[List[Dict[str, Any]]]:
     """
     Find players with the most similar percentile performance profiles (Similarity v2 / M3b).
-    Uses uniform 100 - RMSE across 15 metrics (14 base + xt_carry_pos_pct), unlocks
-    cross-position_group role filtering when same_role=True and a tactical cohort qualifies,
-    and aligns both target and candidate percentile bases homogeneously.
+    - Outfield players: uniform 100 - RMSE across 15 metrics (SIMILARITY_METRICS), unlocked
+      cross-position_group role filtering when same_role=True and tactical cohort qualifies,
+      and homogeneous percentile basis alignment.
+    - Goalkeepers: uniform 100 - RMSE across 10 GK-specific metrics (GK_SIMILARITY_METRICS)
+      evaluated homogeneously on player_season_percentiles (position_group='Goalkeeper').
     """
     target_meta = db.execute(
         """
@@ -54,16 +69,24 @@ def get_similar_players(
     if not pos_group:
         return []
 
-    target_cohort_role = get_cohort_role_group(db, target_meta["role_group"])
-    use_role_filter = bool(same_role and target_cohort_role)
-    use_role_basis = (percentile_basis == "role") and (target_cohort_role is not None)
+    is_gk = (pos_group == "Goalkeeper")
+    active_metrics = GK_SIMILARITY_METRICS if is_gk else SIMILARITY_METRICS
+
+    if is_gk:
+        target_cohort_role = None
+        use_role_filter = False
+        use_role_basis = False
+    else:
+        target_cohort_role = get_cohort_role_group(db, target_meta["role_group"])
+        use_role_filter = bool(same_role and target_cohort_role)
+        use_role_basis = (percentile_basis == "role") and (target_cohort_role is not None)
 
     if use_role_basis:
-        metric_cols = ", ".join(f"COALESCE(psrp.{m}, psp.{m}) AS {m}" for m in SIMILARITY_METRICS)
+        metric_cols = ", ".join(f"COALESCE(psrp.{m}, psp.{m}) AS {m}" for m in active_metrics)
         role_join = "LEFT JOIN player_season_role_percentiles psrp ON p.player_id = psrp.player_id"
         cand_psp_join = "LEFT JOIN player_season_percentiles psp ON p.player_id = psp.player_id"
     else:
-        metric_cols = ", ".join(f"psp.{m} AS {m}" for m in SIMILARITY_METRICS)
+        metric_cols = ", ".join(f"psp.{m} AS {m}" for m in active_metrics)
         role_join = ""
         cand_psp_join = "JOIN player_season_percentiles psp ON p.player_id = psp.player_id"
 
@@ -81,10 +104,10 @@ def get_similar_players(
         return []
 
     target = dict(target_row)
-    if all(target.get(m) is None for m in SIMILARITY_METRICS):
+    if all(target.get(m) is None for m in active_metrics):
         return []
 
-    u = np.array([target.get(m) or 0.0 for m in SIMILARITY_METRICS], dtype=float)
+    u = np.array([target.get(m) or 0.0 for m in active_metrics], dtype=float)
 
     if use_role_filter:
         cand_where = ["prg.role_group = ?", "pss.minutes_played >= ?", "p.player_id != ?"]
@@ -114,10 +137,10 @@ def get_similar_players(
     results: List[Dict[str, Any]] = []
     for cand_row in candidates:
         c = dict(cand_row)
-        if all(c.get(m) is None for m in SIMILARITY_METRICS):
+        if all(c.get(m) is None for m in active_metrics):
             continue
 
-        v = np.array([c.get(m) or 0.0 for m in SIMILARITY_METRICS], dtype=float)
+        v = np.array([c.get(m) or 0.0 for m in active_metrics], dtype=float)
         rmse = float(np.sqrt(np.mean((u - v) ** 2)))
         similarity_pct = round(max(0.0, 100.0 - rmse), 1)
         dob = c.get("date_of_birth")

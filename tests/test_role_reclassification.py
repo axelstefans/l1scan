@@ -95,7 +95,7 @@ def test_1_migrations_026_and_027_apply_cleanly(migrated_db):
     v26 = migrated_db.execute("SELECT version FROM schema_version WHERE version = 26").fetchone()
     v27 = migrated_db.execute("SELECT version FROM schema_version WHERE version = 27").fetchone()
     assert row is not None
-    assert row["max_v"] == 27
+    assert row["max_v"] >= 27
     assert v26 is not None and v27 is not None
 
 

@@ -3,19 +3,20 @@ Role-based Tactical Cohort Percentiles and Metric Quality Generator.
 Calculates percentiles within tactical role groups without altering player_season_percentiles.
 """
 
-import sqlite3
 import logging
-from typing import Dict, Any, List
-import pandas as pd
+import sqlite3
+from typing import Any, Dict, List
 import numpy as np
+import pandas as pd
 from scipy import stats
 
 from api.core.roles import (
-    MIN_QUALIFIED_MINUTES,
     MIN_COHORT_SIZE,
+    MIN_QUALIFIED_MINUTES,
     init_roles_schema,
     refresh_player_role_groups,
 )
+from .gk_metrics import GK_PERCENTILE_COLUMNS, INVERTED_METRICS
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +43,8 @@ ROLE_PERCENTILE_COLUMNS = [
     'accurate_passes_percentage_pct', 'ground_duels_won_percentage_pct',
     'saves_pct', 'clean_sheets_pct', 'expected_goals_pct',
     'accurate_final_third_passes_pct', 'clearances_pct',
-    'shots_on_target_pct', 'aerial_duels_won_pct'
+    'shots_on_target_pct', 'aerial_duels_won_pct',
+    *GK_PERCENTILE_COLUMNS,
 ]
 
 
@@ -51,14 +53,34 @@ def compute_low_confidence_flag(zero_share: float, cohort_size: int) -> int:
     return 1 if (zero_share >= 0.30 or cohort_size < MIN_COHORT_SIZE) else 0
 
 
+def _ensure_role_gk_columns(conn: sqlite3.Connection) -> None:
+    existing = {r[1] for r in conn.execute("PRAGMA table_info(player_season_role_percentiles)").fetchall()}
+    for col in GK_PERCENTILE_COLUMNS:
+        if col not in existing:
+            conn.execute(f"ALTER TABLE player_season_role_percentiles ADD COLUMN {col} REAL DEFAULT NULL")
+
+
+def _extract_optional_float(row_map: Any, col: str) -> Any:
+    if row_map is None or col not in row_map:
+        return None
+    val = row_map[col]
+    if val is None or (isinstance(val, float) and np.isnan(val)):
+        return None
+    return float(val)
+
+
 def compute_and_store_role_percentiles(conn: sqlite3.Connection) -> None:
     """
     Compute percentiles within tactical role cohorts and populate:
-    1. player_season_role_percentiles
+    1. player_season_role_percentiles (copying GK columns for fallback Goalkeeper rows)
     2. role_metric_quality (bounded delete on ALL_STATS + cleanup of inactive roles)
     """
+    if not isinstance(conn, sqlite3.Connection):
+        return
+
     logger.info("Computing player season tactical role percentiles...")
     init_roles_schema(conn)
+    _ensure_role_gk_columns(conn)
     refresh_player_role_groups(conn)
 
     query = """
@@ -81,34 +103,28 @@ def compute_and_store_role_percentiles(conn: sqlite3.Connection) -> None:
         logger.info("No player season stats found. Skipping role percentiles.")
         return
 
-    # Fill NA for numeric metrics
     for stat in ALL_STATS:
         df[stat] = df[stat].fillna(0)
 
-    # Per-90 normalization for volume stats with 90-minute floor
     df['minutes_denom'] = df['minutes_played'].clip(lower=90)
     for stat in VOLUME_STATS:
         df[f'{stat}_p90'] = (df[stat] / df['minutes_denom']) * 90
 
-    # Load current player_season_percentiles for fallback
     cur_pcts_df = pd.read_sql_query("SELECT * FROM player_season_percentiles", conn)
     cur_pcts_map = {int(row['player_id']): row for _, row in cur_pcts_df.iterrows()}
 
-    # Split qualified vs unqualified
     qual_df = df[df['minutes_played'] >= MIN_QUALIFIED_MINUTES].copy()
     unqual_df = df[df['minutes_played'] < MIN_QUALIFIED_MINUTES].copy()
 
-    # Fallback cohort sizes by position_group
     pos_cohort_sizes = qual_df.groupby('position_group').size().to_dict()
 
-    # Valid role cohorts (must have >= MIN_COHORT_SIZE qualified players and be outfield tactical role)
     role_counts = qual_df[qual_df['role_group'].notna()].groupby('role_group').size().to_dict()
     valid_roles = {r for r, count in role_counts.items() if count >= MIN_COHORT_SIZE and r not in ('Forward', 'Goalkeeper')}
 
     result_records: List[Dict[str, Any]] = []
     distributions: Dict[str, Dict[str, np.ndarray]] = {}
 
-    # 1. Qualified players in valid tactical roles
+    # 1. Qualified players in valid tactical roles (outfield -> GK columns NULL)
     for role in sorted(valid_roles):
         role_qual = qual_df[qual_df['role_group'] == role].copy()
         c_size = len(role_qual)
@@ -116,24 +132,28 @@ def compute_and_store_role_percentiles(conn: sqlite3.Connection) -> None:
 
         for stat in VOLUME_STATS:
             col = f'{stat}_p90'
-            role_qual[f'{stat}_pct'] = role_qual[col].rank(pct=True) * 100
+            target = -role_qual[col] if col in INVERTED_METRICS else role_qual[col]
+            role_qual[f'{stat}_pct'] = target.rank(pct=True) * 100
             distributions[role][stat] = role_qual[col].values
 
         for stat in NON_VOLUME_STATS:
-            role_qual[f'{stat}_pct'] = role_qual[stat].rank(pct=True) * 100
+            target = -role_qual[stat] if stat in INVERTED_METRICS else role_qual[stat]
+            role_qual[f'{stat}_pct'] = target.rank(pct=True) * 100
             distributions[role][stat] = role_qual[stat].values
 
         for _, row in role_qual.iterrows():
-            rec = {
+            rec: Dict[str, Any] = {
                 'player_id': int(row['player_id']),
                 'role_group': role,
-                'cohort_size': c_size
+                'cohort_size': c_size,
             }
             for stat in ALL_STATS:
                 rec[f'{stat}_pct'] = float(row[f'{stat}_pct'])
+            for gk_col in GK_PERCENTILE_COLUMNS:
+                rec[gk_col] = None
             result_records.append(rec)
 
-    # 2. Qualified fallback players (role is None, or not in valid roles, or Forward/Goalkeeper)
+    # 2. Qualified fallback players (role is None, or Forward/Goalkeeper -> copy from psp incl. GK cols)
     fallback_qual = qual_df[~qual_df['role_group'].isin(valid_roles)].copy()
     for _, row in fallback_qual.iterrows():
         pid = int(row['player_id'])
@@ -143,10 +163,12 @@ def compute_and_store_role_percentiles(conn: sqlite3.Connection) -> None:
         rec = {
             'player_id': pid,
             'role_group': None,
-            'cohort_size': c_size
+            'cohort_size': c_size,
         }
         for stat in ALL_STATS:
             rec[f'{stat}_pct'] = float(cur_pct[f'{stat}_pct']) if cur_pct is not None else 50.0
+        for gk_col in GK_PERCENTILE_COLUMNS:
+            rec[gk_col] = _extract_optional_float(cur_pct, gk_col) if pos == 'Goalkeeper' else None
         result_records.append(rec)
 
     # 3. Unqualified players (< 450 min)
@@ -161,26 +183,33 @@ def compute_and_store_role_percentiles(conn: sqlite3.Connection) -> None:
             rec = {
                 'player_id': pid,
                 'role_group': role,
-                'cohort_size': c_size
+                'cohort_size': c_size,
             }
             for stat in ALL_STATS:
                 col = f'{stat}_p90' if stat in VOLUME_STATS else stat
-                pct = stats.percentileofscore(distributions[role][stat], row[col], kind='weak')
+                dist = distributions[role][stat]
+                if col in INVERTED_METRICS:
+                    pct = stats.percentileofscore(-dist, -float(row[col]), kind='weak')
+                else:
+                    pct = stats.percentileofscore(dist, float(row[col]), kind='weak')
                 rec[f'{stat}_pct'] = float(pct)
+            for gk_col in GK_PERCENTILE_COLUMNS:
+                rec[gk_col] = None
         else:
             c_size = pos_cohort_sizes.get(pos, 0)
             rec = {
                 'player_id': pid,
                 'role_group': None,
-                'cohort_size': c_size
+                'cohort_size': c_size,
             }
             for stat in ALL_STATS:
                 rec[f'{stat}_pct'] = float(cur_pct[f'{stat}_pct']) if cur_pct is not None else 50.0
+            for gk_col in GK_PERCENTILE_COLUMNS:
+                rec[gk_col] = _extract_optional_float(cur_pct, gk_col) if pos == 'Goalkeeper' else None
         result_records.append(rec)
 
     cursor = conn.cursor()
 
-    # UPSERT player_season_role_percentiles
     cols = ", ".join(ROLE_PERCENTILE_COLUMNS)
     placeholders = ", ".join(["?"] * len(ROLE_PERCENTILE_COLUMNS))
     updates = ", ".join([f"{c} = excluded.{c}" for c in ROLE_PERCENTILE_COLUMNS if c != 'player_id'])
@@ -197,7 +226,6 @@ def compute_and_store_role_percentiles(conn: sqlite3.Connection) -> None:
     # 4. Compute role_metric_quality for active groups (valid tactical roles + fallback position groups)
     active_groups = sorted(set(valid_roles) | set(pos_cohort_sizes.keys()))
 
-    # Bounded delete: remove only the 17 metrics managed by this module, plus any obsolete role_group
     stat_placeholders = ", ".join(["?"] * len(ALL_STATS))
     cursor.execute(
         f"DELETE FROM role_metric_quality WHERE metric IN ({stat_placeholders})",
@@ -214,7 +242,6 @@ def compute_and_store_role_percentiles(conn: sqlite3.Connection) -> None:
 
     quality_records = []
 
-    # Valid tactical roles
     for role in sorted(valid_roles):
         sub = qual_df[qual_df['role_group'] == role]
         c_size = len(sub)
@@ -225,7 +252,6 @@ def compute_and_store_role_percentiles(conn: sqlite3.Connection) -> None:
             low_conf = compute_low_confidence_flag(zero_share, c_size)
             quality_records.append((role, stat, c_size, round(zero_share, 4), round(tie_share, 4), low_conf))
 
-    # Fallback position groups
     for pos in sorted(pos_cohort_sizes.keys()):
         sub = qual_df[qual_df['position_group'] == pos]
         c_size = len(sub)

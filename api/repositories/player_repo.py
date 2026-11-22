@@ -132,7 +132,13 @@ def get_player_season_stats(
                 COALESCE(psrp.aerial_duels_won_pct, psp.aerial_duels_won_pct) as aerial_duels_won_pct,
                 COALESCE(psrp.xt_total_pos_pct, psp.xt_total_pos_pct) as xt_total_pos_pct,
                 COALESCE(psrp.xt_pass_pos_pct, psp.xt_pass_pos_pct) as xt_pass_pos_pct,
-                COALESCE(psrp.xt_carry_pos_pct, psp.xt_carry_pos_pct) as xt_carry_pos_pct
+                COALESCE(psrp.xt_carry_pos_pct, psp.xt_carry_pos_pct) as xt_carry_pos_pct,
+                COALESCE(psrp.save_pct_pct, psp.save_pct_pct) as save_pct_pct,
+                COALESCE(psrp.goals_conceded_p90_pct, psp.goals_conceded_p90_pct) as goals_conceded_p90_pct,
+                COALESCE(psrp.high_claims_pct, psp.high_claims_pct) as high_claims_pct,
+                COALESCE(psrp.successful_runs_out_pct, psp.successful_runs_out_pct) as successful_runs_out_pct,
+                COALESCE(psrp.punches_pct, psp.punches_pct) as punches_pct,
+                COALESCE(psrp.accurate_long_balls_percentage_pct, psp.accurate_long_balls_percentage_pct) as accurate_long_balls_percentage_pct
             FROM player_season_stats pss
             LEFT JOIN player_season_xt psx
                    ON pss.player_id = psx.player_id
@@ -155,7 +161,9 @@ def get_player_season_stats(
                 psp.saves_pct, psp.clean_sheets_pct,
                 psp.expected_goals_pct, psp.accurate_final_third_passes_pct, psp.clearances_pct,
                 psp.shots_on_target_pct, psp.aerial_duels_won_pct,
-                psp.xt_total_pos_pct, psp.xt_pass_pos_pct, psp.xt_carry_pos_pct
+                psp.xt_total_pos_pct, psp.xt_pass_pos_pct, psp.xt_carry_pos_pct,
+                psp.save_pct_pct, psp.goals_conceded_p90_pct, psp.high_claims_pct,
+                psp.successful_runs_out_pct, psp.punches_pct, psp.accurate_long_balls_percentage_pct
             FROM player_season_stats pss
             LEFT JOIN player_season_xt psx
                    ON pss.player_id = psx.player_id
@@ -196,6 +204,38 @@ def get_player_season_stats(
     res["cohort_role_group"] = cohort_role
     res["cohort_size"] = cohort_size
     res["low_confidence_metrics"] = low_conf_metrics
+
+    # Derived Goalkeeper rate metrics for UI
+    if pos_group == "Goalkeeper":
+        gc_in = res.get("goals_conceded_inside_box")
+        gc_out = res.get("goals_conceded_outside_box")
+        saves_val = res.get("saves")
+        mins_val = res.get("minutes_played")
+        apps_val = res.get("appearances")
+        cs_val = res.get("clean_sheets")
+
+        if gc_in is not None and gc_out is not None:
+            gc_total = gc_in + gc_out
+            if saves_val is not None and (saves_val + gc_total) > 0:
+                res["save_pct"] = round((saves_val / (saves_val + gc_total)) * 100.0, 2)
+            else:
+                res["save_pct"] = None
+            if mins_val and mins_val > 0:
+                res["goals_conceded_p90"] = round((gc_total / float(mins_val)) * 90.0, 2)
+            else:
+                res["goals_conceded_p90"] = None
+        else:
+            res["save_pct"] = None
+            res["goals_conceded_p90"] = None
+
+        if cs_val is not None and apps_val and apps_val > 0:
+            res["clean_sheets_rate"] = round((cs_val / float(apps_val)) * 100.0, 2)
+        else:
+            res["clean_sheets_rate"] = None
+    else:
+        res["save_pct"] = None
+        res["goals_conceded_p90"] = None
+        res["clean_sheets_rate"] = None
 
     # Remove temporary helper columns
     res.pop("psrp_role_group", None)

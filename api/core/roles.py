@@ -232,6 +232,12 @@ CREATE TABLE IF NOT EXISTS player_season_role_percentiles (
     xt_total_pos_pct REAL,
     xt_pass_pos_pct REAL,
     xt_carry_pos_pct REAL,
+    save_pct_pct REAL,
+    goals_conceded_p90_pct REAL,
+    high_claims_pct REAL,
+    successful_runs_out_pct REAL,
+    punches_pct REAL,
+    accurate_long_balls_percentage_pct REAL,
     FOREIGN KEY (player_id) REFERENCES players(player_id)
 );
 
