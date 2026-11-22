@@ -46,6 +46,7 @@ import {
 import {
   isGoalkeeperPosition,
   resolveRadarMetricsForPlayer,
+  resolveSelectableRadarMetrics,
   resolveLeaderboardStat,
 } from './gkRadarMetrics';
 import {
@@ -257,9 +258,13 @@ export function useScoutingReportData() {
     () => resolveRadarMetricsForPlayer(isGoalkeeper, seasonStats?.cohort_role_group, RADAR_METRICS, ROLE_RADAR_KEYS),
     [isGoalkeeper, seasonStats?.cohort_role_group]
   );
+  const selectableRadarMetrics = useMemo(
+    () => resolveSelectableRadarMetrics(isGoalkeeper, roleMetrics),
+    [isGoalkeeper, roleMetrics]
+  );
   const currentLeaderboardStat = useMemo(
-    () => resolveLeaderboardStat(hoveredMetric, isGoalkeeper, roleMetrics),
-    [hoveredMetric, isGoalkeeper, roleMetrics]
+    () => resolveLeaderboardStat(hoveredMetric, isGoalkeeper, selectableRadarMetrics),
+    [hoveredMetric, isGoalkeeper, selectableRadarMetrics]
   );
 
   const { data: topPlayersRaw, isLoading: isTopPlayersLoading } = useQuery<PlayerRankingEntry[]>({
@@ -364,8 +369,8 @@ export function useScoutingReportData() {
 
   const activeHoveredMetricDef = useMemo(() => {
     if (!hoveredMetric) return null;
-    return roleMetrics.find((m) => m.key === hoveredMetric) || null;
-  }, [hoveredMetric, roleMetrics]);
+    return selectableRadarMetrics.find((m) => m.key === hoveredMetric) || null;
+  }, [hoveredMetric, selectableRadarMetrics]);
 
   // Sync position group when profile loads
   useEffect(() => {
@@ -415,8 +420,8 @@ export function useScoutingReportData() {
   // Role Metrics and Pure SVG Polar Pizza Radar Computation
   // --------------------------------------------------------------------------
   const radarSliceOptions = useMemo(() => {
-    return roleMetrics.map((m) => m.key);
-  }, [roleMetrics]);
+    return selectableRadarMetrics.map((m) => m.key);
+  }, [selectableRadarMetrics]);
 
   useEffect(() => {
     setActiveRadarSlices(roleMetrics.map((m) => m.key));
@@ -425,9 +430,9 @@ export function useScoutingReportData() {
   const activeMetrics = useMemo(() => {
     const allowedKeys = new Set(radarSliceOptions);
     const validActive = activeRadarSlices.filter((key) => allowedKeys.has(key));
-    const filtered = roleMetrics.filter((m) => validActive.includes(m.key));
+    const filtered = selectableRadarMetrics.filter((m) => validActive.includes(m.key));
     return filtered.length > 0 ? filtered : roleMetrics;
-  }, [roleMetrics, radarSliceOptions, activeRadarSlices]);
+  }, [roleMetrics, selectableRadarMetrics, radarSliceOptions, activeRadarSlices]);
 
   const getSplitMetricLabel = useCallback(
     (metricKey: string, fallbackLabel: string): [string, string | null] =>
@@ -743,7 +748,7 @@ export function useScoutingReportData() {
     seasonStats,
     matchStats,
     isMatchStatsLoading,
-    roleMetrics,
+    roleMetrics: selectableRadarMetrics,
     activeMetrics,
     radarGeometry,
     hoveredMetric,

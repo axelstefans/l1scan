@@ -9,11 +9,7 @@ import { ScoutingLang, ScoutingTranslations } from '../../i18n/scoutingReport';
 import { getTeamCrestUrl } from '../../utils/teams';
 import TimeInPosition from '../TimeInPosition';
 import type { RadarMetricDef } from './scoutingTypes';
-import {
-  GK_RADAR_CATEGORIES,
-  OUTFIELD_RADAR_CATEGORIES,
-  formatRadarMetricValue,
-} from './gkRadarMetrics';
+import { formatRadarMetricValue } from './gkRadarMetrics';
 
 export type { RadarMetricDef };
 
@@ -98,14 +94,30 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
   isTopPlayersLoading,
   topPlayers,
 }) => {
-  const radarLegendCategories = isGoalkeeper ? GK_RADAR_CATEGORIES : OUTFIELD_RADAR_CATEGORIES;
   const hasInvertedMetric = activeMetrics.some((m) => m.isInverted);
+  const sortedMetricRows = React.useMemo(() => {
+    return activeMetrics
+      .map((metric, idx) => {
+        const rawPct = seasonStats ? (seasonStats[metric.pctKey] as number | undefined | null) : null;
+        const hasPct = typeof rawPct === 'number' && !isNaN(rawPct);
+        const pct = hasPct ? Math.round(rawPct) : null;
+        return { metric, idx, pct };
+      })
+      .sort((a, b) => {
+        if (a.pct === null && b.pct === null) return a.idx - b.idx;
+        if (a.pct === null) return 1;
+        if (b.pct === null) return -1;
+        if (b.pct !== a.pct) return b.pct - a.pct;
+        return a.idx - b.idx;
+      });
+  }, [activeMetrics, seasonStats]);
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[0.9fr_1.2fr_1.1fr_1.1fr_1.1fr] gap-[8px] w-full items-stretch">
       {/* COLUMN 1 (card, 0.9fr): Bio Card + Standalone Percentile Mini-Table */}
       <div className="w-full h-full flex flex-col gap-[8px] min-w-0">
         {/* Card 1: Player Bio Card (Top) */}
-        <div className="bg-[#fafafa] border border-[#e0e0e0] rounded-[6px] p-[8px] flex flex-col justify-start box-border flex-[1.3_1_0px] overflow-hidden">
+        <div className="bg-[#fafafa] border border-[#e0e0e0] rounded-[6px] p-[8px] flex flex-col justify-start box-border shrink-0">
           {/* White Inner Container */}
           <div className="w-full bg-white border border-[#e0e0e0] rounded-[6px] p-3 flex flex-col items-center gap-[10px] shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
             {isPlayerLoading ? (
@@ -235,7 +247,7 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
         </div>
 
         {/* Card 2: Standalone Percentile Mini-Table (Bottom) */}
-        <div className="bg-[#fafafa] border border-[#e0e0e0] rounded-[6px] p-[8px] flex flex-col justify-start box-border flex-[1_1_0px] overflow-hidden">
+        <div className="bg-[#fafafa] border border-[#e0e0e0] rounded-[6px] px-3 py-2.5 flex flex-col justify-start box-border flex-1 min-h-0">
           {isPlayerLoading ? (
             <div className="flex flex-col gap-2 p-1">
               <div className="h-3 w-24 bg-slate-200 animate-pulse rounded" />
@@ -249,18 +261,15 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
           ) : (
             <>
               {/* Cohort Header */}
-              <div className="text-[10px] text-[#888888] px-[6px] pb-[4px] font-medium normal-case tracking-normal">
-                {cohortHeaderLabel ? cohortHeaderLabel.toLowerCase() : '-'}
+              <div className="text-[11px] font-normal text-slate-400 mb-1.5 shrink-0">
+                {cohortHeaderLabel || '-'}
               </div>
 
-              {/* Metric Rows: top-aligned without accordion stretching */}
-              <div className="flex flex-col justify-start w-full overflow-hidden divide-y divide-[#f0f0f0]">
-                {activeMetrics.map((metric) => {
-                  const rawPct = seasonStats ? (seasonStats[metric.pctKey] as number | undefined | null) : null;
-                  const hasPct = typeof rawPct === 'number' && !isNaN(rawPct);
-                  const pct = hasPct ? Math.round(rawPct) : null;
+              {/* Metric Rows: sorted descending by percentile; graceful scroll only if >13 manual slices */}
+              <div className="flex flex-col justify-start w-full flex-1 min-h-0 overflow-y-auto">
+                {sortedMetricRows.map(({ metric, pct }) => {
                   const valStr = formatRadarMetricValue(metric, seasonStats, {
-                    signed: !isGoalkeeper,
+                    signed: false,
                   });
 
                   const baseLabel = (t.metrics[metric.key]?.short || metric.label).replace(/\*/g, '');
@@ -270,59 +279,65 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
                       ? `${baseLabel} (${seasonStats.clean_sheets}/${seasonStats.appearances ?? '-'})`
                       : baseLabel;
 
-                  const badgeBg =
+                  const badgeColor =
                     pct === null
-                      ? 'bg-slate-400'
-                      : pct >= 90
-                        ? 'bg-emerald-600'
+                      ? '#94a3b8'
+                      : pct >= 85
+                        ? '#1d7a46'
                         : pct >= 70
-                          ? 'bg-emerald-500'
+                          ? '#4ea655'
                           : pct >= 40
-                            ? 'bg-amber-400'
-                            : 'bg-rose-500';
+                            ? '#ea9a1e'
+                            : pct >= 20
+                              ? '#dc4c41'
+                              : '#8c241e';
 
                   const arrowInfo =
                     pct === null
-                      ? { symbol: '–', color: 'text-slate-400' }
-                      : pct >= 80
-                        ? { symbol: '▲▲', color: 'text-emerald-600' }
-                        : pct >= 55
-                          ? { symbol: '▲', color: 'text-emerald-600' }
-                          : pct >= 40
-                            ? { symbol: '►', color: 'text-amber-500' }
-                            : { symbol: '▼', color: 'text-rose-500' };
+                      ? { symbol: '–', color: '#94a3b8' }
+                      : pct >= 85
+                        ? { symbol: '▲▲', color: '#1d7a46' }
+                        : pct >= 70
+                          ? { symbol: '▲', color: '#4ea655' }
+                          : pct >= 66
+                            ? { symbol: '▶', color: '#4ea655' }
+                            : pct >= 40
+                              ? { symbol: '▶', color: '#ea9a1e' }
+                              : pct >= 20
+                                ? { symbol: '▼', color: '#dc4c41' }
+                                : { symbol: '▼', color: '#8c241e' };
 
                   const isHovered = hoveredMetric === metric.key;
 
                   return (
                     <div
                       key={metric.key}
-                      className={`grid grid-cols-[1fr_auto] py-[3.5px] px-[6px] text-[11px] items-center min-h-[22px] transition-colors cursor-pointer ${
-                        isHovered ? 'bg-blue-50/80 ring-1 ring-blue-200/60' : 'hover:bg-slate-100/70'
+                      className={`flex items-center justify-between py-[2.5px] px-0.5 rounded-[3px] border-b border-slate-100 last:border-b-0 transition-colors cursor-pointer ${
+                        isHovered ? 'bg-blue-50/80' : 'hover:bg-slate-100/70'
                       }`}
                       onMouseEnter={() => setHoveredMetric(metric.key)}
                       onMouseLeave={() => setHoveredMetric(null)}
                       title={metricTooltip}
                     >
                       <span
-                        className="text-[11px] font-medium text-[#1a1d1c] truncate pr-2 flex items-center gap-1"
+                        className="text-[11.5px] font-normal text-slate-800 truncate pr-2"
                         title={metricTooltip}
                       >
-                        <span
-                          className="w-1.5 h-1.5 rounded-full shrink-0"
-                          style={{ backgroundColor: metric.color }}
-                        />
-                        <span className="truncate">{baseLabel}</span>
+                        {baseLabel}
                       </span>
-                      <div className="flex items-center gap-[4px] font-mono tabular-nums shrink-0">
-                        <span className={`text-[9px] font-bold ${arrowInfo.color}`}>
+                      <div className="flex items-center gap-1.5 font-sans tabular-nums shrink-0">
+                        <span
+                          className="w-[16px] text-right text-[8px] leading-none shrink-0"
+                          style={{ color: arrowInfo.color }}
+                        >
                           {arrowInfo.symbol}
                         </span>
-                        <span className="text-[10.5px] font-bold text-[#1a1d1c]">
+                        <span className="text-[11px] font-semibold text-slate-900 tabular-nums text-right min-w-[38px]">
                           {valStr}
                         </span>
                         <span
-                          className={`text-[10px] font-bold text-white rounded-[3px] px-1.5 min-w-[22px] h-[18px] flex items-center justify-center shrink-0 ${badgeBg}`}
+                          className="w-[26px] h-[17px] inline-flex items-center justify-center rounded-[3px] text-[10.5px] font-bold text-white tabular-nums shrink-0"
+                          style={{ backgroundColor: badgeColor }}
                         >
                           {pct !== null ? pct : '-'}
                         </span>
@@ -532,19 +547,8 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
                 })}
               </g>
             </svg>
-            <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 px-2 pb-1 text-[11px] text-[#555555]">
-              {radarLegendCategories.map(({ category, color }) => (
-                <span key={category} className="inline-flex items-center gap-1.5 font-medium">
-                  <span
-                    className="w-2.5 h-2.5 rounded-xs shrink-0"
-                    style={{ backgroundColor: color }}
-                  />
-                  <span>{t.floor1.radarCategories[category] || category}</span>
-                </span>
-              ))}
-            </div>
             {hasInvertedMetric && (
-              <p className="text-[10px] text-[#777777] text-center px-2 pb-1">
+              <p className="text-[10px] text-[#777777] text-center px-2 pt-1 pb-1">
                 * {t.floor1.invertedMetricNote}
               </p>
             )}

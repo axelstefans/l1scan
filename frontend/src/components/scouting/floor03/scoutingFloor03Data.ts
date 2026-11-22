@@ -20,6 +20,7 @@ import {
   ALTITUDE_CLUBS,
   PHOTO_PEERS_COUNT,
 } from '../scoutingConstants';
+import { METRIC_PCT_KEY_OVERRIDES } from '../gkRadarMetrics';
 import {
   calculateAge,
   resolvePlayerAge,
@@ -614,7 +615,8 @@ export function computeBeeswarmStrip(
   if (targetVal !== null && sortedVals.length > 0) {
     percentile = getPercentile(targetVal);
   }
-  const pctFromSeason = seasonStats ? Number((seasonStats as any)[`${metricKey}_pct`]) : null;
+  const pctKey = METRIC_PCT_KEY_OVERRIDES[metricKey] ?? `${metricKey}_pct`;
+  const pctFromSeason = seasonStats ? Number((seasonStats as any)[pctKey]) : null;
   if (!isNaN(Number(pctFromSeason)) && pctFromSeason !== null && pctFromSeason > 0) {
     percentile = Math.round(Number(pctFromSeason));
   }

@@ -74,9 +74,8 @@ const POSITION_ALIASES: Record<string, string> = {
 
 const GENERIC_POSITIONS = new Set(['D', 'M', 'F', 'G', 'UNKNOWN']);
 
-const MIN_TACTICAL_MINS = 15;
-const MIN_TACTICAL_SHARE = 0.01;
-const MIN_SUB_ONLY_SHARE = 0.05;
+const MIN_TACTICAL_MINS = 90;
+const MIN_TACTICAL_SHARE = 0.08;
 const MAX_TABLE_POSITIONS = 5;
 
 const allocateHareNiemeyerPercentages = (
@@ -153,7 +152,7 @@ const TimeInPosition: React.FC<TimeInPositionProps> = ({
     }
 
     let totalSeasonMins = 0;
-    const accByPos: Record<string, { totalMins: number; startingMins: number; subMins: number }> = {};
+    const accByPos: Record<string, number> = {};
 
     matchStats.forEach((m) => {
       const mins = m.minutes_played ?? 0;
@@ -170,28 +169,15 @@ const TimeInPosition: React.FC<TimeInPositionProps> = ({
         return;
       }
 
-      if (!accByPos[pos]) {
-        accByPos[pos] = { totalMins: 0, startingMins: 0, subMins: 0 };
-      }
-      accByPos[pos].totalMins += mins;
-      if (m.position_source === 'sub_incident') {
-        accByPos[pos].subMins += mins;
-      } else {
-        accByPos[pos].startingMins += mins;
-      }
+      accByPos[pos] = (accByPos[pos] || 0) + mins;
     });
 
     const rawEntries = Object.entries(accByPos)
-      .map(([pos, acc]) => ({
-        pos,
-        totalMins: acc.totalMins,
-        startingMins: acc.startingMins,
-        subMins: acc.subMins,
-      }))
+      .map(([pos, totalMins]) => ({ pos, totalMins }))
       .sort((a, b) => b.totalMins - a.totalMins);
 
-    const rawTacticalMins = rawEntries.reduce((sum, item) => sum + item.totalMins, 0);
-    if (rawTacticalMins === 0) {
+    const totalTacticalMins = rawEntries.reduce((sum, item) => sum + item.totalMins, 0);
+    if (totalTacticalMins === 0) {
       return {
         positionStats: [] as PositionStat[],
         pitchStats: [] as PositionStat[],
@@ -199,29 +185,25 @@ const TimeInPosition: React.FC<TimeInPositionProps> = ({
       };
     }
 
-    const hasAnyStart = rawEntries.some((item) => item.startingMins > 0);
+    // Hybrid C filter: slot >= 90 min AND share >= 8% of pre-filter tactical minutes
+    let filteredEntries = rawEntries.filter(
+      (item) =>
+        item.totalMins >= MIN_TACTICAL_MINS &&
+        item.totalMins / totalTacticalMins >= MIN_TACTICAL_SHARE
+    );
 
-    let filteredEntries = rawEntries.filter((item) => {
-      const rawShare = item.totalMins / rawTacticalMins;
-      if (item.totalMins < MIN_TACTICAL_MINS || rawShare < MIN_TACTICAL_SHARE) {
-        return false;
-      }
-      if (hasAnyStart && item.startingMins === 0 && rawShare < MIN_SUB_ONLY_SHARE) {
-        return false;
-      }
-      return true;
-    });
-
+    // Mandatory fallback: always keep primary tactical slot when data exists
     if (filteredEntries.length === 0 && rawEntries.length > 0) {
       filteredEntries = [rawEntries[0]];
     }
 
-    const unifiedPitchStats = allocateHareNiemeyerPercentages(filteredEntries);
-    const unifiedTableStats = unifiedPitchStats.slice(0, MAX_TABLE_POSITIONS);
+    // Strict pitch <-> table <-> subtitle synchronization (max 5 slots, 100% Hare-Niemeyer sum)
+    const displayedEntries = filteredEntries.slice(0, MAX_TABLE_POSITIONS);
+    const unifiedStats = allocateHareNiemeyerPercentages(displayedEntries);
 
     return {
-      positionStats: unifiedTableStats,
-      pitchStats: unifiedPitchStats,
+      positionStats: unifiedStats,
+      pitchStats: unifiedStats,
       totalMinutes: totalSeasonMins,
     };
   }, [matchStats]);

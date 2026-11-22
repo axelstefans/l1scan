@@ -133,6 +133,66 @@ export const GK_RADAR_METRICS: RadarMetricDef[] = [
 
 export const GK_RADAR_SLICE_OPTIONS: string[] = GK_RADAR_METRICS.map((m) => m.key);
 
+export const OPTIONAL_OUTFIELD_XT_RADAR_METRICS: RadarMetricDef[] = [
+  {
+    key: 'xt_total_pos_p90',
+    pctKey: 'xt_total_pos_pct',
+    label: 'Total xT /90',
+    shortLabel: 'xT Total /90',
+    category: 'Passing',
+    color: '#0284C7',
+    hoverColor: '#38BDF8',
+    isAlreadyPer90: true,
+    decimals: 3,
+    rankingStatKey: 'xt_total_pos_p90',
+  },
+  {
+    key: 'xt_pass_pos_p90',
+    pctKey: 'xt_pass_pos_pct',
+    label: 'Pass xT /90',
+    shortLabel: 'xT Pass /90',
+    category: 'Passing',
+    color: '#0369A1',
+    hoverColor: '#0EA5E9',
+    isAlreadyPer90: true,
+    decimals: 3,
+    rankingStatKey: 'xt_pass_pos_p90',
+  },
+  {
+    key: 'xt_carry_pos_p90',
+    pctKey: 'xt_carry_pos_pct',
+    label: 'Carry xT /90',
+    shortLabel: 'xT Carry /90',
+    category: 'Passing',
+    color: '#0EA5E9',
+    hoverColor: '#7DD3FC',
+    isAlreadyPer90: true,
+    decimals: 3,
+    rankingStatKey: 'xt_carry_pos_p90',
+  },
+];
+
+export const METRIC_PCT_KEY_OVERRIDES: Record<string, keyof PlayerSeasonStats> = {
+  xt_total_pos_p90: 'xt_total_pos_pct',
+  xt_pass_pos_p90: 'xt_pass_pos_pct',
+  xt_carry_pos_p90: 'xt_carry_pos_pct',
+  clean_sheets_rate: 'clean_sheets_pct',
+};
+
+export function resolveSelectableRadarMetrics(
+  isGoalkeeper: boolean,
+  defaultRoleMetrics: RadarMetricDef[]
+): RadarMetricDef[] {
+  if (isGoalkeeper) {
+    return defaultRoleMetrics;
+  }
+  const existing = new Set(defaultRoleMetrics.map((m) => m.key));
+  return [
+    ...defaultRoleMetrics,
+    ...OPTIONAL_OUTFIELD_XT_RADAR_METRICS.filter((m) => !existing.has(m.key)),
+  ];
+}
+
 export const GK_RADAR_CATEGORIES: RadarCategoryLegendItem[] = [
   { category: 'ShotStopping', color: '#DC2626' },
   { category: 'SweepingAerial', color: '#059669' },

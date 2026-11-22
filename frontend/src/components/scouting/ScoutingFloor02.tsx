@@ -24,6 +24,15 @@ import PitchHeatmapCard from './floor02/PitchHeatmapCard';
 export { SimilarPlayerRow };
 export type { ChanceEvent };
 
+/**
+ * Calibrated 3-tier semantic color scale for Similarity v2 (M3b) percentages in Liga 1.
+ */
+export function getSimilarityColorClass(score: number): string {
+  if (score >= 75.0) return 'text-[#16a34a]';
+  if (score >= 68.0) return 'text-[#d97706]';
+  return 'text-[#dc4c41]';
+}
+
 // ----------------------------------------------------------------------------
 // Props Interface
 // ----------------------------------------------------------------------------
@@ -334,60 +343,64 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-stretch w-full">
       {/* FLOOR 2 LEFT: "Most similar to [Player]" Table (Cols 1-4) */}
-      <div className="lg:col-span-4 xl:col-span-4 w-full bg-white border border-slate-200/80 rounded-xl p-3 flex flex-col justify-between h-full shadow-sm">
-        <div className="pb-2">
-          <h3 className="text-[13px] font-bold text-slate-900 tracking-tight">
-            {t.floor2.mostSimilarTo(playerName)}
-          </h3>
-          <p className="text-[10.5px] text-slate-400 font-sans mt-0.5">
-            {t.floor2.closestSubtitle(positionLabel, isGoalkeeper ? 10 : 15, similarPlayers?.length ?? 10)}
-          </p>
-        </div>
+      <div className="lg:col-span-4 xl:col-span-4 w-full bg-white border border-slate-200/80 rounded-xl p-2.5 flex flex-col h-full shadow-sm">
+        {/* Contenedor Interior Unificado (Encabezado + Lista) */}
+        <div className="rounded-lg border border-slate-200/75 bg-white px-4 py-3.5 flex flex-col flex-1 min-h-0">
+          <div className="mb-2.5 shrink-0">
+            <h3 className="text-[13px] font-bold text-slate-900 tracking-tight">
+              {t.floor2.mostSimilarTo(playerName)}
+            </h3>
+            <p className="text-[10.5px] text-slate-400 font-sans mt-0.5">
+              {t.floor2.closestSubtitle(positionLabel, isGoalkeeper ? 10 : 15, similarPlayers?.length ?? 10)}
+            </p>
+          </div>
 
-        {/* Sub-Panel Interior Enmarcado (Inset Box) */}
-        <div className="flex-1 flex flex-col justify-between divide-y divide-slate-100 min-h-0 border border-slate-200/80 rounded-lg overflow-hidden bg-white shadow-2xs">
-          {isSimilarLoading && (
-            <>
-              {Array.from({ length: 10 }).map((_, i) => (
-                <div
-                  key={i}
-                  className="grid grid-cols-[16px_24px_115px_1fr_44px] items-center gap-2.5 px-2.5 flex-1 min-h-0 animate-pulse"
-                >
-                  <span className="text-[10px] font-medium text-slate-300 text-center">{i + 1}</span>
-                  <div className="w-6 h-6 rounded-full bg-slate-100 border border-slate-200/80 shrink-0" />
-                  <div className="w-24 h-2.5 bg-slate-100 rounded" />
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <div className="w-4.5 h-4.5 rounded bg-slate-100 shrink-0" />
-                    <div className="w-16 h-2.5 bg-slate-100 rounded" />
+          <div className="flex-1 flex flex-col justify-between min-h-0">
+            {isSimilarLoading && (
+              <>
+                {Array.from({ length: 10 }).map((_, i) => (
+                  <div
+                    key={i}
+                    className="grid grid-cols-[16px_24px_115px_1fr_48px] items-center gap-2.5 px-1 flex-1 min-h-0 border-b border-slate-100 last:border-b-0 animate-pulse"
+                  >
+                    <span className="text-[10px] font-medium text-slate-300 text-center">{i + 1}</span>
+                    <div className="w-6 h-6 rounded-full bg-slate-100 border border-slate-200/80 shrink-0" />
+                    <div className="w-24 h-2.5 bg-slate-100 rounded" />
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <div className="w-4.5 h-4.5 rounded bg-slate-100 shrink-0" />
+                      <div className="w-16 h-2.5 bg-slate-100 rounded" />
+                    </div>
+                    <div className="w-9 h-2.5 bg-slate-100 rounded ml-auto" />
                   </div>
-                  <div className="w-9 h-2.5 bg-slate-100 rounded ml-auto" />
-                </div>
-              ))}
-            </>
-          )}
+                ))}
+              </>
+            )}
 
-          {!isSimilarLoading && similarPlayers && similarPlayers.length > 0 ? (
-            similarPlayers.slice(0, 10).map((p, idx) => {
-              const team = p.team_id && teamMap ? teamMap.get(p.team_id) : null;
-              const clubCrestUrl = getTeamCrestUrl(p.team_id, team?.logo_url);
-              const clubName = team?.short_name || team?.name || p.team_name || 'Liga 1';
+            {!isSimilarLoading && similarPlayers && similarPlayers.length > 0 ? (
+              similarPlayers.slice(0, 10).map((p, idx) => {
+                const team = p.team_id && teamMap ? teamMap.get(p.team_id) : null;
+                const clubCrestUrl = getTeamCrestUrl(p.team_id, team?.logo_url);
+                const clubName = team?.short_name || team?.name || p.team_name || 'Liga 1';
+                const similarityColorClass = getSimilarityColorClass(Number(p.similarity_pct) || 0);
 
-              return (
-                <SimilarPlayerRow
-                  key={p.player_id}
-                  player={p}
-                  rank={idx + 1}
-                  clubCrestUrl={clubCrestUrl}
-                  clubName={clubName}
-                  onSelect={handlePlayerSelect}
-                />
-              );
-            })
-          ) : (
-            !isSimilarLoading && (
-              <p className="text-sm text-slate-400 p-6 text-center">{t.floor2.noSimilarFound}</p>
-            )
-          )}
+                return (
+                  <SimilarPlayerRow
+                    key={p.player_id}
+                    player={p}
+                    rank={idx + 1}
+                    clubCrestUrl={clubCrestUrl}
+                    clubName={clubName}
+                    similarityColorClass={similarityColorClass}
+                    onSelect={handlePlayerSelect}
+                  />
+                );
+              })
+            ) : (
+              !isSimilarLoading && (
+                <p className="text-sm text-slate-400 p-6 text-center">{t.floor2.noSimilarFound}</p>
+              )
+            )}
+          </div>
         </div>
       </div>
 

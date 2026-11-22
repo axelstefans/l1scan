@@ -98,7 +98,9 @@ export function formatScatterTickLabel(val: number, step = 1): string {
     ? 0
     : Math.abs(step * 10 - Math.round(step * 10)) < 1e-6
       ? 1
-      : 2;
+      : Math.abs(step * 100 - Math.round(step * 100)) < 1e-6
+        ? 2
+        : 3;
   const zeroStr = precision === 0 ? '0' : (0).toFixed(precision);
   if (Math.abs(val) < 1e-9) return zeroStr;
   const isNeg = val < -1e-9;

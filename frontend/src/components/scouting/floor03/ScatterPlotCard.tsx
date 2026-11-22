@@ -468,13 +468,13 @@ export const ScatterPlotCard: React.FC<ScatterPlotCardProps> = ({
                 <div className="text-[11px] font-medium text-zinc-300 flex justify-between gap-3">
                   <span>{metricXLabel}:</span>
                   <span className="font-mono font-bold text-white">
-                    {hoveredPoint.x.toFixed(1)}
+                    {hoveredPoint.x.toFixed(metricXLabel.includes('xT') ? 3 : 1)}
                   </span>
                 </div>
                 <div className="text-[11px] font-medium text-zinc-300 flex justify-between gap-3">
                   <span>{metricYLabel}:</span>
                   <span className="font-mono font-bold text-white">
-                    {hoveredPoint.y.toFixed(1)}
+                    {hoveredPoint.y.toFixed(metricYLabel.includes('xT') ? 3 : 1)}
                   </span>
                 </div>
               </div>

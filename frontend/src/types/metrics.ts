@@ -39,14 +39,22 @@ export type Team34MetricKey =
   | 'shots_conceded_inside_box'
   | 'xga'
   | 'xgd'
-  | 'defensive_resistance_ratio';
+  | 'defensive_resistance_ratio'
+  // F. Expected Threat (xT) (6)
+  | 'xt_total_pos_pg'
+  | 'xt_against_pos_pg'
+  | 'xt_total_net'
+  | 'xt_pass_pos'
+  | 'xt_carry_pos'
+  | 'xt_total_pos';
 
 export type MetricCategoryName =
   | 'Ofensivas / Tiro'
   | 'Circulación y Progresión'
   | 'Dominio y Estilo'
   | 'Presión y Defensa'
-  | 'Concesión / Rival';
+  | 'Concesión / Rival'
+  | 'Expected Threat (xT)';
 
 export interface MetricDefinition {
   key: Team34MetricKey;
@@ -381,6 +389,62 @@ export const METRIC_CATALOG: Record<Team34MetricKey, MetricDefinition> = {
     format: (v) => (v != null ? v.toFixed(1) : '--'),
     isPositiveBetter: true,
   },
+
+  // F. Expected Threat (xT)
+  xt_total_pos_pg: {
+    key: 'xt_total_pos_pg',
+    label: 'xT Creado / Partido',
+    shortLabel: 'xT / PJ',
+    category: 'Expected Threat (xT)',
+    description: 'Amenaza esperada (Expected Threat) generada por pases y conducciones progresivas por partido.',
+    format: (v) => (v != null ? v.toFixed(2) : '--'),
+    isPositiveBetter: true,
+  },
+  xt_against_pos_pg: {
+    key: 'xt_against_pos_pg',
+    label: 'xT Concedido / Partido',
+    shortLabel: 'xTA / PJ',
+    category: 'Expected Threat (xT)',
+    description: 'Amenaza esperada (Expected Threat) concedida al rival por partido. Menor valor indica mejor contención.',
+    format: (v) => (v != null ? v.toFixed(2) : '--'),
+    isPositiveBetter: false,
+  },
+  xt_total_net: {
+    key: 'xt_total_net',
+    label: 'Balance Neto xT',
+    shortLabel: 'xT Neto',
+    category: 'Expected Threat (xT)',
+    description: 'Balance neto acumulado de Expected Threat considerando ganancias y pérdidas de progresión.',
+    format: (v) => (v != null ? (v >= 0 ? `+${v.toFixed(2)}` : v.toFixed(2)) : '--'),
+    isPositiveBetter: true,
+  },
+  xt_pass_pos: {
+    key: 'xt_pass_pos',
+    label: 'xT por Pase (Total)',
+    shortLabel: 'xT Pase',
+    category: 'Expected Threat (xT)',
+    description: 'Expected Threat positivo acumulado generado mediante pases progresivos.',
+    format: (v) => (v != null ? v.toFixed(2) : '--'),
+    isPositiveBetter: true,
+  },
+  xt_carry_pos: {
+    key: 'xt_carry_pos',
+    label: 'xT por Conducción (Total)',
+    shortLabel: 'xT Conduc.',
+    category: 'Expected Threat (xT)',
+    description: 'Expected Threat positivo acumulado generado mediante conducciones de balón.',
+    format: (v) => (v != null ? v.toFixed(2) : '--'),
+    isPositiveBetter: true,
+  },
+  xt_total_pos: {
+    key: 'xt_total_pos',
+    label: 'xT Creado (Total)',
+    shortLabel: 'xT Total',
+    category: 'Expected Threat (xT)',
+    description: 'Expected Threat positivo total acumulado por pases y conducciones en el torneo.',
+    format: (v) => (v != null ? v.toFixed(2) : '--'),
+    isPositiveBetter: true,
+  },
 };
 
 export const METRIC_CATEGORIES_ORDER: {
@@ -444,6 +508,17 @@ export const METRIC_CATEGORIES_ORDER: {
       'xga',
       'xgd',
       'defensive_resistance_ratio',
+    ],
+  },
+  {
+    category: 'Expected Threat (xT)',
+    keys: [
+      'xt_total_pos_pg',
+      'xt_against_pos_pg',
+      'xt_total_net',
+      'xt_pass_pos',
+      'xt_carry_pos',
+      'xt_total_pos',
     ],
   },
 ];

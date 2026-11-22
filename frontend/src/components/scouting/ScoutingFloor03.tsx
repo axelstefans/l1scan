@@ -66,7 +66,7 @@ export const ScoutingFloor03: React.FC<ScoutingFloor03Props> = ({
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-stretch w-full">
       {/* FLOOR 3 LEFT: 3 Standalone Distribution Cards (Cols 1-4) */}
-      <div className="lg:col-span-4 bg-white rounded-xl border border-slate-200/80 p-3 flex flex-col justify-between h-full shadow-2xs">
+      <div className="lg:col-span-4 bg-white rounded-xl border border-slate-200/80 p-2.5 flex flex-col gap-2 h-full shadow-2xs">
         {beeswarmStrips.map((strip) => (
           <BeeswarmCard
             key={`strip-${strip.key}`}

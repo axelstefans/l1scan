@@ -365,7 +365,11 @@ export const TeamLeagueAnalytics: React.FC = () => {
                 <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Métrica:</span>
                 <select
                   value={barMetric}
-                  onChange={(e) => setBarMetric(e.target.value as Team34MetricKey)}
+                  onChange={(e) => {
+                    const nextKey = e.target.value as Team34MetricKey;
+                    setBarMetric(nextKey);
+                    setBarSortOrder(METRIC_CATALOG[nextKey]?.isPositiveBetter === false ? 'asc' : 'desc');
+                  }}
                   className="px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs sm:text-sm font-medium text-slate-900 focus:outline-none focus:ring-1 focus:ring-navy focus:border-navy cursor-pointer min-w-[260px] sm:min-w-[280px]"
                 >
                   {METRIC_CATEGORIES_ORDER.map((group) => (

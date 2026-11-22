@@ -42,7 +42,6 @@ export const ROLE_RADAR_KEYS: Record<string, string[]> = {
   'Winger': [...RADAR_SLICE_OPTIONS],
   'Striker': [...RADAR_SLICE_OPTIONS],
   'Goalkeeper': [...GK_RADAR_SLICE_OPTIONS],
-  'Wide/AM': [...RADAR_SLICE_OPTIONS],
 };
 
 export const AVAILABLE_METRICS = [
@@ -56,6 +55,9 @@ export const AVAILABLE_METRICS = [
   { key: 'accurate_passes_percentage', label: 'Pass Accuracy %', category: 'Passing' },
   { key: 'accurate_final_third_passes', label: 'Final 3rd Passes', category: 'Passing' },
   { key: 'accurate_crosses', label: 'Accurate Crosses', category: 'Passing' },
+  { key: 'xt_total_pos_p90', label: 'Total xT /90', category: 'Progression (xT)' },
+  { key: 'xt_pass_pos_p90', label: 'Pass xT /90', category: 'Progression (xT)' },
+  { key: 'xt_carry_pos_p90', label: 'Carry xT /90', category: 'Progression (xT)' },
   { key: 'successful_dribbles', label: 'Completed Dribbles', category: 'Possession' },
   { key: 'successful_dribbles_percentage', label: 'Dribble Success %', category: 'Possession' },
   { key: 'ground_duels_won_percentage', label: 'Ground Duels %', category: 'Duels' },
@@ -86,13 +88,6 @@ export const ROLE_METRIC_PRESETS: Record<string, RoleMetricPreset> = {
     beeswarm1: 'assists',
     beeswarm2: 'expected_goals',
     beeswarm3: 'accurate_crosses',
-  },
-  'Wide/AM': {
-    xAxis: 'key_passes',
-    yAxis: 'assists',
-    beeswarm1: 'successful_dribbles',
-    beeswarm2: 'accurate_final_third_passes',
-    beeswarm3: 'expected_goals',
   },
   'Central Mid': {
     xAxis: 'accurate_passes_percentage',
