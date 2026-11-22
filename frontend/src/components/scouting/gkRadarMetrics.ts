@@ -1,0 +1,227 @@
+import type { PlayerSeasonStats } from '../../services/api';
+import type { RadarMetricCategory, RadarMetricDef } from './scoutingTypes';
+
+export interface RadarCategoryLegendItem {
+  category: RadarMetricCategory;
+  color: string;
+}
+
+export const GK_RADAR_METRICS: RadarMetricDef[] = [
+  // Shot-Stopping / Bajo Palos (Crimson Red palette)
+  {
+    key: 'saves',
+    pctKey: 'saves_pct',
+    label: 'Saves',
+    shortLabel: 'Saves /90',
+    category: 'ShotStopping',
+    color: '#DC2626',
+    hoverColor: '#EF4444',
+    decimals: 2,
+    rankingStatKey: 'saves',
+  },
+  {
+    key: 'save_pct',
+    pctKey: 'save_pct_pct',
+    label: 'Save %',
+    shortLabel: 'Save %',
+    category: 'ShotStopping',
+    color: '#EF4444',
+    hoverColor: '#F87171',
+    isPercentage: true,
+    decimals: 1,
+    rankingStatKey: null,
+  },
+  {
+    key: 'goals_conceded_p90',
+    pctKey: 'goals_conceded_p90_pct',
+    label: 'Goals Conceded /90',
+    shortLabel: 'GC /90',
+    category: 'ShotStopping',
+    color: '#F43F5E',
+    hoverColor: '#FB7185',
+    isAlreadyPer90: true,
+    decimals: 2,
+    isInverted: true,
+    rankingStatKey: null,
+  },
+  {
+    key: 'clean_sheets_rate',
+    pctKey: 'clean_sheets_pct',
+    label: 'Clean Sheets %',
+    shortLabel: 'Clean Sheets %',
+    category: 'ShotStopping',
+    color: '#E11D48',
+    hoverColor: '#FB7185',
+    isPercentage: true,
+    decimals: 1,
+    rankingStatKey: 'clean_sheets',
+  },
+
+  // Sweeping & Aerial / Área y Juego Aéreo (Emerald / Teal palette)
+  {
+    key: 'high_claims',
+    pctKey: 'high_claims_pct',
+    label: 'High Claims',
+    shortLabel: 'High Claims /90',
+    category: 'SweepingAerial',
+    color: '#059669',
+    hoverColor: '#10B981',
+    decimals: 2,
+    rankingStatKey: null,
+  },
+  {
+    key: 'successful_runs_out',
+    pctKey: 'successful_runs_out_pct',
+    label: 'Successful Runs Out',
+    shortLabel: 'Runs Out /90',
+    category: 'SweepingAerial',
+    color: '#10B981',
+    hoverColor: '#34D399',
+    decimals: 2,
+    rankingStatKey: null,
+  },
+  {
+    key: 'punches',
+    pctKey: 'punches_pct',
+    label: 'Punches',
+    shortLabel: 'Punches /90',
+    category: 'SweepingAerial',
+    color: '#0F766E',
+    hoverColor: '#0D9488',
+    decimals: 2,
+    rankingStatKey: null,
+  },
+
+  // Distribution / Juego con los Pies (Deep Sky Blue palette)
+  {
+    key: 'accurate_passes_percentage',
+    pctKey: 'accurate_passes_percentage_pct',
+    label: 'Pass Accuracy',
+    shortLabel: 'Pass Acc %',
+    category: 'Distribution',
+    color: '#1D4ED8',
+    hoverColor: '#2563EB',
+    isPercentage: true,
+    decimals: 1,
+    rankingStatKey: 'accurate_passes_percentage',
+  },
+  {
+    key: 'accurate_long_balls_percentage',
+    pctKey: 'accurate_long_balls_percentage_pct',
+    label: 'Long Ball Accuracy %',
+    shortLabel: 'Long Balls %',
+    category: 'Distribution',
+    color: '#2563EB',
+    hoverColor: '#3B82F6',
+    isPercentage: true,
+    decimals: 1,
+    rankingStatKey: 'accurate_long_balls_percentage',
+  },
+  {
+    key: 'xt_pass_pos_p90',
+    pctKey: 'xt_pass_pos_pct',
+    label: 'Pass xT /90',
+    shortLabel: 'xT Pass /90',
+    category: 'Distribution',
+    color: '#0284C7',
+    hoverColor: '#38BDF8',
+    isAlreadyPer90: true,
+    decimals: 3,
+    rankingStatKey: 'xt_pass_pos_p90',
+  },
+];
+
+export const GK_RADAR_SLICE_OPTIONS: string[] = GK_RADAR_METRICS.map((m) => m.key);
+
+export const GK_RADAR_CATEGORIES: RadarCategoryLegendItem[] = [
+  { category: 'ShotStopping', color: '#DC2626' },
+  { category: 'SweepingAerial', color: '#059669' },
+  { category: 'Distribution', color: '#2563EB' },
+];
+
+export const OUTFIELD_RADAR_CATEGORIES: RadarCategoryLegendItem[] = [
+  { category: 'Attacking', color: '#DC2626' },
+  { category: 'Passing', color: '#2563EB' },
+  { category: 'Defending', color: '#059669' },
+];
+
+export function isGoalkeeperPosition(positionGroup?: string | null): boolean {
+  return positionGroup === 'Goalkeeper';
+}
+
+export function resolveRadarMetricsForPlayer(
+  isGoalkeeper: boolean,
+  cohortRoleGroup: string | null | undefined,
+  outfieldMetrics: RadarMetricDef[],
+  roleRadarKeys: Record<string, string[]>
+): RadarMetricDef[] {
+  if (isGoalkeeper) {
+    return GK_RADAR_METRICS;
+  }
+  if (cohortRoleGroup && roleRadarKeys[cohortRoleGroup]) {
+    const allowedKeys = new Set(roleRadarKeys[cohortRoleGroup]);
+    return outfieldMetrics.filter((m) => allowedKeys.has(m.key));
+  }
+  return outfieldMetrics;
+}
+
+export function resolveLeaderboardStat(
+  hoveredMetric: string | null,
+  isGoalkeeper: boolean,
+  metricsCatalog: RadarMetricDef[]
+): string {
+  if (!isGoalkeeper) {
+    return hoveredMetric || 'accurate_passes_percentage';
+  }
+  if (!hoveredMetric) {
+    return 'saves';
+  }
+  const metricDef = metricsCatalog.find((m) => m.key === hoveredMetric);
+  if (metricDef && metricDef.rankingStatKey) {
+    return metricDef.rankingStatKey;
+  }
+  return 'saves';
+}
+
+export function computeMetricNumericValue(
+  metric: RadarMetricDef,
+  seasonStats?: PlayerSeasonStats | null
+): number | null {
+  if (!seasonStats) return null;
+  let rawVal = seasonStats[metric.key as keyof PlayerSeasonStats] as number | undefined | null;
+  if ((rawVal === null || rawVal === undefined) && metric.key === 'expected_goals') {
+    rawVal = seasonStats.expected_goals ?? null;
+  }
+  if (typeof rawVal !== 'number' || Number.isNaN(rawVal) || !Number.isFinite(rawVal)) {
+    return null;
+  }
+  if (metric.isPercentage || metric.isAlreadyPer90) {
+    return rawVal;
+  }
+  const minutes = seasonStats.minutes_played ?? 0;
+  return minutes > 0 ? (rawVal / minutes) * 90 : 0;
+}
+
+export function formatRadarMetricValue(
+  metric: RadarMetricDef,
+  seasonStats?: PlayerSeasonStats | null,
+  options?: { signed?: boolean; fallbackZeroForOutfield?: boolean }
+): string {
+  const numVal = computeMetricNumericValue(metric, seasonStats);
+  if (numVal === null) {
+    if (options?.fallbackZeroForOutfield) {
+      return metric.isPercentage
+        ? `${(0).toFixed(metric.decimals ?? 1)}%`
+        : (0).toFixed(metric.decimals ?? 2);
+    }
+    return '-';
+  }
+
+  const signPrefix = options?.signed && !metric.isInverted && numVal > 0 ? '+' : '';
+  if (metric.isPercentage) {
+    const decimals = metric.decimals ?? 1;
+    return `${signPrefix}${numVal.toFixed(decimals)}%`;
+  }
+  const decimals = metric.decimals ?? 2;
+  return `${signPrefix}${numVal.toFixed(decimals)}`;
+}

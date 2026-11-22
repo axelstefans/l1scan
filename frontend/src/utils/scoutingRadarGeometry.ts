@@ -1,6 +1,7 @@
 import type { PlayerSeasonStats } from '../services/api';
 import type { ScoutingTranslations } from '../i18n/scoutingReport';
 import type { RadarMetricDef } from '../components/scouting/scoutingTypes';
+import { formatRadarMetricValue } from '../components/scouting/gkRadarMetrics';
 import {
   RADAR_CENTER_X,
   RADAR_CENTER_Y,
@@ -53,8 +54,6 @@ export function computeRadarGeometry(
   const rMax = RADAR_MAX_RADIUS;
   const rLabel = RADAR_LABEL_RADIUS;
 
-  const minutes = seasonStats?.minutes_played || 1;
-
   return activeMetrics.map((metric, i) => {
     // Rotate so 0th wedge starts at -PI/2 (12 o'clock)
     const thetaStart = -Math.PI / 2 + i * angleStep;
@@ -83,14 +82,14 @@ export function computeRadarGeometry(
     const y2 = cy + rOuter * Math.sin(thetaEnd);
     const pathData = `M ${cx} ${cy} L ${x1} ${y1} A ${rOuter} ${rOuter} 0 0 1 ${x2} ${y2} Z`;
 
-    // Value calculation
-    let rawVal = seasonStats ? (seasonStats[metric.key as keyof PlayerSeasonStats] as number | undefined | null) : null;
-    if ((rawVal === null || rawVal === undefined) && metric.key === 'expected_goals') {
-      rawVal = seasonStats?.expected_goals ?? 0;
-    }
-    const formattedValue = metric.isPercentage
-      ? `${(rawVal ?? 0).toFixed(1)}%`
-      : (((rawVal ?? 0) / minutes) * 90).toFixed(2);
+    // Value calculation (supports season totals -> per 90, direct per-90 fields, and percentages)
+    const isGkCategory =
+      metric.category === 'ShotStopping' ||
+      metric.category === 'SweepingAerial' ||
+      metric.category === 'Distribution';
+    const formattedValue = formatRadarMetricValue(metric, seasonStats, {
+      fallbackZeroForOutfield: !isGkCategory,
+    });
 
     // Value badge anchor position directly at the edge of the player's wedge
     const badgeX = cx + rOuter * Math.cos(thetaMid);

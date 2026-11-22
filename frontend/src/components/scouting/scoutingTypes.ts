@@ -16,15 +16,27 @@ export type {
   ScatterPoint,
 };
 
+export type RadarMetricCategory =
+  | 'Attacking'
+  | 'Passing'
+  | 'Defending'
+  | 'ShotStopping'
+  | 'SweepingAerial'
+  | 'Distribution';
+
 export interface RadarMetricDef {
   key: string;
   pctKey: keyof PlayerSeasonStats;
   label: string;
   shortLabel: string;
-  category: 'Attacking' | 'Passing' | 'Defending';
+  category: RadarMetricCategory;
   color: string;
   hoverColor: string;
   isPercentage?: boolean;
+  isAlreadyPer90?: boolean;
+  decimals?: number;
+  isInverted?: boolean;
+  rankingStatKey?: string | null;
 }
 
 export interface RoleMetricPreset {

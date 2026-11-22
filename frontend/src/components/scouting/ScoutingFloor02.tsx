@@ -32,6 +32,7 @@ export interface ScoutingFloor02Props {
   playerId: number;
   playerName: string;
   positionLabel: string;
+  isGoalkeeper?: boolean;
   clubThemeColor: string;
   seasonStats?: PlayerSeasonStats | null;
   teamMap?: Map<number, TeamBase>;
@@ -53,6 +54,7 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
   playerId,
   playerName,
   positionLabel,
+  isGoalkeeper = false,
   clubThemeColor,
   seasonStats,
   teamMap,
@@ -338,7 +340,7 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
             {t.floor2.mostSimilarTo(playerName)}
           </h3>
           <p className="text-[10.5px] text-slate-400 font-sans mt-0.5">
-            {t.floor2.closestSubtitle(positionLabel, 15, similarPlayers?.length ?? 10)}
+            {t.floor2.closestSubtitle(positionLabel, isGoalkeeper ? 10 : 15, similarPlayers?.length ?? 10)}
           </p>
         </div>
 

@@ -71,6 +71,8 @@ export interface ScoutingTranslations {
     cohortPlural: Record<string, string>;
     playersPlural: string;
     lowConfidenceTooltip: string;
+    invertedMetricNote: string;
+    radarCategories: Record<string, string>;
     top10Suffix: string;
     loadingRankings: string;
     noRankingsFound: string;
@@ -407,6 +409,15 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
       },
       playersPlural: 'Jugadores',
       lowConfidenceTooltip: 'Cohorte pequeño o muchos ceros: percentil poco estable',
+      invertedMetricNote: 'Métrica invertida: menos goles encajados /90 = mayor percentil',
+      radarCategories: {
+        Attacking: 'Ataque',
+        Passing: 'Pase y Creación',
+        Defending: 'Defensa',
+        ShotStopping: 'Bajo Palos',
+        SweepingAerial: 'Área / Juego Aéreo',
+        Distribution: 'Juego con los Pies',
+      },
       top10Suffix: 'Top 10',
       loadingRankings: 'Cargando ranking...',
       noRankingsFound: 'Sin datos de ranking.',
@@ -591,6 +602,56 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
         short: 'Despejes',
         long: 'Despejes',
         radarSplit: ['Despejes', null],
+      },
+      saves: {
+        short: 'Atajadas /90',
+        long: 'Atajadas por 90 min',
+        radarSplit: ['Atajadas', '/90'],
+      },
+      save_pct: {
+        short: '% Atajadas',
+        long: 'Porcentaje de Atajadas (%)',
+        radarSplit: ['%', 'Atajadas'],
+      },
+      goals_conceded_p90: {
+        short: 'Goles Enc. /90 (inv.)',
+        long: 'Goles Encajados /90 (invertido)',
+        radarSplit: ['Goles Enc.', '/90 (inv.)'],
+      },
+      clean_sheets_rate: {
+        short: 'Vallas Inv. %',
+        long: 'Vallas Invictas (%)',
+        radarSplit: ['Vallas', 'Invictas %'],
+      },
+      clean_sheets: {
+        short: 'Vallas Invictas',
+        long: 'Vallas Invictas',
+        radarSplit: ['Vallas', 'Invictas'],
+      },
+      high_claims: {
+        short: 'Centros Atrap. /90',
+        long: 'Centros Atrapados por 90 min',
+        radarSplit: ['Centros', 'Atrap. /90'],
+      },
+      successful_runs_out: {
+        short: 'Salidas Exit. /90',
+        long: 'Salidas Exitosas por 90 min',
+        radarSplit: ['Salidas', 'Exit. /90'],
+      },
+      punches: {
+        short: 'Despejes Puño /90',
+        long: 'Despejes de Puño por 90 min',
+        radarSplit: ['Despejes', 'Puño /90'],
+      },
+      accurate_long_balls_percentage: {
+        short: 'Balón Largo %',
+        long: 'Precisión Balón Largo (%)',
+        radarSplit: ['Balón', 'Largo %'],
+      },
+      xt_pass_pos_p90: {
+        short: 'xT Pases /90',
+        long: 'xT Pases Positivo por 90 min',
+        radarSplit: ['xT Pases', '/90'],
       },
     },
     matchSheet01: {
@@ -873,6 +934,15 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
       },
       playersPlural: 'Players',
       lowConfidenceTooltip: 'Small cohort or many zeros: unstable percentile',
+      invertedMetricNote: 'Inverted metric: fewer goals conceded /90 = higher percentile',
+      radarCategories: {
+        Attacking: 'Attacking',
+        Passing: 'Passing & Creation',
+        Defending: 'Defending',
+        ShotStopping: 'Shot-Stopping',
+        SweepingAerial: 'Sweeping & Aerial',
+        Distribution: 'Distribution',
+      },
       top10Suffix: 'Top 10',
       loadingRankings: 'Loading rankings...',
       noRankingsFound: 'No rankings found.',
@@ -1057,6 +1127,56 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
         short: 'Clearances',
         long: 'Clearances',
         radarSplit: ['Clearances', null],
+      },
+      saves: {
+        short: 'Saves /90',
+        long: 'Saves per 90 min',
+        radarSplit: ['Saves', '/90'],
+      },
+      save_pct: {
+        short: 'Save %',
+        long: 'Save Percentage (%)',
+        radarSplit: ['Save', '%'],
+      },
+      goals_conceded_p90: {
+        short: 'Goals Conc. /90 (inv.)',
+        long: 'Goals Conceded /90 (inverted)',
+        radarSplit: ['Goals Conc.', '/90 (inv.)'],
+      },
+      clean_sheets_rate: {
+        short: 'Clean Sheets %',
+        long: 'Clean Sheets Rate (%)',
+        radarSplit: ['Clean', 'Sheets %'],
+      },
+      clean_sheets: {
+        short: 'Clean Sheets',
+        long: 'Clean Sheets',
+        radarSplit: ['Clean', 'Sheets'],
+      },
+      high_claims: {
+        short: 'High Claims /90',
+        long: 'High Claims per 90 min',
+        radarSplit: ['High', 'Claims /90'],
+      },
+      successful_runs_out: {
+        short: 'Runs Out /90',
+        long: 'Successful Runs Out per 90 min',
+        radarSplit: ['Runs Out', '/90'],
+      },
+      punches: {
+        short: 'Punches /90',
+        long: 'Punches per 90 min',
+        radarSplit: ['Punches', '/90'],
+      },
+      accurate_long_balls_percentage: {
+        short: 'Long Balls %',
+        long: 'Long Ball Accuracy (%)',
+        radarSplit: ['Long', 'Balls %'],
+      },
+      xt_pass_pos_p90: {
+        short: 'xT Pass /90',
+        long: 'Positive Pass xT per 90 min',
+        radarSplit: ['xT Pass', '/90'],
       },
     },
     matchSheet01: {

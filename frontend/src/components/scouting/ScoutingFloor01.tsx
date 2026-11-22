@@ -8,17 +8,14 @@ import {
 import { ScoutingLang, ScoutingTranslations } from '../../i18n/scoutingReport';
 import { getTeamCrestUrl } from '../../utils/teams';
 import TimeInPosition from '../TimeInPosition';
+import type { RadarMetricDef } from './scoutingTypes';
+import {
+  GK_RADAR_CATEGORIES,
+  OUTFIELD_RADAR_CATEGORIES,
+  formatRadarMetricValue,
+} from './gkRadarMetrics';
 
-export interface RadarMetricDef {
-  key: string;
-  pctKey: keyof PlayerSeasonStats;
-  label: string;
-  shortLabel: string;
-  category: 'Attacking' | 'Passing' | 'Defending';
-  color: string;
-  hoverColor: string;
-  isPercentage?: boolean;
-}
+export type { RadarMetricDef };
 
 export interface RadarGeometryItem {
   metric: RadarMetricDef;
@@ -61,6 +58,7 @@ export interface ScoutingFloor01Props {
   currentLeaderboardStat: string;
   activeHoveredMetricDef: RadarMetricDef | null;
   radarMetrics: RadarMetricDef[];
+  isGoalkeeper?: boolean;
   isTopPlayersLoading: boolean;
   topPlayers: PlayerRankingEntry[];
 }
@@ -96,9 +94,12 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
   currentLeaderboardStat,
   activeHoveredMetricDef,
   radarMetrics,
+  isGoalkeeper = false,
   isTopPlayersLoading,
   topPlayers,
 }) => {
+  const radarLegendCategories = isGoalkeeper ? GK_RADAR_CATEGORIES : OUTFIELD_RADAR_CATEGORIES;
+  const hasInvertedMetric = activeMetrics.some((m) => m.isInverted);
   return (
     <div className="grid grid-cols-1 lg:grid-cols-[0.9fr_1.2fr_1.1fr_1.1fr_1.1fr] gap-[8px] w-full items-stretch">
       {/* COLUMN 1 (card, 0.9fr): Bio Card + Standalone Percentile Mini-Table */}
@@ -258,23 +259,16 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
                   const rawPct = seasonStats ? (seasonStats[metric.pctKey] as number | undefined | null) : null;
                   const hasPct = typeof rawPct === 'number' && !isNaN(rawPct);
                   const pct = hasPct ? Math.round(rawPct) : null;
-                  const rawVal = seasonStats
-                    ? (seasonStats[metric.key as keyof PlayerSeasonStats] as number | undefined | null)
-                    : null;
-                  const hasVal = typeof rawVal === 'number' && !isNaN(rawVal);
-                  const minutes = seasonStats?.minutes_played ?? 0;
-                  let valStr = '-';
-                  if (hasVal) {
-                    const numVal = metric.isPercentage
-                      ? rawVal
-                      : minutes > 0
-                        ? (rawVal / minutes) * 90
-                        : 0;
-                    const signPrefix = numVal > 0 ? '+' : '';
-                    valStr = metric.isPercentage
-                      ? `${signPrefix}${numVal.toFixed(1)}%`
-                      : `${signPrefix}${numVal.toFixed(2)}`;
-                  }
+                  const valStr = formatRadarMetricValue(metric, seasonStats, {
+                    signed: !isGoalkeeper,
+                  });
+
+                  const baseLabel = (t.metrics[metric.key]?.short || metric.label).replace(/\*/g, '');
+                  const metricTooltip = metric.isInverted
+                    ? `${baseLabel} — ${t.floor1.invertedMetricNote}`
+                    : metric.key === 'clean_sheets_rate' && seasonStats?.clean_sheets != null
+                      ? `${baseLabel} (${seasonStats.clean_sheets}/${seasonStats.appearances ?? '-'})`
+                      : baseLabel;
 
                   const badgeBg =
                     pct === null
@@ -308,12 +302,17 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
                       }`}
                       onMouseEnter={() => setHoveredMetric(metric.key)}
                       onMouseLeave={() => setHoveredMetric(null)}
+                      title={metricTooltip}
                     >
                       <span
-                        className="text-[11px] font-medium text-[#1a1d1c] truncate pr-2"
-                        title={(t.metrics[metric.key]?.short || metric.label).replace(/\*/g, '')}
+                        className="text-[11px] font-medium text-[#1a1d1c] truncate pr-2 flex items-center gap-1"
+                        title={metricTooltip}
                       >
-                        {(t.metrics[metric.key]?.short || metric.label).replace(/\*/g, '')}
+                        <span
+                          className="w-1.5 h-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: metric.color }}
+                        />
+                        <span className="truncate">{baseLabel}</span>
                       </span>
                       <div className="flex items-center gap-[4px] font-mono tabular-nums shrink-0">
                         <span className={`text-[9px] font-bold ${arrowInfo.color}`}>
@@ -341,13 +340,14 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
       <div className="lg:col-span-3 bg-[#fafafa] border border-[#e0e0e0] rounded-[6px] p-2 overflow-hidden w-full">
         <div className="flex flex-col xl:flex-row gap-[12px] items-start w-full min-w-0 max-w-full">
           {/* Center Pizza Chart Canvas Wrapper */}
-          <div className="flex-[2_1_0px] min-w-0 w-full flex items-center justify-center select-none">
+          <div className="flex-[2_1_0px] min-w-0 w-full flex flex-col items-center justify-center select-none">
             {isPlayerLoading ? (
               <div className="w-full max-w-[640px] aspect-[700/740] flex flex-col items-center justify-center gap-4 p-8">
                 <div className="w-64 h-64 sm:w-80 sm:h-80 rounded-full bg-slate-200/80 animate-pulse border border-slate-300/60" />
                 <div className="h-3 w-36 bg-slate-200 animate-pulse rounded" />
               </div>
             ) : (
+            <>
             <svg
               viewBox="0 0 700 740"
               preserveAspectRatio="xMidYMid meet"
@@ -370,19 +370,25 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
               <g className="pizza-slices">
                 {radarGeometry.map(({ metric, pathData }) => {
                   const isHovered = hoveredMetric === metric.key;
+                  const sliceFill = isGoalkeeper ? metric.color : clubThemeColor;
+                  const sliceTooltip = metric.isInverted
+                    ? `${t.metrics[metric.key]?.long || metric.label} — ${t.floor1.invertedMetricNote}`
+                    : t.metrics[metric.key]?.long || metric.label;
                   return (
                     <path
                       key={metric.key}
                       d={pathData}
-                      fill={clubThemeColor}
-                      fillOpacity={isHovered ? 1.0 : 0.70}
-                      stroke={clubThemeColor}
+                      fill={sliceFill}
+                      fillOpacity={isHovered ? 1.0 : 0.72}
+                      stroke={sliceFill}
                       strokeWidth="1.5"
                       style={{ cursor: 'pointer' }}
                       onMouseEnter={() => setHoveredMetric(metric.key)}
                       onMouseLeave={() => setHoveredMetric(null)}
                       className="transition-opacity duration-150"
-                    />
+                    >
+                      <title>{sliceTooltip}</title>
+                    </path>
                   );
                 })}
               </g>
@@ -440,6 +446,8 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
               <g pointerEvents="none">
                 {radarGeometry.map(({ metric, badgeX, badgeY, formattedValue }) => {
                   const isHovered = hoveredMetric === metric.key;
+                  const badgeW = formattedValue.length >= 6 ? 48 : 44;
+                  const badgeFill = isHovered ? '#0F172A' : isGoalkeeper ? metric.color : clubThemeColor;
                   return (
                     <g
                       key={`badge-${metric.key}`}
@@ -447,12 +455,12 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
                       style={{ pointerEvents: 'none' }}
                     >
                       <rect
-                        x={-22}
+                        x={-badgeW / 2}
                         y={-10}
-                        width={44}
+                        width={badgeW}
                         height={20}
                         rx={3}
-                        fill={isHovered ? '#0F172A' : clubThemeColor}
+                        fill={badgeFill}
                         stroke="white"
                         strokeWidth="1"
                       />
@@ -524,6 +532,23 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
                 })}
               </g>
             </svg>
+            <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 px-2 pb-1 text-[11px] text-[#555555]">
+              {radarLegendCategories.map(({ category, color }) => (
+                <span key={category} className="inline-flex items-center gap-1.5 font-medium">
+                  <span
+                    className="w-2.5 h-2.5 rounded-xs shrink-0"
+                    style={{ backgroundColor: color }}
+                  />
+                  <span>{t.floor1.radarCategories[category] || category}</span>
+                </span>
+              ))}
+            </div>
+            {hasInvertedMetric && (
+              <p className="text-[10px] text-[#777777] text-center px-2 pb-1">
+                * {t.floor1.invertedMetricNote}
+              </p>
+            )}
+            </>
             )}
           </div>
 
@@ -532,17 +557,17 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
             <div className="font-semibold text-[12px] text-[#222222] mb-1.5 leading-snug">
               {(() => {
                 const activeMetric = radarMetrics.find((m) => m.key === currentLeaderboardStat);
-                const metricKey =
-                  activeMetric?.key || activeHoveredMetricDef?.key || 'accurate_passes_percentage';
+                const metricKey = currentLeaderboardStat || activeHoveredMetricDef?.key || 'accurate_passes_percentage';
                 const label =
                   t.metrics[metricKey]?.short ||
                   (activeMetric
                     ? activeMetric.label
-                    : activeHoveredMetricDef
+                    : activeHoveredMetricDef && activeHoveredMetricDef.key === metricKey
                       ? activeHoveredMetricDef.label
                       : 'Pass Accuracy');
                 const isPercentage = Boolean(
-                  activeMetric?.isPercentage || activeHoveredMetricDef?.isPercentage
+                  activeMetric?.isPercentage ||
+                    (activeHoveredMetricDef?.key === metricKey && activeHoveredMetricDef?.isPercentage)
                 );
                 const displayLabel = isPercentage && !label.includes('%') ? `${label} (%)` : label;
                 return `${displayLabel} — ${t.floor1.top10Suffix}`;

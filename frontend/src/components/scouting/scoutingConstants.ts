@@ -1,4 +1,7 @@
 import type { RadarMetricDef, RoleMetricPreset } from './scoutingTypes';
+import { GK_RADAR_METRICS, GK_RADAR_SLICE_OPTIONS } from './gkRadarMetrics';
+
+export { GK_RADAR_METRICS, GK_RADAR_SLICE_OPTIONS };
 
 export const RADAR_CENTER_X = 350;
 export const RADAR_CENTER_Y = 350;
@@ -38,7 +41,7 @@ export const ROLE_RADAR_KEYS: Record<string, string[]> = {
   'Attacking Mid': [...RADAR_SLICE_OPTIONS],
   'Winger': [...RADAR_SLICE_OPTIONS],
   'Striker': [...RADAR_SLICE_OPTIONS],
-  'Goalkeeper': [...RADAR_SLICE_OPTIONS],
+  'Goalkeeper': [...GK_RADAR_SLICE_OPTIONS],
   'Wide/AM': [...RADAR_SLICE_OPTIONS],
 };
 

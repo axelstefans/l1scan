@@ -20,7 +20,6 @@ import {
   RADAR_CENTER_Y,
   RADAR_MAX_RADIUS,
   RADAR_LABEL_RADIUS,
-  RADAR_METRICS,
   ROLE_RADAR_KEYS,
   AVAILABLE_METRICS,
   ROLE_METRIC_PRESETS,
@@ -55,7 +54,7 @@ export type {
 
 const ScoutingReport: React.FC = () => {
   const {
-    lang, setLang, t, playerId, playerName, playerAge, countryCode, positionLabel, cohortHeaderLabel, onSelectPlayer,
+    lang, setLang, t, playerId, playerName, playerAge, countryCode, positionLabel, cohortHeaderLabel, isGoalkeeper, onSelectPlayer,
     minAge, setMinAge, maxAge, setMaxAge, selectedLeagues, toggleLeague,
     excludeDropdownRef, isExcludeDropdownOpen, setIsExcludeDropdownOpen,
     appliedExcludedTeams, setAppliedExcludedTeams, pendingExcludedTeams, setPendingExcludedTeams,
@@ -68,7 +67,7 @@ const ScoutingReport: React.FC = () => {
     isProfileLoading, isPlayerLoading, isDefendingLoading, profile, playerSearchQuery, setPlayerSearchQuery, isSearchLoading, searchResults,
     radarDropdownRef, isRadarDropdownOpen, setIsRadarDropdownOpen,
     activeRadarSlices, setActiveRadarSlices, radarSliceOptions, toggleRadarSlice,
-    dossierRef, seasonStats, matchStats, isMatchStatsLoading, activeMetrics, radarGeometry,
+    dossierRef, seasonStats, matchStats, isMatchStatsLoading, roleMetrics, activeMetrics, radarGeometry,
     hoveredMetric, setHoveredMetric, clubThemeColor, clubTextColor, clubTextRgb, radarBadgeTextColor,
     getSplitMetricLabel, currentLeaderboardStat, activeHoveredMetricDef, isTopPlayersLoading, topPlayers,
     teamMap, similarPlayers, similarPlayersMap, isSimilarLoading,
@@ -177,7 +176,8 @@ const ScoutingReport: React.FC = () => {
           getSplitMetricLabel={getSplitMetricLabel}
           currentLeaderboardStat={currentLeaderboardStat}
           activeHoveredMetricDef={activeHoveredMetricDef}
-          radarMetrics={RADAR_METRICS}
+          radarMetrics={roleMetrics}
+          isGoalkeeper={isGoalkeeper}
           isTopPlayersLoading={isTopPlayersLoading}
           topPlayers={topPlayers}
         />
@@ -189,6 +189,7 @@ const ScoutingReport: React.FC = () => {
           playerId={playerId}
           playerName={playerName}
           positionLabel={positionLabel}
+          isGoalkeeper={isGoalkeeper}
           clubThemeColor={clubThemeColor}
           seasonStats={seasonStats}
           teamMap={teamMap}

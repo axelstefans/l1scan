@@ -44,6 +44,11 @@ import {
   ALTITUDE_CLUBS,
 } from './scoutingConstants';
 import {
+  isGoalkeeperPosition,
+  resolveRadarMetricsForPlayer,
+  resolveLeaderboardStat,
+} from './gkRadarMetrics';
+import {
   calculateAge,
   resolvePlayerAge,
   hexToRgb,
@@ -242,12 +247,20 @@ export function useScoutingReportData() {
     return map;
   }, [similarPlayers]);
 
-  // Active Metric for Leaderboard: if hovered, use hovered; fallback to 'accurate_passes_percentage'
-  const currentLeaderboardStat = hoveredMetric || 'accurate_passes_percentage';
+  // Active Metric for Leaderboard & Goalkeeper Profile Detection
   const playerPositionGroup = !isPlayerLoading ? (profile?.position_group || null) : null;
+  const isGoalkeeper = !isPlayerLoading && isGoalkeeperPosition(profile?.position_group);
   const targetRoleGroup = !isPlayerLoading
     ? (seasonStats?.cohort_role_group || profile?.cohort_role_group || null)
     : null;
+  const roleMetrics = useMemo(
+    () => resolveRadarMetricsForPlayer(isGoalkeeper, seasonStats?.cohort_role_group, RADAR_METRICS, ROLE_RADAR_KEYS),
+    [isGoalkeeper, seasonStats?.cohort_role_group]
+  );
+  const currentLeaderboardStat = useMemo(
+    () => resolveLeaderboardStat(hoveredMetric, isGoalkeeper, roleMetrics),
+    [hoveredMetric, isGoalkeeper, roleMetrics]
+  );
 
   const { data: topPlayersRaw, isLoading: isTopPlayersLoading } = useQuery<PlayerRankingEntry[]>({
     queryKey: ['top-ranking-players', currentLeaderboardStat, targetRoleGroup, playerPositionGroup],
@@ -351,8 +364,8 @@ export function useScoutingReportData() {
 
   const activeHoveredMetricDef = useMemo(() => {
     if (!hoveredMetric) return null;
-    return RADAR_METRICS.find((m) => m.key === hoveredMetric) || null;
-  }, [hoveredMetric]);
+    return roleMetrics.find((m) => m.key === hoveredMetric) || null;
+  }, [hoveredMetric, roleMetrics]);
 
   // Sync position group when profile loads
   useEffect(() => {
@@ -401,15 +414,6 @@ export function useScoutingReportData() {
   // --------------------------------------------------------------------------
   // Role Metrics and Pure SVG Polar Pizza Radar Computation
   // --------------------------------------------------------------------------
-  const roleMetrics = useMemo(() => {
-    const role = seasonStats?.cohort_role_group;
-    if (role && ROLE_RADAR_KEYS[role]) {
-      const allowedKeys = new Set(ROLE_RADAR_KEYS[role]);
-      return RADAR_METRICS.filter((m) => allowedKeys.has(m.key));
-    }
-    return RADAR_METRICS;
-  }, [seasonStats?.cohort_role_group]);
-
   const radarSliceOptions = useMemo(() => {
     return roleMetrics.map((m) => m.key);
   }, [roleMetrics]);
@@ -673,6 +677,7 @@ export function useScoutingReportData() {
     countryCode,
     positionLabel,
     cohortHeaderLabel,
+    isGoalkeeper,
     onSelectPlayer,
 
     // Config Panel states & setters
@@ -738,6 +743,7 @@ export function useScoutingReportData() {
     seasonStats,
     matchStats,
     isMatchStatsLoading,
+    roleMetrics,
     activeMetrics,
     radarGeometry,
     hoveredMetric,
