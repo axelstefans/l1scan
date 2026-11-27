@@ -1,5 +1,13 @@
 import { apiClient } from './apiClient';
 
+export type TournamentFilter = 'all' | 'Apertura' | 'Clausura';
+
+const appendTournament = (url: string, tournament?: TournamentFilter): string => {
+  if (!tournament || tournament === 'all') return url;
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}tournament=${encodeURIComponent(tournament)}`;
+};
+
 export interface PlayerSearchResult {
   player_id: number;
   name: string;
@@ -288,37 +296,56 @@ export const playersApi = {
     const response = await apiClient.get(`/players/search?q=${query}`);
     return response.data;
   },
-  getProfile: async (id: number): Promise<PlayerProfile> => {
-    const response = await apiClient.get(`/players/${id}`);
+  getProfile: async (id: number, tournament?: TournamentFilter): Promise<PlayerProfile> => {
+    const response = await apiClient.get(appendTournament(`/players/${id}`, tournament));
     return response.data;
   },
-  getSeasonStats: async (id: number, percentileBasis?: 'group' | 'role'): Promise<PlayerSeasonStats> => {
-    const params = percentileBasis ? `?percentile_basis=${percentileBasis}` : '';
-    const response = await apiClient.get(`/players/${id}/season-stats${params}`);
+  getSeasonStats: async (
+    id: number,
+    percentileBasis?: 'group' | 'role',
+    tournament?: TournamentFilter
+  ): Promise<PlayerSeasonStats> => {
+    const base = percentileBasis
+      ? `/players/${id}/season-stats?percentile_basis=${percentileBasis}`
+      : `/players/${id}/season-stats`;
+    const response = await apiClient.get(appendTournament(base, tournament));
     return response.data;
   },
-  getMatchStats: async (id: number): Promise<PlayerMatchStats[]> => {
-    const response = await apiClient.get(`/players/${id}/match-stats`);
+  getMatchStats: async (id: number, tournament?: TournamentFilter): Promise<PlayerMatchStats[]> => {
+    const response = await apiClient.get(appendTournament(`/players/${id}/match-stats`, tournament));
     return response.data;
   },
-  getHeatmap: async (id: number): Promise<HeatmapPoint[]> => {
-    const response = await apiClient.get(`/players/${id}/heatmap`);
+  getHeatmap: async (id: number, tournament?: TournamentFilter): Promise<HeatmapPoint[]> => {
+    const response = await apiClient.get(appendTournament(`/players/${id}/heatmap`, tournament));
     return response.data;
   },
-  getShotmap: async (id: number): Promise<PlayerShot[]> => {
-    const response = await apiClient.get(`/players/${id}/shotmap`);
+  getShotmap: async (id: number, tournament?: TournamentFilter): Promise<PlayerShot[]> => {
+    const response = await apiClient.get(appendTournament(`/players/${id}/shotmap`, tournament));
     return response.data;
   },
-  getPasses: async (id: number, matchId?: number): Promise<PlayerPass[]> => {
-    const url = matchId ? `/players/${id}/passes?match_id=${matchId}` : `/players/${id}/passes`;
-    const response = await apiClient.get(url);
+  getPasses: async (
+    id: number,
+    matchId?: number,
+    tournament?: TournamentFilter
+  ): Promise<PlayerPass[]> => {
+    const base = matchId ? `/players/${id}/passes?match_id=${matchId}` : `/players/${id}/passes`;
+    const response = await apiClient.get(appendTournament(base, tournament));
     return response.data;
   },
-  getDefending: async (id: number): Promise<PlayerDefendingStats> => {
-    const response = await apiClient.get(`/players/${id}/defending`);
+  getDefending: async (
+    id: number,
+    tournament?: TournamentFilter
+  ): Promise<PlayerDefendingStats> => {
+    const response = await apiClient.get(appendTournament(`/players/${id}/defending`, tournament));
     return response.data;
   },
-  getSimilarPlayers: async (id: number, limit: number = 10, sameRole?: boolean, percentileBasis?: 'group' | 'role'): Promise<SimilarPlayer[]> => {
+  getSimilarPlayers: async (
+    id: number,
+    limit: number = 10,
+    sameRole?: boolean,
+    percentileBasis?: 'group' | 'role',
+    tournament?: TournamentFilter
+  ): Promise<SimilarPlayer[]> => {
     let url = `/players/${id}/similar?limit=${limit}`;
     if (sameRole !== undefined) {
       url += `&same_role=${sameRole}`;
@@ -326,25 +353,36 @@ export const playersApi = {
     if (percentileBasis) {
       url += `&percentile_basis=${percentileBasis}`;
     }
-    const response = await apiClient.get(url);
+    const response = await apiClient.get(appendTournament(url, tournament));
     return response.data;
   },
-  getXtZones: async (playerId: number, matchId?: number): Promise<PlayerXtZonesResponse> => {
-    const url = matchId
+  getXtZones: async (
+    playerId: number,
+    matchId?: number,
+    tournament?: TournamentFilter
+  ): Promise<PlayerXtZonesResponse> => {
+    const base = matchId
       ? `/players/${playerId}/xt-zones?match_id=${matchId}`
       : `/players/${playerId}/xt-zones`;
-    const response = await apiClient.get(url);
+    const response = await apiClient.get(appendTournament(base, tournament));
     return response.data;
   },
 };
 
 export const rankingsApi = {
-  getTopPlayers: async (stat: string, limit: number = 100, positionGroup?: string, minMinutes?: number, roleGroup?: string): Promise<PlayerRankingEntry[]> => {
+  getTopPlayers: async (
+    stat: string,
+    limit: number = 100,
+    positionGroup?: string,
+    minMinutes?: number,
+    roleGroup?: string,
+    tournament?: TournamentFilter
+  ): Promise<PlayerRankingEntry[]> => {
     let url = `/rankings/players?stat=${stat}&limit=${limit}`;
     if (positionGroup) url += `&position_group=${encodeURIComponent(positionGroup)}`;
     if (minMinutes !== undefined) url += `&min_minutes=${minMinutes}`;
     if (roleGroup) url += `&role_group=${encodeURIComponent(roleGroup)}`;
-    const response = await apiClient.get(url);
+    const response = await apiClient.get(appendTournament(url, tournament));
     return response.data;
-  }
+  },
 };

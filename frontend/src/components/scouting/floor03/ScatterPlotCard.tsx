@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   ScatterPoint,
   SCATTER_CANVAS_WIDTH,
@@ -27,6 +27,8 @@ export interface ScatterPlotCardProps {
   metricYLabel: string;
   xStep?: number;
   yStep?: number;
+  invertedX?: boolean;
+  invertedY?: boolean;
   highlightedPeers?: ScatterPoint[];
   targetPoint?: ScatterPoint | null;
   clubTextColor?: string;
@@ -64,6 +66,9 @@ const ScatterAvatarNode: React.FC<ScatterAvatarNodeProps> = ({
   onClick,
 }) => {
   const [imgError, setImgError] = useState(false);
+  useEffect(() => {
+    setImgError(false);
+  }, [pt.player_id]);
   const initials = useMemo(() => {
     if (!pt.name) return '?';
     return pt.name
@@ -142,6 +147,8 @@ export const ScatterPlotCard: React.FC<ScatterPlotCardProps> = ({
   metricYLabel,
   xStep,
   yStep,
+  invertedX = false,
+  invertedY = false,
   highlightedPeers = [],
   targetPoint,
   clubTextColor = '#1D4ED8',
@@ -163,11 +170,20 @@ export const ScatterPlotCard: React.FC<ScatterPlotCardProps> = ({
   const effMedianY = medianY !== undefined ? medianY : (effMinY + effMaxY) / 2;
 
   // Canonical mapping functions: X in [60, 610] (width 550), Y in [490, 30] (height 460)
-  const mapSvgX = (xVal: number) =>
-    SCATTER_X_MIN + ((xVal - effMinX) / (effMaxX - effMinX || 1)) * SCATTER_X_WIDTH;
+  // Inverted axes flip so better (lower) values sit to the right (X) or higher up (Y).
+  const mapSvgX = (xVal: number) => {
+    const norm = invertedX
+      ? (effMaxX - xVal) / (effMaxX - effMinX || 1)
+      : (xVal - effMinX) / (effMaxX - effMinX || 1);
+    return SCATTER_X_MIN + norm * SCATTER_X_WIDTH;
+  };
 
-  const mapSvgY = (yVal: number) =>
-    SCATTER_Y_BOTTOM - ((yVal - effMinY) / (effMaxY - effMinY || 1)) * SCATTER_Y_HEIGHT;
+  const mapSvgY = (yVal: number) => {
+    const norm = invertedY
+      ? (effMaxY - yVal) / (effMaxY - effMinY || 1)
+      : (yVal - effMinY) / (effMaxY - effMinY || 1);
+    return SCATTER_Y_BOTTOM - norm * SCATTER_Y_HEIGHT;
+  };
 
   const medianSvgX = mapSvgX(effMedianX);
   const medianSvgY = mapSvgY(effMedianY);
@@ -182,7 +198,7 @@ export const ScatterPlotCard: React.FC<ScatterPlotCardProps> = ({
       x: mapSvgX(v),
       label: formatScatterTickLabel(v, step),
     }));
-  }, [xTicks, xStep, effMinX, effMaxX]);
+  }, [xTicks, xStep, effMinX, effMaxX, invertedX]);
 
   const ticksY = useMemo(() => {
     const vals =
@@ -193,7 +209,7 @@ export const ScatterPlotCard: React.FC<ScatterPlotCardProps> = ({
       y: mapSvgY(v),
       label: formatScatterTickLabel(v, step),
     }));
-  }, [yTicks, yStep, effMinY, effMaxY]);
+  }, [yTicks, yStep, effMinY, effMaxY, invertedY]);
 
   // Peer identification & segmentation
   const highlightedIds = useMemo(
@@ -403,6 +419,7 @@ export const ScatterPlotCard: React.FC<ScatterPlotCardProps> = ({
           {targetPoint && (
             <g className="target-player">
               <ScatterAvatarNode
+                key={`avatar-target-${targetPoint.player_id}`}
                 pt={targetPoint}
                 svgX={mapSvgX(targetPoint.x)}
                 svgY={mapSvgY(targetPoint.y)}
@@ -468,13 +485,17 @@ export const ScatterPlotCard: React.FC<ScatterPlotCardProps> = ({
                 <div className="text-[11px] font-medium text-zinc-300 flex justify-between gap-3">
                   <span>{metricXLabel}:</span>
                   <span className="font-mono font-bold text-white">
-                    {hoveredPoint.x.toFixed(metricXLabel.includes('xT') ? 3 : 1)}
+                    {hoveredPoint.x !== null && hoveredPoint.x !== undefined && !Number.isNaN(hoveredPoint.x)
+                      ? hoveredPoint.x.toFixed(metricXLabel.includes('xT') ? 3 : 1)
+                      : 'N/A'}
                   </span>
                 </div>
                 <div className="text-[11px] font-medium text-zinc-300 flex justify-between gap-3">
                   <span>{metricYLabel}:</span>
                   <span className="font-mono font-bold text-white">
-                    {hoveredPoint.y.toFixed(metricYLabel.includes('xT') ? 3 : 1)}
+                    {hoveredPoint.y !== null && hoveredPoint.y !== undefined && !Number.isNaN(hoveredPoint.y)
+                      ? hoveredPoint.y.toFixed(metricYLabel.includes('xT') ? 3 : 1)
+                      : 'N/A'}
                   </span>
                 </div>
               </div>

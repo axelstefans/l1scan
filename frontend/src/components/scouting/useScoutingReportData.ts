@@ -37,12 +37,21 @@ import {
   RADAR_METRICS,
   ROLE_RADAR_KEYS,
   RADAR_SLICE_OPTIONS,
-  ROLE_METRIC_PRESETS,
-  DEFAULT_METRIC_PRESET,
   TOP_6_CLUBS,
   LIMA_CLUBS,
   ALTITUDE_CLUBS,
 } from './scoutingConstants';
+import {
+  isGkFloor03Active,
+  resolveAvailableFloor03Metrics,
+  resolveFloor03Preset,
+} from './gk/gkFloor03Config';
+import {
+  LEAGUE_KEY_ALL,
+  deriveTournamentParam,
+  getTournamentMinMinutes,
+  resolveNextSelectedLeagues,
+} from './tournamentFilter';
 import {
   isGoalkeeperPosition,
   resolveRadarMetricsForPlayer,
@@ -55,7 +64,10 @@ import {
   hexToRgb,
   getCountryCode,
 } from '../../utils/scoutingUtils';
-import { exportScoutingReportPNG, exportScoutingReportPDF } from '../../utils/scoutingExport';
+import {
+  exportScoutingReportPNG,
+  exportScoutingReportPDF,
+} from '../../utils/scoutingExport';
 import {
   getSplitMetricLabel as computeSplitMetricLabel,
   computeRadarGeometry,
@@ -80,8 +92,10 @@ export function useScoutingReportData() {
   // Configuration State
   // --------------------------------------------------------------------------
   const [minAge, setMinAge] = useState<number>(16);
-  const [maxAge, setMaxAge] = useState<number>(36);
-  const [selectedLeagues, setSelectedLeagues] = useState<string[]>(['liga1_2026']);
+  const [maxAge, setMaxAge] = useState<number>(45);
+  const [selectedLeagues, setSelectedLeagues] = useState<string[]>([LEAGUE_KEY_ALL]);
+  const tournament = useMemo(() => deriveTournamentParam(selectedLeagues), [selectedLeagues]);
+  const tournamentMinMinutes = useMemo(() => getTournamentMinMinutes(tournament), [tournament]);
   const [benchmarkMode, setBenchmarkMode] = useState<'all' | 'own' | 'target'>('all');
   const [targetGroup, setTargetGroup] = useState<string>('top6');
   const [xAxisMetric, setXAxisMetric] = useState<string>('accurate_passes_percentage');
@@ -102,7 +116,7 @@ export function useScoutingReportData() {
   const [isPlayerSearchOpen, setIsPlayerSearchOpen] = useState<boolean>(false);
   const [isRadarDropdownOpen, setIsRadarDropdownOpen] = useState<boolean>(false);
 
-  // Export States & Ref
+  // Export States & Refs
   const [isExportingPng, setIsExportingPng] = useState<boolean>(false);
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
   const dossierRef = useRef<HTMLDivElement>(null);
@@ -123,20 +137,12 @@ export function useScoutingReportData() {
   // --------------------------------------------------------------------------
   // Data Queries
   // --------------------------------------------------------------------------
-  const {
-    data: profile,
-    isLoading: isProfileLoading,
-    isFetching: isProfileFetching,
-  } = usePlayerProfile(playerId);
-  const {
-    data: seasonStats,
-    isLoading: isSeasonStatsLoading,
-    isFetching: isSeasonStatsFetching,
-  } = usePlayerSeasonStats(playerId, 'role');
-  const {
-    data: matchStats,
-    isLoading: isMatchStatsLoading,
-  } = usePlayerMatchStats(playerId);
+  const { data: profile, isLoading: isProfileLoading, isFetching: isProfileFetching } =
+    usePlayerProfile(playerId, tournament);
+  const { data: seasonStats, isLoading: isSeasonStatsLoading, isFetching: isSeasonStatsFetching } =
+    usePlayerSeasonStats(playerId, 'role', tournament);
+  const { data: matchStats, isLoading: isMatchStatsLoading } =
+    usePlayerMatchStats(playerId, tournament);
 
   const isPlayerLoading =
     isProfileLoading ||
@@ -158,54 +164,52 @@ export function useScoutingReportData() {
 
   const radarBadgeTextColor = useMemo(() => getBadgeTextColor(clubThemeColor), [clubThemeColor]);
 
+  const playerPositionGroup = !isPlayerLoading ? (profile?.position_group || null) : null;
+  const isGoalkeeper = !isPlayerLoading && isGoalkeeperPosition(profile?.position_group);
+  const isGkFloor03 = isGkFloor03Active(isGoalkeeper, selectedPositionGroup);
+  const availableMetrics = useMemo(() => resolveAvailableFloor03Metrics(isGkFloor03), [isGkFloor03]);
+
   const currentRole = !isPlayerLoading
     ? (seasonStats?.cohort_role_group || profile?.cohort_role_group || null)
     : null;
-  const prevRoleRef = useRef<string | null | undefined>(undefined);
+  const prevPresetKeyRef = useRef<string | undefined>(undefined);
 
   const applyPreset = useCallback((role?: string | null) => {
-    const preset = (role && ROLE_METRIC_PRESETS[role]) || DEFAULT_METRIC_PRESET;
+    const preset = resolveFloor03Preset(isGkFloor03, role);
     setXAxisMetric(preset.xAxis);
     setYAxisMetric(preset.yAxis);
     setBeeswarm1(preset.beeswarm1);
     setBeeswarm2(preset.beeswarm2);
     setBeeswarm3(preset.beeswarm3);
-  }, []);
+  }, [isGkFloor03]);
 
   useEffect(() => {
     if (isPlayerLoading) return;
-
-    const resolvedRole = currentRole ?? null;
-
-    if (prevRoleRef.current === undefined) {
-      prevRoleRef.current = resolvedRole;
-      applyPreset(resolvedRole);
-      return;
+    const presetKey = `${isGkFloor03 ? 'GK' : 'OF'}:${currentRole ?? ''}`;
+    if (prevPresetKeyRef.current !== presetKey) {
+      prevPresetKeyRef.current = presetKey;
+      applyPreset(currentRole);
     }
-
-    if (resolvedRole !== prevRoleRef.current) {
-      prevRoleRef.current = resolvedRole;
-      applyPreset(resolvedRole);
-    }
-  }, [currentRole, isPlayerLoading, applyPreset]);
+  }, [currentRole, isGkFloor03, isPlayerLoading, applyPreset]);
 
   const { data: similarPlayers, isLoading: isSimilarLoading } = useSimilarPlayers(
     playerId,
     10,
     true,
-    'role'
+    'role',
+    tournament
   );
   const { data: searchResults, isLoading: isSearchLoading } = usePlayerSearch(playerSearchQuery);
 
   // Live Event Queries for Floor 2 Mini Pitches
-  const { data: shotsData } = usePlayerShots(playerId);
-  const { data: passesData } = usePlayerPasses(playerId);
+  const { data: shotsData } = usePlayerShots(playerId, tournament);
+  const { data: passesData } = usePlayerPasses(playerId, undefined, tournament);
   const {
     data: defendingData,
     isLoading: isDefendingQueryLoading,
     isFetching: isDefendingQueryFetching,
-  } = usePlayerDefensiveActions(playerId);
-  const { data: heatmapData } = usePlayerHeatmap(playerId);
+  } = usePlayerDefensiveActions(playerId, tournament);
+  const { data: heatmapData } = usePlayerHeatmap(playerId, tournament);
 
   const isDefendingLoading =
     isPlayerLoading ||
@@ -249,8 +253,6 @@ export function useScoutingReportData() {
   }, [similarPlayers]);
 
   // Active Metric for Leaderboard & Goalkeeper Profile Detection
-  const playerPositionGroup = !isPlayerLoading ? (profile?.position_group || null) : null;
-  const isGoalkeeper = !isPlayerLoading && isGoalkeeperPosition(profile?.position_group);
   const targetRoleGroup = !isPlayerLoading
     ? (seasonStats?.cohort_role_group || profile?.cohort_role_group || null)
     : null;
@@ -268,16 +270,16 @@ export function useScoutingReportData() {
   );
 
   const { data: topPlayersRaw, isLoading: isTopPlayersLoading } = useQuery<PlayerRankingEntry[]>({
-    queryKey: ['top-ranking-players', currentLeaderboardStat, targetRoleGroup, playerPositionGroup],
-    queryFn: async () => {
-      return await rankingsApi.getTopPlayers(
+    queryKey: ['top-ranking-players', currentLeaderboardStat, targetRoleGroup, playerPositionGroup, tournament, tournamentMinMinutes],
+    queryFn: () =>
+      rankingsApi.getTopPlayers(
         currentLeaderboardStat,
         40,
         targetRoleGroup ? undefined : (playerPositionGroup ?? undefined),
-        450,
-        targetRoleGroup ?? undefined
-      );
-    },
+        tournamentMinMinutes,
+        targetRoleGroup ?? undefined,
+        tournament
+      ),
     enabled: !isPlayerLoading && Boolean(targetRoleGroup || playerPositionGroup),
     staleTime: 1000 * 60 * 10,
   });
@@ -315,54 +317,49 @@ export function useScoutingReportData() {
     similarPlayersMap,
   ]);
 
-  // 2D League Scatterplot Queries for Floor 3
+  // 2D League Scatterplot & Beeswarm Queries for Floor 3
   const scatterMetricX = xAxisMetric;
   const scatterMetricY = yAxisMetric;
-  const rankingPosGroupParam = targetRoleGroup ? undefined : (playerPositionGroup ?? undefined);
-  const rankingRoleGroupParam = targetRoleGroup ?? undefined;
-  const cohortQueriesEnabled = !isPlayerLoading && Boolean(targetRoleGroup || playerPositionGroup);
+  const rankingMinMinutesParam = tournamentMinMinutes;
+  const rankingPosGroupParam = isGkFloor03 ? 'Goalkeeper' : (targetRoleGroup ? undefined : (playerPositionGroup ?? undefined));
+  const rankingRoleGroupParam = isGkFloor03 ? undefined : (targetRoleGroup ?? undefined);
+  const cohortQueriesEnabled = !isPlayerLoading && Boolean(isGkFloor03 || targetRoleGroup || playerPositionGroup);
 
   const { data: xRankings } = useQuery<PlayerRankingEntry[]>({
-    queryKey: ['scatter-rankings-x', scatterMetricX, rankingRoleGroupParam, rankingPosGroupParam],
-    queryFn: () =>
-      rankingsApi.getTopPlayers(scatterMetricX, 500, rankingPosGroupParam, undefined, rankingRoleGroupParam),
+    queryKey: ['scatter-rankings-x', scatterMetricX, rankingRoleGroupParam, rankingPosGroupParam, rankingMinMinutesParam, tournament],
+    queryFn: () => rankingsApi.getTopPlayers(scatterMetricX, 500, rankingPosGroupParam, rankingMinMinutesParam, rankingRoleGroupParam, tournament),
     enabled: cohortQueriesEnabled,
     staleTime: 1000 * 60 * 10,
   });
 
   const { data: yRankings } = useQuery<PlayerRankingEntry[]>({
-    queryKey: ['scatter-rankings-y', scatterMetricY, rankingRoleGroupParam, rankingPosGroupParam],
-    queryFn: () =>
-      rankingsApi.getTopPlayers(scatterMetricY, 500, rankingPosGroupParam, undefined, rankingRoleGroupParam),
+    queryKey: ['scatter-rankings-y', scatterMetricY, rankingRoleGroupParam, rankingPosGroupParam, rankingMinMinutesParam, tournament],
+    queryFn: () => rankingsApi.getTopPlayers(scatterMetricY, 500, rankingPosGroupParam, rankingMinMinutesParam, rankingRoleGroupParam, tournament),
     enabled: cohortQueriesEnabled,
     staleTime: 1000 * 60 * 10,
   });
 
-  // Beeswarm Queries for Floor 3
   const beeswarmMetric1 = beeswarm1;
   const beeswarmMetric2 = beeswarm2;
   const beeswarmMetric3 = beeswarm3;
 
   const { data: b1Rankings } = useQuery<PlayerRankingEntry[]>({
-    queryKey: ['beeswarm-rankings-1', beeswarmMetric1, rankingRoleGroupParam, rankingPosGroupParam],
-    queryFn: () =>
-      rankingsApi.getTopPlayers(beeswarmMetric1, 500, rankingPosGroupParam, undefined, rankingRoleGroupParam),
+    queryKey: ['beeswarm-rankings-1', beeswarmMetric1, rankingRoleGroupParam, rankingPosGroupParam, rankingMinMinutesParam, tournament],
+    queryFn: () => rankingsApi.getTopPlayers(beeswarmMetric1, 500, rankingPosGroupParam, rankingMinMinutesParam, rankingRoleGroupParam, tournament),
     enabled: cohortQueriesEnabled,
     staleTime: 1000 * 60 * 10,
   });
 
   const { data: b2Rankings } = useQuery<PlayerRankingEntry[]>({
-    queryKey: ['beeswarm-rankings-2', beeswarmMetric2, rankingRoleGroupParam, rankingPosGroupParam],
-    queryFn: () =>
-      rankingsApi.getTopPlayers(beeswarmMetric2, 500, rankingPosGroupParam, undefined, rankingRoleGroupParam),
+    queryKey: ['beeswarm-rankings-2', beeswarmMetric2, rankingRoleGroupParam, rankingPosGroupParam, rankingMinMinutesParam, tournament],
+    queryFn: () => rankingsApi.getTopPlayers(beeswarmMetric2, 500, rankingPosGroupParam, rankingMinMinutesParam, rankingRoleGroupParam, tournament),
     enabled: cohortQueriesEnabled,
     staleTime: 1000 * 60 * 10,
   });
 
   const { data: b3Rankings } = useQuery<PlayerRankingEntry[]>({
-    queryKey: ['beeswarm-rankings-3', beeswarmMetric3, rankingRoleGroupParam, rankingPosGroupParam],
-    queryFn: () =>
-      rankingsApi.getTopPlayers(beeswarmMetric3, 500, rankingPosGroupParam, undefined, rankingRoleGroupParam),
+    queryKey: ['beeswarm-rankings-3', beeswarmMetric3, rankingRoleGroupParam, rankingPosGroupParam, rankingMinMinutesParam, tournament],
+    queryFn: () => rankingsApi.getTopPlayers(beeswarmMetric3, 500, rankingPosGroupParam, rankingMinMinutesParam, rankingRoleGroupParam, tournament),
     enabled: cohortQueriesEnabled,
     staleTime: 1000 * 60 * 10,
   });
@@ -405,9 +402,7 @@ export function useScoutingReportData() {
   }, [teams, teamSearchQuery]);
 
   const toggleLeague = useCallback((league: string) => {
-    setSelectedLeagues((prev) =>
-      prev.includes(league) ? prev.filter((l) => l !== league) : [...prev, league]
-    );
+    setSelectedLeagues((prev) => resolveNextSelectedLeagues(prev, league));
   }, []);
 
   const toggleRadarSlice = useCallback((slice: string) => {
@@ -484,28 +479,14 @@ export function useScoutingReportData() {
         maxAge,
         benchmarkMode,
         targetGroup,
+        minMinutesThreshold: tournamentMinMinutes,
         t,
       }),
     [
-      xRankings,
-      yRankings,
-      scatterMetricX,
-      scatterMetricY,
-      playerId,
-      isPlayerLoading,
-      profile,
-      seasonStats,
-      similarPlayers,
-      similarPlayersMap,
-      selectedPositionGroup,
-      targetRoleGroup,
-      playerPositionGroup,
-      excludedTeamNames,
-      minAge,
-      maxAge,
-      benchmarkMode,
-      targetGroup,
-      t,
+      xRankings, yRankings, scatterMetricX, scatterMetricY, playerId, isPlayerLoading,
+      profile, seasonStats, similarPlayers, similarPlayersMap, selectedPositionGroup,
+      targetRoleGroup, playerPositionGroup, excludedTeamNames, minAge, maxAge,
+      benchmarkMode, targetGroup, tournamentMinMinutes, t,
     ]
   );
 
@@ -531,30 +512,14 @@ export function useScoutingReportData() {
         maxAge,
         benchmarkMode,
         targetGroup,
+        minMinutesThreshold: tournamentMinMinutes,
         t,
       }),
     [
-      beeswarmMetric1,
-      beeswarmMetric2,
-      beeswarmMetric3,
-      b1Rankings,
-      b2Rankings,
-      b3Rankings,
-      playerId,
-      isPlayerLoading,
-      profile,
-      seasonStats,
-      similarPlayers,
-      similarPlayersMap,
-      selectedPositionGroup,
-      targetRoleGroup,
-      playerPositionGroup,
-      excludedTeamNames,
-      minAge,
-      maxAge,
-      benchmarkMode,
-      targetGroup,
-      t,
+      beeswarmMetric1, beeswarmMetric2, beeswarmMetric3, b1Rankings, b2Rankings, b3Rankings,
+      playerId, isPlayerLoading, profile, seasonStats, similarPlayers, similarPlayersMap,
+      selectedPositionGroup, targetRoleGroup, playerPositionGroup, excludedTeamNames,
+      minAge, maxAge, benchmarkMode, targetGroup, tournamentMinMinutes, t,
     ]
   );
 
@@ -692,6 +657,7 @@ export function useScoutingReportData() {
     setMaxAge,
     selectedLeagues,
     toggleLeague,
+    tournament,
     excludeDropdownRef,
     isExcludeDropdownOpen,
     setIsExcludeDropdownOpen,
@@ -719,6 +685,7 @@ export function useScoutingReportData() {
     setBeeswarm2,
     beeswarm3,
     setBeeswarm3,
+    availableMetrics,
     selectedPositionGroup,
     setSelectedPositionGroup,
     playerSearchRef,

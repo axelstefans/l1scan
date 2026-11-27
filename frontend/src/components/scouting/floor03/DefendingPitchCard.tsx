@@ -13,6 +13,7 @@ export interface DefendingPitchCardProps {
   tacklesCount: number;
   recoveriesCount: number;
   aerialCount: number;
+  isGoalkeeper?: boolean;
   isLoading?: boolean;
   getDefendingCellFill?: ((count: number) => DefendingCellFillResult) | ((count: number) => string);
   t: any;
@@ -30,6 +31,7 @@ export const DefendingPitchCard: React.FC<DefendingPitchCardProps> = memo(({
   tacklesCount,
   recoveriesCount,
   aerialCount,
+  isGoalkeeper = false,
   isLoading = false,
   getDefendingCellFill,
   t,
@@ -64,12 +66,20 @@ export const DefendingPitchCard: React.FC<DefendingPitchCardProps> = memo(({
     return { fill: clubThemeColor || '#10b981', opacity };
   };
 
+  const titleText = isGoalkeeper
+    ? (t?.floor3?.gkDefendingTitle || 'Recoveries & Aerial')
+    : (t?.floor3?.defendingTitle || 'Acciones Defensivas');
+
   const subtitleText =
     totalDefendingActions === 0
       ? 'Sin acciones defensivas registradas'
-      : t?.floor3?.defendingSubtitle
-        ? t.floor3.defendingSubtitle(totalDefendingActions, tacklesCount, recoveriesCount, aerialCount)
-        : `${totalDefendingActions} total · ${tacklesCount} Tackles · ${recoveriesCount} Recoveries · ${aerialCount} Aerial`;
+      : isGoalkeeper
+        ? t?.floor3?.gkDefendingSubtitle
+          ? t.floor3.gkDefendingSubtitle(totalDefendingActions, recoveriesCount, aerialCount)
+          : `${totalDefendingActions} total · ${recoveriesCount} Recoveries · ${aerialCount} Aerial`
+        : t?.floor3?.defendingSubtitle
+          ? t.floor3.defendingSubtitle(totalDefendingActions, tacklesCount, recoveriesCount, aerialCount)
+          : `${totalDefendingActions} total · ${tacklesCount} Tackles · ${recoveriesCount} Recoveries · ${aerialCount} Aerial`;
 
   if (isLoading) {
     return (
@@ -132,7 +142,7 @@ export const DefendingPitchCard: React.FC<DefendingPitchCardProps> = memo(({
               fontWeight="bold"
               fontFamily="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
             >
-              {playerName} — {t?.floor3?.defendingTitle || 'Acciones Defensivas'}
+              {playerName} — {titleText}
             </text>
             <text
               x="34"

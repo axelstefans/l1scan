@@ -35,6 +35,7 @@ export interface BeeswarmStripData {
   targetPoint: BeeswarmPoint | null;
   ticks?: BeeswarmTick[];
   calibrated?: boolean;
+  inverted?: boolean;
 }
 
 export interface BeeswarmHoverState {

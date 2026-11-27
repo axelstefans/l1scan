@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   BeeswarmStripData,
   BeeswarmPoint,
@@ -61,6 +61,9 @@ const BeeswarmAvatarNode: React.FC<BeeswarmAvatarNodeProps> = ({
   onClick,
 }) => {
   const [imgError, setImgError] = useState(false);
+  useEffect(() => {
+    setImgError(false);
+  }, [playerId]);
   const initials = useMemo(() => {
     if (!name) return '?';
     return name
@@ -167,26 +170,29 @@ export const BeeswarmCard: React.FC<BeeswarmCardProps> = ({
   const dMin = strip.domainMin !== undefined ? strip.domainMin : strip.minVal;
   const dMax = strip.domainMax !== undefined ? strip.domainMax : strip.maxVal;
   const dRange = dMax - dMin || 1;
+  const isInverted = Boolean(strip.inverted);
 
   const mapValToX = (val: number): number => {
-    const norm = (val - dMin) / dRange;
+    const norm = isInverted ? (dMax - val) / dRange : (val - dMin) / dRange;
     return DOM_PLOT_X_MIN + Math.max(0, Math.min(1, norm)) * DOM_PLOT_WIDTH;
   };
 
   // Reference vertical line: league median benchmark
-  const refNorm = (strip.medianVal - dMin) / dRange;
-  const refX = DOM_PLOT_X_MIN + Math.max(0, Math.min(1, refNorm)) * DOM_PLOT_WIDTH;
+  const refX = mapValToX(strip.medianVal);
 
-  // Calibrated 5-6 ticks for compact horizontal span (supports 3-decimal xT)
+  // Calibrated 5-6 ticks for compact horizontal span (supports 3-decimal xT & inverted axes)
   const ticks = useMemo(() => {
     const roundVals = generateNiceTicks(dMin, dMax, 5);
     const tickStep = roundVals.length >= 2 ? Math.abs(roundVals[1] - roundVals[0]) : 1;
-    return roundVals.map((val) => ({
-      val,
-      x: DOM_PLOT_X_MIN + Math.max(0, Math.min(1, (val - dMin) / dRange)) * DOM_PLOT_WIDTH,
-      label: formatScatterTickLabel(val, tickStep),
-    }));
-  }, [dMin, dMax, dRange]);
+    return roundVals.map((val) => {
+      const norm = isInverted ? (dMax - val) / dRange : (val - dMin) / dRange;
+      return {
+        val,
+        x: DOM_PLOT_X_MIN + Math.max(0, Math.min(1, norm)) * DOM_PLOT_WIDTH,
+        label: formatScatterTickLabel(val, tickStep),
+      };
+    });
+  }, [dMin, dMax, dRange, isInverted]);
 
   // Peer identification & filtering
   const similarPeerIds = useMemo(
@@ -203,10 +209,14 @@ export const BeeswarmCard: React.FC<BeeswarmCardProps> = ({
 
   // All highlighted avatars sit strictly on single horizontal baseline DOM_SWARM_Y (dy = 0)
   const { peerNodes, targetNode, allAvatarNodes } = useMemo(() => {
+    const mapX = (val: number) => {
+      const norm = isInverted ? (dMax - val) / dRange : (val - dMin) / dRange;
+      return DOM_PLOT_X_MIN + Math.max(0, Math.min(1, norm)) * DOM_PLOT_WIDTH;
+    };
     const peers: HighlightedAvatarItem[] = similarPeers.map((pt, idx) => ({
       id: `peer-${pt.player_id}-${idx}`,
       point: pt,
-      cx: DOM_PLOT_X_MIN + Math.max(0, Math.min(1, (pt.val - dMin) / dRange)) * DOM_PLOT_WIDTH,
+      cx: mapX(pt.val),
       themeColor: peerColors[idx % peerColors.length],
       clipId: `clip-swarm-peer-${metricKey}-${pt.player_id}-${idx}`,
       isTarget: false,
@@ -216,9 +226,7 @@ export const BeeswarmCard: React.FC<BeeswarmCardProps> = ({
       ? {
           id: `target-${targetPoint.player_id}`,
           point: targetPoint,
-          cx:
-            DOM_PLOT_X_MIN +
-            Math.max(0, Math.min(1, (targetPoint.val - dMin) / dRange)) * DOM_PLOT_WIDTH,
+          cx: mapX(targetPoint.val),
           themeColor: targetRingColor,
           clipId: `clip-swarm-target-${metricKey}-${targetPoint.player_id}`,
           isTarget: true,
@@ -227,7 +235,7 @@ export const BeeswarmCard: React.FC<BeeswarmCardProps> = ({
 
     const all = target ? [...peers, target] : [...peers];
     return { peerNodes: peers, targetNode: target, allAvatarNodes: all };
-  }, [similarPeers, targetPoint, peerColors, targetRingColor, metricKey, dMin, dRange]);
+  }, [similarPeers, targetPoint, peerColors, targetRingColor, metricKey, dMin, dMax, dRange, isInverted]);
 
   // Strict z-order: grey dots -> non-hovered peers -> non-hovered target -> hovered avatar on top
   const hoveredAvatarId =
@@ -446,7 +454,9 @@ export const BeeswarmCard: React.FC<BeeswarmCardProps> = ({
             <div className="text-[11px] font-medium text-zinc-300 flex justify-between gap-3">
               <span>{hoveredPoint.metricLabel}:</span>
               <span className="font-mono font-bold text-white">
-                {hoveredPoint.val.toFixed(hoveredPoint.metricLabel.includes('xT') ? 3 : 1)}
+                {hoveredPoint.val !== null && hoveredPoint.val !== undefined && !Number.isNaN(hoveredPoint.val)
+                  ? hoveredPoint.val.toFixed(hoveredPoint.metricLabel.includes('xT') ? 3 : 1)
+                  : 'N/A'}
               </span>
             </div>
           </div>

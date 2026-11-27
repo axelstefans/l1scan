@@ -18,6 +18,7 @@ export interface ScoutingTranslations {
     maxAge: string;
     leaguesLabel: string;
     tournamentApertura: string;
+    tournamentClausura: string;
     excludeTeamsLabel: (excluded: number, total: number) => string;
     excludedStatus: (n: number) => string;
     filterClubsTitle: (n: number, total: number) => string;
@@ -80,6 +81,26 @@ export interface ScoutingTranslations {
     minutesAcrossPositions: (mins: string, count: number) => string;
     noPositionalData: string;
     posAbbr: Record<string, string>;
+    gkProfileTitle: string;
+    gkMinutesVsCohort: (mins: string, count: number) => string;
+    gkNoProfileData: string;
+    gkPillarShotStopping: string;
+    gkPillarCommandAerial: string;
+    gkPillarDistribution: string;
+    gkPillarSweeping: string;
+    gkInsideBox: string;
+    gkOutsideBox: string;
+    gkSavesShort: string;
+    gkGcShort: string;
+    gkErrorsLine: (shotErrors: number, goalErrors: number) => string;
+    gkClubMinutesTitle: string;
+    gkActionZonesTitle: string;
+    gkMinutesAndActions: (mins: string, actions: number) => string;
+    gkAvgDistanceLabel: (meters: string) => string;
+    gkNoActionZonesData: string;
+    gkPillarsTitle: string;
+    gkPositionHeatmapTitle: string;
+    gkMinutesSinglePosition: (mins: string) => string;
   };
   floor2: {
     mostSimilarTo: (name: string) => string;
@@ -108,6 +129,25 @@ export interface ScoutingTranslations {
     openPlayPassEndpoints: (n: number) => string;
     heatmapTitle: string;
     openPlayActions: (n: number) => string;
+    gkShotsFacedTitle: string;
+    gkShotsFacedSubtitle: (sot: number, saved: number, gc: number, xg: string) => string;
+    gkSavedLabel: string;
+    gkGoalLabel: string;
+    gkNoShotsFaced: string;
+    gkGoalMouthTitle: string;
+    gkGoalMouthSubtitle: (savePct: string, vsXg: string) => string;
+    gkNoGoalMouthData: string;
+    gkSweeperTitle: string;
+    gkSweeperSubtitle: (totalFiltered: number, sweeperCount: number, sweeperP90: string) => string;
+    gkBoxControlLegend: string;
+    gkSweeperLegend: string;
+    gkDefensiveActionFallback: string;
+    gkNoSweeperData: string;
+    gkPassingTitle: string;
+    gkPassingSubtitle: (total: number, accuracyPct: string) => string;
+    gkPassAccurateLegend: string;
+    gkPassInaccurateLegend: string;
+    gkNoPassesData: string;
   };
   floor3: {
     ageLabel: string;
@@ -115,6 +155,8 @@ export interface ScoutingTranslations {
     playerFallback: string;
     defendingTitle: string;
     defendingSubtitle: (total: number, tackles: number, rec: number, aerial: number) => string;
+    gkDefendingTitle: string;
+    gkDefendingSubtitle: (total: number, rec: number, aerial: number) => string;
   };
   export: {
     downloadPng: string;
@@ -301,6 +343,7 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
       maxAge: 'Edad máx.:',
       leaguesLabel: 'Ligas (filtrar universo de jugadores)',
       tournamentApertura: 'Torneo Apertura',
+      tournamentClausura: 'Torneo Clausura',
       excludeTeamsLabel: (excluded, total) => `Equipos a excluir (${excluded}/${total})`,
       excludedStatus: (n) =>
         n > 0 ? `${n} ${n === 1 ? 'equipo excluido' : 'equipos excluidos'}` : 'Sin equipos excluidos',
@@ -459,6 +502,26 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
         RS: 'DC-D',
         RW: 'ED',
       },
+      gkProfileTitle: 'Perfil de Portero',
+      gkMinutesVsCohort: (mins, count) => `${mins} minutos · vs ${count} porteros`,
+      gkNoProfileData: 'Sin perfil de portero disponible',
+      gkPillarShotStopping: 'Bajo Palos',
+      gkPillarCommandAerial: 'Dominio Aéreo',
+      gkPillarDistribution: 'Distribución',
+      gkPillarSweeping: 'Juego Líbero',
+      gkInsideBox: 'Dentro del Área',
+      gkOutsideBox: 'Fuera del Área',
+      gkSavesShort: 'ataj.',
+      gkGcShort: 'GE',
+      gkErrorsLine: (shotErrors, goalErrors) => `Errores → Tiro: ${shotErrors} · Gol: ${goalErrors}`,
+      gkClubMinutesTitle: 'Cuota de Minutos (Club)',
+      gkActionZonesTitle: 'Zonas de Acción',
+      gkMinutesAndActions: (mins, actions) => `${mins} minutos · ${actions.toLocaleString()} acciones`,
+      gkAvgDistanceLabel: (meters) => `Media ${meters}m`,
+      gkNoActionZonesData: 'Sin acciones defensivas registradas',
+      gkPillarsTitle: 'Pilares del Portero',
+      gkPositionHeatmapTitle: 'Posición y Mapa de Calor',
+      gkMinutesSinglePosition: (mins) => `${mins} minutos · 1 posición`,
     },
     floor2: {
       mostSimilarTo: (name) => `Más similares a ${name}`,
@@ -500,6 +563,30 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
       openPlayPassEndpoints: (n) => `${n} Destinos en Juego Abierto`,
       heatmapTitle: 'Mapa de Calor',
       openPlayActions: (n) => `${n} Acciones en Juego Abierto`,
+      gkShotsFacedTitle: 'Remates Recibidos',
+      gkShotsFacedSubtitle: (sot, saved, gc, xg) =>
+        `${sot} Al Arco · ${saved} Ataj. · ${gc} GC · ${xg} xG`,
+      gkSavedLabel: 'Atajado',
+      gkGoalLabel: 'Gol',
+      gkNoShotsFaced: 'Sin remates recibidos',
+      gkGoalMouthTitle: 'Mapa de Portería',
+      gkGoalMouthSubtitle: (savePct, vsXg) => `${savePct} Atajadas · ${vsXg} vs xG`,
+      gkNoGoalMouthData: 'Sin remates al arco',
+      gkSweeperTitle: 'Líbero y Área',
+      gkSweeperSubtitle: (totalFiltered, sweeperCount, sweeperP90) =>
+        `${totalFiltered} fuera área chica · ${sweeperCount} líbero (${sweeperP90}/90)`,
+      gkBoxControlLegend: 'Control de área',
+      gkSweeperLegend: 'Líbero',
+      gkDefensiveActionFallback: 'acción defensiva',
+      gkNoSweeperData: 'Sin acciones fuera del área chica',
+      gkPassingTitle: 'Pases largos',
+      gkPassingSubtitle: (total, accuracyPct) =>
+        accuracyPct === 'N/A'
+          ? `${total} pases largos · N/A precisión`
+          : `${total} pases largos · ${accuracyPct}% precisión`,
+      gkPassAccurateLegend: 'Preciso',
+      gkPassInaccurateLegend: 'Fallado',
+      gkNoPassesData: 'Sin pases largos registrados',
     },
     floor3: {
       ageLabel: 'Edad',
@@ -508,6 +595,9 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
       defendingTitle: 'Acciones Defensivas',
       defendingSubtitle: (total, tackles, rec, aerial) =>
         `${total} total · ${tackles} Entradas · ${rec} Recup. · ${aerial} Aéreos`,
+      gkDefendingTitle: 'Recuperaciones y Aéreo',
+      gkDefendingSubtitle: (total, rec, aerial) =>
+        `${total} total · ${rec} Recup. · ${aerial} Aéreos`,
     },
     export: {
       downloadPng: 'Descargar PNG',
@@ -614,9 +704,14 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
         radarSplit: ['%', 'Atajadas'],
       },
       goals_conceded_p90: {
-        short: 'Goles Enc. /90 (inv.)',
+        short: 'Goles Enc. /90',
         long: 'Goles Encajados /90 (invertido)',
-        radarSplit: ['Goles Enc.', '/90 (inv.)'],
+        radarSplit: ['Goles Enc.', '/90'],
+      },
+      goals_prevented_p90: {
+        short: 'Goles Evit. /90',
+        long: 'Goles Evitados /90',
+        radarSplit: ['Goles Evit.', '/90'],
       },
       clean_sheets_rate: {
         short: 'Vallas Inv. %',
@@ -637,6 +732,11 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
         short: 'Salidas Exit. /90',
         long: 'Salidas Exitosas por 90 min',
         radarSplit: ['Salidas', 'Exit. /90'],
+      },
+      runs_out: {
+        short: 'Salidas /90',
+        long: 'Salidas del Arco /90',
+        radarSplit: ['Salidas', '/90'],
       },
       punches: {
         short: 'Despejes Puño /90',
@@ -836,6 +936,7 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
       maxAge: 'Max age:',
       leaguesLabel: "Leagues (filter who's in the pool)",
       tournamentApertura: 'Torneo Apertura',
+      tournamentClausura: 'Torneo Clausura',
       excludeTeamsLabel: (excluded, total) => `Teams to exclude (${excluded}/${total})`,
       excludedStatus: (n) =>
         n > 0 ? `${n} ${n === 1 ? 'team' : 'teams'} excluded` : 'No teams excluded',
@@ -994,6 +1095,26 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
         RS: 'RS',
         RW: 'RW',
       },
+      gkProfileTitle: 'Goalkeeper Profile',
+      gkMinutesVsCohort: (mins, count) => `${mins} minutes · vs ${count} GKs`,
+      gkNoProfileData: 'No goalkeeper profile data',
+      gkPillarShotStopping: 'Shot Stopping',
+      gkPillarCommandAerial: 'Command & Aerial',
+      gkPillarDistribution: 'Distribution',
+      gkPillarSweeping: 'Sweeping',
+      gkInsideBox: 'Inside Box',
+      gkOutsideBox: 'Outside Box',
+      gkSavesShort: 'saves',
+      gkGcShort: 'GC',
+      gkErrorsLine: (shotErrors, goalErrors) => `Errors → Shot: ${shotErrors} · Goal: ${goalErrors}`,
+      gkClubMinutesTitle: 'Club GK Minutes Share',
+      gkActionZonesTitle: 'Action Zones',
+      gkMinutesAndActions: (mins, actions) => `${mins} minutes · ${actions.toLocaleString()} actions`,
+      gkAvgDistanceLabel: (meters) => `Avg ${meters}m`,
+      gkNoActionZonesData: 'No defensive actions recorded',
+      gkPillarsTitle: 'Goalkeeper Pillars',
+      gkPositionHeatmapTitle: 'Position & Heatmap',
+      gkMinutesSinglePosition: (mins) => `${mins} minutes · 1 position`,
     },
     floor2: {
       mostSimilarTo: (name) => `Most similar to ${name}`,
@@ -1035,6 +1156,30 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
       openPlayPassEndpoints: (n) => `${n} Open Play Pass Endpoints`,
       heatmapTitle: 'Heatmap',
       openPlayActions: (n) => `${n} Open Play Actions`,
+      gkShotsFacedTitle: 'Shots Faced',
+      gkShotsFacedSubtitle: (sot, saved, gc, xg) =>
+        `${sot} SOT · ${saved} Saved · ${gc} GC · ${xg} xG`,
+      gkSavedLabel: 'Saved',
+      gkGoalLabel: 'Goal',
+      gkNoShotsFaced: 'No shots faced',
+      gkGoalMouthTitle: 'Goal Mouth',
+      gkGoalMouthSubtitle: (savePct, vsXg) => `${savePct} Save Rate · ${vsXg} vs xG`,
+      gkNoGoalMouthData: 'No shots on target',
+      gkSweeperTitle: 'Sweeper & Box',
+      gkSweeperSubtitle: (totalFiltered, sweeperCount, sweeperP90) =>
+        `${totalFiltered} outside 6-yd · ${sweeperCount} sweeper (${sweeperP90}/90)`,
+      gkBoxControlLegend: 'Box control',
+      gkSweeperLegend: 'Sweeper',
+      gkDefensiveActionFallback: 'defensive action',
+      gkNoSweeperData: 'No actions outside 6-yd box',
+      gkPassingTitle: 'Long Passes',
+      gkPassingSubtitle: (total, accuracyPct) =>
+        accuracyPct === 'N/A'
+          ? `${total} long passes · N/A accurate`
+          : `${total} long passes · ${accuracyPct}% accurate`,
+      gkPassAccurateLegend: 'Accurate',
+      gkPassInaccurateLegend: 'Inaccurate',
+      gkNoPassesData: 'No long passes recorded',
     },
     floor3: {
       ageLabel: 'Age',
@@ -1043,6 +1188,9 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
       defendingTitle: 'Defending',
       defendingSubtitle: (total, tackles, rec, aerial) =>
         `${total} total · ${tackles} Tackles · ${rec} Recoveries · ${aerial} Aerial`,
+      gkDefendingTitle: 'Recoveries & Aerial',
+      gkDefendingSubtitle: (total, rec, aerial) =>
+        `${total} total · ${rec} Recoveries · ${aerial} Aerial`,
     },
     export: {
       downloadPng: 'Download PNG',
@@ -1149,9 +1297,14 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
         radarSplit: ['Save', '%'],
       },
       goals_conceded_p90: {
-        short: 'Goals Conc. /90 (inv.)',
+        short: 'Goals Conc. /90',
         long: 'Goals Conceded /90 (inverted)',
-        radarSplit: ['Goals Conc.', '/90 (inv.)'],
+        radarSplit: ['Goals Conc.', '/90'],
+      },
+      goals_prevented_p90: {
+        short: 'Goals Prev. /90',
+        long: 'Goals Prevented /90',
+        radarSplit: ['Goals Prev.', '/90'],
       },
       clean_sheets_rate: {
         short: 'Clean Sheets %',
@@ -1171,6 +1324,11 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
       successful_runs_out: {
         short: 'Runs Out /90',
         long: 'Successful Runs Out per 90 min',
+        radarSplit: ['Runs Out', '/90'],
+      },
+      runs_out: {
+        short: 'Runs Out /90',
+        long: 'Runs Out /90',
         radarSplit: ['Runs Out', '/90'],
       },
       punches: {

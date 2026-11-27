@@ -6,6 +6,7 @@ import ScoutingFloor03 from '../components/scouting/ScoutingFloor03';
 import ScoutingExportBar from '../components/scouting/ScoutingExportBar';
 import { PlayerNodeAvatar } from '../components/scouting/PlayerNodeAvatar';
 import { useScoutingReportData } from '../components/scouting/useScoutingReportData';
+import { useGoalkeeperScoutingData } from '../components/scouting/gk/useGoalkeeperScoutingData';
 import type {
   BeeswarmPoint,
   BeeswarmTick,
@@ -21,7 +22,6 @@ import {
   RADAR_MAX_RADIUS,
   RADAR_LABEL_RADIUS,
   ROLE_RADAR_KEYS,
-  AVAILABLE_METRICS,
   ROLE_METRIC_PRESETS,
   DEFAULT_METRIC_PRESET,
   POSITION_GROUPS,
@@ -55,13 +55,13 @@ export type {
 const ScoutingReport: React.FC = () => {
   const {
     lang, setLang, t, playerId, playerName, playerAge, countryCode, positionLabel, cohortHeaderLabel, isGoalkeeper, onSelectPlayer,
-    minAge, setMinAge, maxAge, setMaxAge, selectedLeagues, toggleLeague,
+    minAge, setMinAge, maxAge, setMaxAge, selectedLeagues, toggleLeague, tournament,
     excludeDropdownRef, isExcludeDropdownOpen, setIsExcludeDropdownOpen,
     appliedExcludedTeams, setAppliedExcludedTeams, pendingExcludedTeams, setPendingExcludedTeams,
     teamSearchQuery, setTeamSearchQuery, teams, filteredTeams,
     benchmarkMode, setBenchmarkMode, targetGroup, setTargetGroup, currentRole, applyPreset,
     xAxisMetric, setXAxisMetric, yAxisMetric, setYAxisMetric,
-    beeswarm1, setBeeswarm1, beeswarm2, setBeeswarm2, beeswarm3, setBeeswarm3,
+    beeswarm1, setBeeswarm1, beeswarm2, setBeeswarm2, beeswarm3, setBeeswarm3, availableMetrics,
     selectedPositionGroup, setSelectedPositionGroup,
     playerSearchRef, isPlayerSearchOpen, setIsPlayerSearchOpen,
     isProfileLoading, isPlayerLoading, isDefendingLoading, profile, playerSearchQuery, setPlayerSearchQuery, isSearchLoading, searchResults,
@@ -77,6 +77,8 @@ const ScoutingReport: React.FC = () => {
     defendingGrid, totalDefendingActions, tacklesCount, recoveriesCount, aerialCount, getDefendingCellFill,
     isExportingPng, isExportingPdf, handleDownloadPNG, handleDownloadPDF,
   } = useScoutingReportData();
+
+  const { gkProfile, loading: gkProfileLoading } = useGoalkeeperScoutingData(playerId, isGoalkeeper, tournament);
 
   return (
     <div className="min-h-screen bg-white text-slate-800 antialiased font-sans p-[12px] w-full flex flex-col gap-3">
@@ -120,7 +122,7 @@ const ScoutingReport: React.FC = () => {
         setBeeswarm2={setBeeswarm2}
         beeswarm3={beeswarm3}
         setBeeswarm3={setBeeswarm3}
-        availableMetrics={AVAILABLE_METRICS}
+        availableMetrics={availableMetrics}
         selectedPositionGroup={selectedPositionGroup}
         setSelectedPositionGroup={setSelectedPositionGroup}
         positionGroups={POSITION_GROUPS}
@@ -178,6 +180,9 @@ const ScoutingReport: React.FC = () => {
           activeHoveredMetricDef={activeHoveredMetricDef}
           radarMetrics={roleMetrics}
           isGoalkeeper={isGoalkeeper}
+          gkProfile={gkProfile}
+          gkProfileLoading={gkProfileLoading}
+          heatmapData={heatmapData}
           isTopPlayersLoading={isTopPlayersLoading}
           topPlayers={topPlayers}
         />
@@ -190,6 +195,8 @@ const ScoutingReport: React.FC = () => {
           playerName={playerName}
           positionLabel={positionLabel}
           isGoalkeeper={isGoalkeeper}
+          gkProfile={gkProfile}
+          gkProfileLoading={gkProfileLoading}
           clubThemeColor={clubThemeColor}
           seasonStats={seasonStats}
           teamMap={teamMap}
@@ -222,6 +229,7 @@ const ScoutingReport: React.FC = () => {
           similarPlayersMap={similarPlayersMap}
           scatterResult={scatterResult}
           playerName={playerName}
+          isGoalkeeper={isGoalkeeper}
           defendingGrid={defendingGrid}
           totalDefendingActions={totalDefendingActions}
           tacklesCount={tacklesCount}

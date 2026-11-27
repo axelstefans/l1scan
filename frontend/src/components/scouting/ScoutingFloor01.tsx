@@ -4,10 +4,13 @@ import {
   PlayerSeasonStats,
   PlayerMatchStats,
   PlayerRankingEntry,
+  HeatmapPoint,
 } from '../../services/api';
 import { ScoutingLang, ScoutingTranslations } from '../../i18n/scoutingReport';
 import { getTeamCrestUrl } from '../../utils/teams';
 import TimeInPosition from '../TimeInPosition';
+import GkFloor01RightPanel from './gk/GkFloor01RightPanel';
+import type { GoalkeeperProfile } from './gk/gkTypes';
 import type { RadarMetricDef } from './scoutingTypes';
 import { formatRadarMetricValue } from './gkRadarMetrics';
 
@@ -15,7 +18,8 @@ export type { RadarMetricDef };
 
 export interface RadarGeometryItem {
   metric: RadarMetricDef;
-  pct: number;
+  pct: number | null;
+  hasData?: boolean;
   pathData: string;
   bgPathData?: string;
   badgeX: number;
@@ -55,6 +59,9 @@ export interface ScoutingFloor01Props {
   activeHoveredMetricDef: RadarMetricDef | null;
   radarMetrics: RadarMetricDef[];
   isGoalkeeper?: boolean;
+  gkProfile?: GoalkeeperProfile | null;
+  gkProfileLoading?: boolean;
+  heatmapData?: HeatmapPoint[];
   isTopPlayersLoading: boolean;
   topPlayers: PlayerRankingEntry[];
 }
@@ -91,10 +98,12 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
   activeHoveredMetricDef,
   radarMetrics,
   isGoalkeeper = false,
+  gkProfile = null,
+  gkProfileLoading = false,
+  heatmapData,
   isTopPlayersLoading,
   topPlayers,
 }) => {
-  const hasInvertedMetric = activeMetrics.some((m) => m.isInverted);
   const sortedMetricRows = React.useMemo(() => {
     return activeMetrics
       .map((metric, idx) => {
@@ -339,7 +348,7 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
                           className="w-[26px] h-[17px] inline-flex items-center justify-center rounded-[3px] text-[10.5px] font-bold text-white tabular-nums shrink-0"
                           style={{ backgroundColor: badgeColor }}
                         >
-                          {pct !== null ? pct : '-'}
+                          {pct !== null ? pct : 'N/A'}
                         </span>
                       </div>
                     </div>
@@ -383,9 +392,10 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
 
               {/* Layer 1 (Background): Filled pizza wedges */}
               <g className="pizza-slices">
-                {radarGeometry.map(({ metric, pathData }) => {
+                {radarGeometry.map(({ metric, pathData, hasData }) => {
+                  if (hasData === false || !pathData) return null;
                   const isHovered = hoveredMetric === metric.key;
-                  const sliceFill = isGoalkeeper ? metric.color : clubThemeColor;
+                  const sliceFill = clubThemeColor;
                   const sliceTooltip = metric.isInverted
                     ? `${t.metrics[metric.key]?.long || metric.label} — ${t.floor1.invertedMetricNote}`
                     : t.metrics[metric.key]?.long || metric.label;
@@ -459,10 +469,11 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
 
               {/* Floating Numeric Value Badges at edge of each slice */}
               <g pointerEvents="none">
-                {radarGeometry.map(({ metric, badgeX, badgeY, formattedValue }) => {
+                {radarGeometry.map(({ metric, badgeX, badgeY, formattedValue, hasData }) => {
                   const isHovered = hoveredMetric === metric.key;
+                  const isMissing = hasData === false || formattedValue === 'N/A';
                   const badgeW = formattedValue.length >= 6 ? 48 : 44;
-                  const badgeFill = isHovered ? '#0F172A' : isGoalkeeper ? metric.color : clubThemeColor;
+                  const badgeFill = isMissing ? '#94a3b8' : isHovered ? '#0F172A' : clubThemeColor;
                   return (
                     <g
                       key={`badge-${metric.key}`}
@@ -547,11 +558,6 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
                 })}
               </g>
             </svg>
-            {hasInvertedMetric && (
-              <p className="text-[10px] text-[#777777] text-center px-2 pt-1 pb-1">
-                * {t.floor1.invertedMetricNote}
-              </p>
-            )}
             </>
             )}
           </div>
@@ -585,14 +591,18 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
               )}
 
               {!isTopPlayersLoading && topPlayers && topPlayers.length > 0 ? (
-                topPlayers.map((player) => {
+                topPlayers.map((player, idx) => {
                   const isCurrentPlayer = player.player_id === playerId;
                   const formattedValue =
-                    typeof player.value === 'number'
-                      ? player.value % 1 !== 0
-                        ? player.value.toFixed(2)
-                        : player.value
-                      : player.value;
+                    player.value === null || player.value === undefined
+                      ? 'N/A'
+                      : typeof player.value === 'number'
+                        ? Number.isNaN(player.value)
+                          ? 'N/A'
+                          : player.value % 1 !== 0
+                            ? player.value.toFixed(2)
+                            : player.value
+                        : player.value;
 
                   return (
                     <div
@@ -611,7 +621,7 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
                     >
                       <div className="min-w-0 pr-1.5">
                         <span className="text-[#999999] w-[16px] inline-block shrink-0">
-                          {player.rank}.
+                          {idx + 1}.
                         </span>
                         <b className={isCurrentPlayer ? 'text-[#111111]' : 'font-bold text-[#222222]'}>
                           {player.name}
@@ -638,15 +648,28 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
 
       {/* COLUMN 5 (bc, 1.1fr): Neutral container without background or border */}
       <div className="w-full h-full flex flex-col gap-[8px] min-w-0">
-        <TimeInPosition
-          matchStats={matchStats}
-          isLoading={isPlayerLoading || Boolean(isMatchStatsLoading)}
-          themeColor={clubThemeColor}
-          orientation="vertical"
-          playerName={playerName}
-          lang={lang}
-          className="w-full h-full flex-1 flex flex-col gap-[8px] min-h-0"
-        />
+        {isGoalkeeper ? (
+          <GkFloor01RightPanel
+            gkProfile={gkProfile}
+            heatmapData={heatmapData}
+            isLoading={isPlayerLoading || gkProfileLoading}
+            playerName={playerName}
+            clubPrimaryColor={clubThemeColor}
+            lang={lang}
+            t={t}
+            className="w-full h-full flex-1 flex flex-col gap-[8px] min-h-0"
+          />
+        ) : (
+          <TimeInPosition
+            matchStats={matchStats}
+            isLoading={isPlayerLoading || Boolean(isMatchStatsLoading)}
+            themeColor={clubThemeColor}
+            orientation="vertical"
+            playerName={playerName}
+            lang={lang}
+            className="w-full h-full flex-1 flex flex-col gap-[8px] min-h-0"
+          />
+        )}
       </div>
     </div>
   );

@@ -28,6 +28,7 @@ export interface ScoutingFloor03Props {
   similarPlayersMap: Map<number, SimilarPlayer>;
   scatterResult: ScatterPlotProcessedResult;
   playerName: string;
+  isGoalkeeper?: boolean;
   defendingGrid: number[][];
   totalDefendingActions: number;
   tacklesCount: number;
@@ -54,6 +55,7 @@ export const ScoutingFloor03: React.FC<ScoutingFloor03Props> = ({
   similarPlayersMap,
   scatterResult,
   playerName,
+  isGoalkeeper = false,
   defendingGrid,
   totalDefendingActions,
   tacklesCount,
@@ -103,6 +105,8 @@ export const ScoutingFloor03: React.FC<ScoutingFloor03Props> = ({
           metricYLabel={scatterResult.metricYLabel}
           xStep={scatterResult.xStep}
           yStep={scatterResult.yStep}
+          invertedX={scatterResult.invertedX}
+          invertedY={scatterResult.invertedY}
           highlightedPeers={scatterResult.highlightedPeerPoints}
           targetPoint={scatterResult.targetPoint}
           clubTextColor={clubTextColor}
@@ -125,6 +129,7 @@ export const ScoutingFloor03: React.FC<ScoutingFloor03Props> = ({
           tacklesCount={tacklesCount}
           recoveriesCount={recoveriesCount}
           aerialCount={aerialCount}
+          isGoalkeeper={isGoalkeeper}
           isLoading={isDefendingLoading}
           getDefendingCellFill={getDefendingCellFill}
           t={t}

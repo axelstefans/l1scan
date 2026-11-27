@@ -30,8 +30,8 @@ export const PitchPassZonalCard: React.FC<PitchPassZonalCardProps> = ({
         <p className="text-[10.5px] font-medium text-slate-500 font-sans mt-0.5">{subtitle}</p>
       </div>
 
-      <div className="relative w-full aspect-[68/105] max-w-[215px] mx-auto overflow-hidden">
-        <svg viewBox="0 0 68 105" className="w-full h-full block pointer-events-auto">
+      <div className="relative w-full aspect-[70/107] max-w-[215px] mx-auto overflow-visible">
+        <svg viewBox="-1 -1 70 107" className="w-full h-full block pointer-events-auto overflow-visible">
           <rect x="0" y="0" width="68" height="105" fill="#f5f7f4" stroke="#363835" strokeWidth="0.28" />
 
           {/* Zonal matrix grid */}

@@ -19,6 +19,11 @@ import PitchChancesCard from './floor02/PitchChancesCard';
 import PitchTakeOnsCard from './floor02/PitchTakeOnsCard';
 import PitchPassZonalCard from './floor02/PitchPassZonalCard';
 import PitchHeatmapCard from './floor02/PitchHeatmapCard';
+import GkShotsFacedCard from './gk/GkShotsFacedCard';
+import GkGoalMouthCard from './gk/GkGoalMouthCard';
+import GkSweeperCard from './gk/GkSweeperCard';
+import GkPassingMapCard from './gk/GkPassingMapCard';
+import type { GoalkeeperProfile } from './gk/gkTypes';
 
 // Re-export subcomponents and types for clean external interfaces
 export { SimilarPlayerRow };
@@ -42,6 +47,8 @@ export interface ScoutingFloor02Props {
   playerName: string;
   positionLabel: string;
   isGoalkeeper?: boolean;
+  gkProfile?: GoalkeeperProfile | null;
+  gkProfileLoading?: boolean;
   clubThemeColor: string;
   seasonStats?: PlayerSeasonStats | null;
   teamMap?: Map<number, TeamBase>;
@@ -64,6 +71,8 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
   playerName,
   positionLabel,
   isGoalkeeper = false,
+  gkProfile = null,
+  gkProfileLoading = false,
   clubThemeColor,
   seasonStats,
   teamMap,
@@ -406,34 +415,64 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
 
       {/* FLOOR 2 RIGHT: 2x3 Spatial Event Pitches Grid with Real Data (Cols 5-12) */}
       <div className="lg:col-span-8 xl:col-span-8 grid grid-cols-1 sm:grid-cols-[1fr_1fr_285px] gap-4 h-full">
-        {/* 1. Shots & Goals Visualizer */}
-        <PitchShotsCard
-          playerName={playerName}
-          shots={shots}
-          goals={goals}
-          totalXg={totalXg}
-          t={t}
-        />
+        {/* 1. Shots & Goals Visualizer (or GK Shots Faced when isGoalkeeper) */}
+        {isGoalkeeper ? (
+          <GkShotsFacedCard
+            playerName={playerName}
+            shotsFaced={gkProfile?.shots_faced}
+            isLoading={Boolean(gkProfileLoading)}
+            clubPrimaryColor={clubThemeColor}
+            t={t}
+          />
+        ) : (
+          <PitchShotsCard
+            playerName={playerName}
+            shots={shots}
+            goals={goals}
+            totalXg={totalXg}
+            t={t}
+          />
+        )}
 
-        {/* 2. Key Chances & Assists Visualizer */}
-        <PitchChancesCard
-          playerName={playerName}
-          chancesList={chancesList}
-          bigChancesCount={bigChancesCount}
-          chancesCount={chancesCount}
-          assistsCount={assistsCount}
-          t={t}
-        />
+        {/* 2. Key Chances & Assists Visualizer (or GK Goal Mouth when isGoalkeeper) */}
+        {isGoalkeeper ? (
+          <GkGoalMouthCard
+            playerName={playerName}
+            shotsFaced={gkProfile?.shots_faced}
+            minutesPlayed={gkProfile?.meta?.minutes_played ?? seasonStats?.minutes_played}
+            isLoading={Boolean(gkProfileLoading)}
+            clubPrimaryColor={clubThemeColor}
+            t={t}
+          />
+        ) : (
+          <PitchChancesCard
+            playerName={playerName}
+            chancesList={chancesList}
+            bigChancesCount={bigChancesCount}
+            chancesCount={chancesCount}
+            assistsCount={assistsCount}
+            t={t}
+          />
+        )}
 
-        {/* 3. Take-ons / Dribbles Visualizer */}
-        <PitchTakeOnsCard
-          playerName={playerName}
-          takeOnsList={takeOnsList}
-          successfulCount={successfulCount}
-          totalTakeOns={totalTakeOns}
-          successPct={successPct}
-          t={t}
-        />
+        {/* 3. Take-ons / Dribbles Visualizer (or GK Sweeper & Box half-pitch when isGoalkeeper) */}
+        {isGoalkeeper ? (
+          <GkSweeperCard
+            playerName={playerName}
+            sweeperActions={gkProfile?.sweeper_actions}
+            isLoading={Boolean(gkProfileLoading)}
+            t={t}
+          />
+        ) : (
+          <PitchTakeOnsCard
+            playerName={playerName}
+            takeOnsList={takeOnsList}
+            successfulCount={successfulCount}
+            totalTakeOns={totalTakeOns}
+            successPct={successPct}
+            t={t}
+          />
+        )}
 
         {/* 4. Pass Starts Visualizer */}
         <PitchPassZonalCard
@@ -453,14 +492,23 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
           getCellFill={getPassZonalCellFill}
         />
 
-        {/* 6. Season Activity Heatmap Visualizer */}
-        <PitchHeatmapCard
-          playerName={playerName}
-          title={t.floor2.heatmapTitle}
-          subtitle={t.floor2.openPlayActions(totalActionsCount)}
-          sampleHeatmapPoints={sampleHeatmapPoints}
-          clubThemeColor={clubThemeColor}
-        />
+        {/* 6. Season Activity Heatmap Visualizer (or GK Passing vector map when isGoalkeeper) */}
+        {isGoalkeeper ? (
+          <GkPassingMapCard
+            playerName={playerName}
+            passesData={passesData}
+            isLoading={Boolean(gkProfileLoading) && (!passesData || passesData.length === 0)}
+            t={t}
+          />
+        ) : (
+          <PitchHeatmapCard
+            playerName={playerName}
+            title={t.floor2.heatmapTitle}
+            subtitle={t.floor2.openPlayActions(totalActionsCount)}
+            sampleHeatmapPoints={sampleHeatmapPoints}
+            clubThemeColor={clubThemeColor}
+          />
+        )}
       </div>
     </div>
   );

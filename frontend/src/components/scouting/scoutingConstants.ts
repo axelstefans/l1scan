@@ -168,4 +168,5 @@ export const PEER_RING_COLORS = [
   '#8B5CF6', // purple-500
 ];
 
-export const EXPORT_PIXEL_RATIO = 2;
+export const EXPORT_PNG_PIXEL_RATIO = 3;
+export const EXPORT_PDF_PIXEL_RATIO = 2;

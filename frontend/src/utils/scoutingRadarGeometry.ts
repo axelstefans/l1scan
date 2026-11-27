@@ -11,7 +11,8 @@ import {
 
 export interface RadarGeometryItem {
   metric: RadarMetricDef;
-  pct: number;
+  pct: number | null;
+  hasData: boolean;
   pathData: string;
   bgPathData: string;
   badgeX: number;
@@ -60,12 +61,13 @@ export function computeRadarGeometry(
     const thetaEnd = thetaStart + angleStep;
     const thetaMid = (thetaStart + thetaEnd) / 2;
 
-    // Extract percentile from seasonStats
+    // Extract percentile from seasonStats (strict NULL semantics: never fake 0 or 50)
     let rawPct = seasonStats ? (seasonStats[metric.pctKey] as number | undefined | null) : null;
     if ((rawPct === null || rawPct === undefined) && metric.key === 'expected_goals') {
-      rawPct = seasonStats?.expected_goals_pct ?? 50;
+      rawPct = seasonStats?.expected_goals_pct ?? null;
     }
-    const pct = typeof rawPct === 'number' && !isNaN(rawPct) ? Math.max(8, Math.min(100, rawPct)) : 50;
+    const hasPct = typeof rawPct === 'number' && !Number.isNaN(rawPct) && Number.isFinite(rawPct);
+    const pct = hasPct ? Math.max(8, Math.min(100, rawPct as number)) : null;
 
     // Full background wedge to rMax (252px)
     const bgX1 = cx + rMax * Math.cos(thetaStart);
@@ -74,26 +76,23 @@ export function computeRadarGeometry(
     const bgY2 = cy + rMax * Math.sin(thetaEnd);
     const bgPathData = `M ${cx} ${cy} L ${bgX1} ${bgY1} A ${rMax} ${rMax} 0 0 1 ${bgX2} ${bgY2} Z`;
 
-    // Player wedge proportional to percentile
-    const rOuter = (pct / 100) * rMax;
+    // Player wedge proportional to percentile; omit filled slice when percentile is null
+    const rOuter = pct !== null ? (pct / 100) * rMax : 0;
     const x1 = cx + rOuter * Math.cos(thetaStart);
     const y1 = cy + rOuter * Math.sin(thetaStart);
     const x2 = cx + rOuter * Math.cos(thetaEnd);
     const y2 = cy + rOuter * Math.sin(thetaEnd);
-    const pathData = `M ${cx} ${cy} L ${x1} ${y1} A ${rOuter} ${rOuter} 0 0 1 ${x2} ${y2} Z`;
+    const pathData =
+      pct !== null
+        ? `M ${cx} ${cy} L ${x1} ${y1} A ${rOuter} ${rOuter} 0 0 1 ${x2} ${y2} Z`
+        : '';
 
-    // Value calculation (supports season totals -> per 90, direct per-90 fields, and percentages)
-    const isGkCategory =
-      metric.category === 'ShotStopping' ||
-      metric.category === 'SweepingAerial' ||
-      metric.category === 'Distribution';
-    const formattedValue = formatRadarMetricValue(metric, seasonStats, {
-      fallbackZeroForOutfield: !isGkCategory,
-    });
+    const formattedValue = pct !== null ? formatRadarMetricValue(metric, seasonStats) : 'N/A';
 
-    // Value badge anchor position directly at the edge of the player's wedge
-    const badgeX = cx + rOuter * Math.cos(thetaMid);
-    const badgeY = cy + rOuter * Math.sin(thetaMid);
+    // Value badge anchor position directly at the edge of the player's wedge (or neutral inner ring if N/A)
+    const rBadge = pct !== null ? rOuter : rMax * 0.38;
+    const badgeX = cx + rBadge * Math.cos(thetaMid);
+    const badgeY = cy + rBadge * Math.sin(thetaMid);
 
     // Peripheral label position strictly outside at rLabel = 307
     const labelX = cx + rLabel * Math.cos(thetaMid);
@@ -112,7 +111,8 @@ export function computeRadarGeometry(
 
     return {
       metric,
-      pct: Math.round(pct),
+      pct: pct !== null ? Math.round(pct) : null,
+      hasData: pct !== null,
       pathData,
       bgPathData,
       badgeX,

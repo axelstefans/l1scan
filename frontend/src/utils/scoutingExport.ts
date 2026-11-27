@@ -1,6 +1,33 @@
 import { toPng, toBlob } from 'html-to-image';
 import { jsPDF } from 'jspdf';
-import { EXPORT_PIXEL_RATIO } from '../components/scouting/scoutingConstants';
+import {
+  EXPORT_PNG_PIXEL_RATIO,
+  EXPORT_PDF_PIXEL_RATIO,
+} from '../components/scouting/scoutingConstants';
+
+const EXPORT_MAX_CANVAS_SIDE = 16384;
+const EXPORT_MAX_CANVAS_AREA = 100_000_000;
+
+export function resolveSafePixelRatio(
+  width: number,
+  height: number,
+  desiredRatio: number
+): number {
+  if (width <= 0 || height <= 0) {
+    return desiredRatio;
+  }
+  let pixelRatio = desiredRatio;
+  if (
+    width * pixelRatio > EXPORT_MAX_CANVAS_SIDE ||
+    height * pixelRatio > EXPORT_MAX_CANVAS_SIDE ||
+    width * pixelRatio * height * pixelRatio > EXPORT_MAX_CANVAS_AREA
+  ) {
+    const maxRatioSide = Math.min(EXPORT_MAX_CANVAS_SIDE / width, EXPORT_MAX_CANVAS_SIDE / height);
+    const maxRatioArea = Math.sqrt(EXPORT_MAX_CANVAS_AREA / (width * height));
+    pixelRatio = Math.max(1, Math.min(pixelRatio, maxRatioSide, maxRatioArea));
+  }
+  return pixelRatio;
+}
 
 export interface ExportScoutingOptions {
   targetElement: HTMLElement;
@@ -56,11 +83,20 @@ export const buildScoutingExportFilename = (
   return `Scouting_Report_${cleanPlayer}_${cleanTeam}.${ext}`;
 };
 
+const triggerBlobDownload = (blob: Blob, filename: string): void => {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.download = filename;
+  link.href = url;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
 export async function exportScoutingReportPNG({
   targetElement,
   playerName,
   teamName,
-  pixelRatio: requestedRatio = EXPORT_PIXEL_RATIO,
+  pixelRatio: requestedRatio = EXPORT_PNG_PIXEL_RATIO,
   backgroundColor = '#f8fafc',
 }: ExportScoutingOptions): Promise<void> {
   const snapshot = await prepareExportCanvas(targetElement);
@@ -70,19 +106,7 @@ export async function exportScoutingReportPNG({
     const captureHeight = Math.ceil(Math.max(targetElement.scrollHeight, targetElement.offsetHeight));
 
     // Guard: Ensure dimensions stay within browser canvas limits (16k max side, 100MP max area)
-    let pixelRatio = requestedRatio;
-    const MAX_SIDE = 16384;
-    const MAX_AREA = 100_000_000;
-
-    if (
-      captureWidth * pixelRatio > MAX_SIDE ||
-      captureHeight * pixelRatio > MAX_SIDE ||
-      captureWidth * pixelRatio * captureHeight * pixelRatio > MAX_AREA
-    ) {
-      const maxRatioSide = Math.min(MAX_SIDE / captureWidth, MAX_SIDE / captureHeight);
-      const maxRatioArea = Math.sqrt(MAX_AREA / (captureWidth * captureHeight));
-      pixelRatio = Math.max(1, Math.min(pixelRatio, maxRatioSide, maxRatioArea));
-    }
+    const pixelRatio = resolveSafePixelRatio(captureWidth, captureHeight, requestedRatio);
 
     const blob = await toBlob(targetElement, {
       pixelRatio,
@@ -126,12 +150,7 @@ export async function exportScoutingReportPNG({
     }
 
     const filename = buildScoutingExportFilename(playerName, teamName, 'png');
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.download = filename;
-    link.href = url;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    triggerBlobDownload(blob, filename);
   } finally {
     restoreExportCanvas(targetElement, snapshot);
   }
@@ -141,7 +160,7 @@ export async function exportScoutingReportPDF({
   targetElement,
   playerName,
   teamName,
-  pixelRatio = EXPORT_PIXEL_RATIO,
+  pixelRatio: requestedRatio = EXPORT_PDF_PIXEL_RATIO,
   backgroundColor = '#f8fafc',
 }: ExportScoutingOptions): Promise<void> {
   const snapshot = await prepareExportCanvas(targetElement);
@@ -157,6 +176,7 @@ export async function exportScoutingReportPDF({
       targetElement.offsetWidth,
       targetElement.clientWidth
     );
+    const pixelRatio = resolveSafePixelRatio(fullWidth, fullHeight, requestedRatio);
 
     const dataUrl = await toPng(targetElement, {
       pixelRatio,

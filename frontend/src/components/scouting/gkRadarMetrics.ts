@@ -259,7 +259,7 @@ export function computeMetricNumericValue(
     return rawVal;
   }
   const minutes = seasonStats.minutes_played ?? 0;
-  return minutes > 0 ? (rawVal / minutes) * 90 : 0;
+  return minutes > 0 ? (rawVal / minutes) * 90 : null;
 }
 
 export function formatRadarMetricValue(
@@ -269,12 +269,7 @@ export function formatRadarMetricValue(
 ): string {
   const numVal = computeMetricNumericValue(metric, seasonStats);
   if (numVal === null) {
-    if (options?.fallbackZeroForOutfield) {
-      return metric.isPercentage
-        ? `${(0).toFixed(metric.decimals ?? 1)}%`
-        : (0).toFixed(metric.decimals ?? 2);
-    }
-    return '-';
+    return 'N/A';
   }
 
   const signPrefix = options?.signed && !metric.isInverted && numVal > 0 ? '+' : '';

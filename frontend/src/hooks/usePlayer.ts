@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { playersApi, rankingsApi, teamsApi } from '../services/api';
+import { playersApi, rankingsApi, teamsApi, TournamentFilter } from '../services/api';
 
 export const usePlayerSearch = (query: string) => {
   return useQuery({
@@ -10,77 +10,91 @@ export const usePlayerSearch = (query: string) => {
   });
 };
 
-export const usePlayerProfile = (id: number) => {
+export const usePlayerProfile = (id: number, tournament: TournamentFilter = 'all') => {
   return useQuery({
-    queryKey: ['players', id, 'profile'],
-    queryFn: () => playersApi.getProfile(id),
+    queryKey: ['players', id, 'profile', tournament],
+    queryFn: () => playersApi.getProfile(id, tournament),
     enabled: !!id,
   });
 };
 
-export const usePlayerSeasonStats = (id: number, percentileBasis?: 'group' | 'role') => {
+export const usePlayerSeasonStats = (
+  id: number,
+  percentileBasis?: 'group' | 'role',
+  tournament: TournamentFilter = 'all'
+) => {
   return useQuery({
-    queryKey: ['players', id, 'seasonStats', percentileBasis],
-    queryFn: () => playersApi.getSeasonStats(id, percentileBasis),
+    queryKey: ['players', id, 'seasonStats', percentileBasis, tournament],
+    queryFn: () => playersApi.getSeasonStats(id, percentileBasis, tournament),
     enabled: !!id,
   });
 };
 
-export const usePlayerMatchStats = (id: number) => {
+export const usePlayerMatchStats = (id: number, tournament: TournamentFilter = 'all') => {
   return useQuery({
-    queryKey: ['players', id, 'matchStats'],
-    queryFn: () => playersApi.getMatchStats(id),
+    queryKey: ['players', id, 'matchStats', tournament],
+    queryFn: () => playersApi.getMatchStats(id, tournament),
     enabled: !!id,
   });
 };
 
-export const usePlayerHeatmap = (playerId: number) => {
+export const usePlayerHeatmap = (playerId: number, tournament: TournamentFilter = 'all') => {
   return useQuery({
-    queryKey: ['players', playerId, 'heatmap'],
-    queryFn: () => playersApi.getHeatmap(playerId),
+    queryKey: ['players', playerId, 'heatmap', tournament],
+    queryFn: () => playersApi.getHeatmap(playerId, tournament),
     enabled: !!playerId,
-    staleTime: 1000 * 60 * 60 * 24, // 24 hours
+    staleTime: 1000 * 60 * 60 * 24,
   });
 };
 
-export const usePlayerShotmap = (playerId: number) => {
+export const usePlayerShotmap = (playerId: number, tournament: TournamentFilter = 'all') => {
   return useQuery({
-    queryKey: ['players', playerId, 'shotmap'],
-    queryFn: () => playersApi.getShotmap(playerId),
+    queryKey: ['players', playerId, 'shotmap', tournament],
+    queryFn: () => playersApi.getShotmap(playerId, tournament),
     enabled: !!playerId,
-    staleTime: 1000 * 60 * 60 * 24, // 24 hours
+    staleTime: 1000 * 60 * 60 * 24,
   });
 };
 
 export const usePlayerShots = usePlayerShotmap;
 
-export const usePlayerPasses = (playerId: number, matchId?: number) => {
+export const usePlayerPasses = (
+  playerId: number,
+  matchId?: number,
+  tournament: TournamentFilter = 'all'
+) => {
   return useQuery({
-    queryKey: ['players', playerId, 'passes', matchId],
-    queryFn: () => playersApi.getPasses(playerId, matchId),
+    queryKey: ['players', playerId, 'passes', matchId, tournament],
+    queryFn: () => playersApi.getPasses(playerId, matchId, tournament),
     enabled: !!playerId,
-    staleTime: 1000 * 60 * 60 * 24, // 24 hours
+    staleTime: 1000 * 60 * 60 * 24,
   });
 };
 
-export const usePlayerDefending = (playerId: number) => {
+export const usePlayerDefending = (playerId: number, tournament: TournamentFilter = 'all') => {
   return useQuery({
-    queryKey: ['players', playerId, 'defending'],
-    queryFn: () => playersApi.getDefending(playerId),
+    queryKey: ['players', playerId, 'defending', tournament],
+    queryFn: () => playersApi.getDefending(playerId, tournament),
     enabled: !!playerId,
-    staleTime: 1000 * 60 * 60 * 24, // 24 hours
+    staleTime: 1000 * 60 * 60 * 24,
   });
 };
 
 export const usePlayerDefensiveActions = usePlayerDefending;
 
-// Use this to fetch the top players for a stat to calculate distributions
-export const useLeagueRankings = (stat: string, limit: number = 100, positionGroup?: string, minMinutes?: number, roleGroup?: string) => {
+export const useLeagueRankings = (
+  stat: string,
+  limit: number = 100,
+  positionGroup?: string,
+  minMinutes?: number,
+  roleGroup?: string,
+  tournament: TournamentFilter = 'all'
+) => {
   return useQuery({
-    queryKey: ['rankings', stat, limit, positionGroup, minMinutes, roleGroup],
-    queryFn: () => rankingsApi.getTopPlayers(stat, limit, positionGroup, minMinutes, roleGroup),
+    queryKey: ['rankings', stat, limit, positionGroup, minMinutes, roleGroup, tournament],
+    queryFn: () => rankingsApi.getTopPlayers(stat, limit, positionGroup, minMinutes, roleGroup, tournament),
     enabled: !!stat,
-    staleTime: 1000 * 60 * 30, // 30 minutes since rankings don't change often
+    staleTime: 1000 * 60 * 30,
   });
 };
 
@@ -89,15 +103,21 @@ export const useTeamNextMatch = (teamId: number | undefined) => {
     queryKey: ['teams', teamId, 'nextMatch'],
     queryFn: () => teamsApi.getNextMatch(teamId!),
     enabled: !!teamId,
-    retry: false, // Do not retry on 404
+    retry: false,
   });
 };
 
-export const useSimilarPlayers = (playerId: number, limit: number = 10, sameRole?: boolean, percentileBasis?: 'group' | 'role') => {
+export const useSimilarPlayers = (
+  playerId: number,
+  limit: number = 10,
+  sameRole?: boolean,
+  percentileBasis?: 'group' | 'role',
+  tournament: TournamentFilter = 'all'
+) => {
   return useQuery({
-    queryKey: ['players', playerId, 'similar', limit, sameRole, percentileBasis],
-    queryFn: () => playersApi.getSimilarPlayers(playerId, limit, sameRole, percentileBasis),
+    queryKey: ['players', playerId, 'similar', limit, sameRole, percentileBasis, tournament],
+    queryFn: () => playersApi.getSimilarPlayers(playerId, limit, sameRole, percentileBasis, tournament),
     enabled: !!playerId,
-    staleTime: 1000 * 60 * 30, // 30 minutes
+    staleTime: 1000 * 60 * 30,
   });
 };

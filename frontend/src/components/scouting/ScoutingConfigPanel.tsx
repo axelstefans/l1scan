@@ -198,7 +198,7 @@ const ScoutingConfigPanel: React.FC<ScoutingConfigPanelProps> = ({
               <input
                 type="number"
                 min={16}
-                max={42}
+                max={45}
                 value={minAge}
                 onChange={(e) => {
                   const val = parseInt(e.target.value, 10) || 16;
@@ -210,7 +210,7 @@ const ScoutingConfigPanel: React.FC<ScoutingConfigPanelProps> = ({
               <input
                 type="range"
                 min={16}
-                max={42}
+                max={45}
                 value={minAge}
                 onChange={(e) => {
                   const val = parseInt(e.target.value, 10);
@@ -218,7 +218,7 @@ const ScoutingConfigPanel: React.FC<ScoutingConfigPanelProps> = ({
                   setMinAge(clamped);
                 }}
                 style={{
-                  background: `linear-gradient(to right, #e2e8f0 0%, #e2e8f0 ${((minAge - 16) / 26) * 100}%, #1e293b ${((minAge - 16) / 26) * 100}%, #1e293b ${((maxAge - 16) / 26) * 100}%, #e2e8f0 ${((maxAge - 16) / 26) * 100}%, #e2e8f0 100%)`,
+                  background: `linear-gradient(to right, #e2e8f0 0%, #e2e8f0 ${((minAge - 16) / 29) * 100}%, #1e293b ${((minAge - 16) / 29) * 100}%, #1e293b ${((maxAge - 16) / 29) * 100}%, #e2e8f0 ${((maxAge - 16) / 29) * 100}%, #e2e8f0 100%)`,
                 }}
                 className="w-full h-1.5 rounded appearance-none cursor-pointer accent-slate-800"
               />
@@ -231,11 +231,11 @@ const ScoutingConfigPanel: React.FC<ScoutingConfigPanelProps> = ({
               <input
                 type="number"
                 min={16}
-                max={42}
+                max={45}
                 value={maxAge}
                 onChange={(e) => {
-                  const val = parseInt(e.target.value, 10) || 42;
-                  const clamped = Math.min(42, Math.max(val, minAge));
+                  const val = parseInt(e.target.value, 10) || 45;
+                  const clamped = Math.min(45, Math.max(val, minAge));
                   setMaxAge(clamped);
                 }}
                 className="w-12 px-1.5 py-1 border border-[#e0e0e0] rounded-lg text-center text-xs font-semibold text-slate-800 bg-white shadow-2xs focus:outline-none focus:border-slate-400"
@@ -243,7 +243,7 @@ const ScoutingConfigPanel: React.FC<ScoutingConfigPanelProps> = ({
               <input
                 type="range"
                 min={16}
-                max={42}
+                max={45}
                 value={maxAge}
                 onChange={(e) => {
                   const val = parseInt(e.target.value, 10);
@@ -251,7 +251,7 @@ const ScoutingConfigPanel: React.FC<ScoutingConfigPanelProps> = ({
                   setMaxAge(clamped);
                 }}
                 style={{
-                  background: `linear-gradient(to right, #e2e8f0 0%, #e2e8f0 ${((minAge - 16) / 26) * 100}%, #1e293b ${((minAge - 16) / 26) * 100}%, #1e293b ${((maxAge - 16) / 26) * 100}%, #e2e8f0 ${((maxAge - 16) / 26) * 100}%, #e2e8f0 100%)`,
+                  background: `linear-gradient(to right, #e2e8f0 0%, #e2e8f0 ${((minAge - 16) / 29) * 100}%, #1e293b ${((minAge - 16) / 29) * 100}%, #1e293b ${((maxAge - 16) / 29) * 100}%, #e2e8f0 ${((maxAge - 16) / 29) * 100}%, #e2e8f0 100%)`,
                 }}
                 className="w-full h-1.5 rounded appearance-none cursor-pointer accent-slate-800"
               />
@@ -271,7 +271,9 @@ const ScoutingConfigPanel: React.FC<ScoutingConfigPanelProps> = ({
                   onChange={() => toggleLeague('liga1_2026')}
                   className="rounded border-slate-300 text-slate-800 focus:ring-0 cursor-pointer"
                 />
-                <span className="text-slate-800 font-medium">Liga 1 (2026)</span>
+                <span className={selectedLeagues.includes('liga1_2026') ? 'text-slate-800 font-medium' : 'text-slate-600'}>
+                  Liga 1 (2026)
+                </span>
               </label>
               <label className="flex items-center space-x-2 cursor-pointer">
                 <input
@@ -280,7 +282,20 @@ const ScoutingConfigPanel: React.FC<ScoutingConfigPanelProps> = ({
                   onChange={() => toggleLeague('liga1_apertura')}
                   className="rounded border-slate-300 text-slate-800 focus:ring-0 cursor-pointer"
                 />
-                <span className="text-slate-600">Torneo Apertura</span>
+                <span className={selectedLeagues.includes('liga1_apertura') ? 'text-slate-800 font-medium' : 'text-slate-600'}>
+                  {t.config.tournamentApertura}
+                </span>
+              </label>
+              <label className="flex items-center space-x-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={selectedLeagues.includes('liga1_clausura')}
+                  onChange={() => toggleLeague('liga1_clausura')}
+                  className="rounded border-slate-300 text-slate-800 focus:ring-0 cursor-pointer"
+                />
+                <span className={selectedLeagues.includes('liga1_clausura') ? 'text-slate-800 font-medium' : 'text-slate-600'}>
+                  {t.config.tournamentClausura}
+                </span>
               </label>
             </div>
           </div>
