@@ -10,8 +10,11 @@ import argparse
 import json
 import logging
 import os
+import re
 import sqlite3
 import sys
+import unicodedata
+from datetime import datetime
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 # Ensure project root is on sys.path
@@ -25,6 +28,7 @@ from scraper.flashscore_client import (
     discover_tournament_matches,
     extract_event_ids_from_text,
 )
+from scraper.flashscore_mapping import KNOWN_FLASHSCORE_TEAMS, FLASHSCORE_TO_TEAM_ID
 
 DEFAULT_EVENTS_FILE = os.path.normpath(
     os.path.join(os.path.dirname(__file__), "discovered_matches.json")
@@ -106,6 +110,177 @@ def get_synced_event_ids(conn: sqlite3.Connection) -> Set[str]:
         return set()
 
 
+def _normalize_club_name(name: Optional[str]) -> str:
+    """Normalize club name for deterministic matching (lowercase, no accents, alphanumeric spaces)."""
+    if not name:
+        return ""
+    nfkd = unicodedata.normalize("NFD", str(name))
+    no_accents = "".join(ch for ch in nfkd if unicodedata.category(ch) != "Mn")
+    cleaned = re.sub(r"[^a-zA-Z0-9\s]", " ", no_accents).lower()
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _build_normalized_team_lookup(conn: Optional[sqlite3.Connection] = None) -> Dict[str, int]:
+    """Builds normalized name/alias -> internal team_id lookup from KNOWN_FLASHSCORE_TEAMS and DB."""
+    lookup: Dict[str, int] = {}
+    for _fs_id, info in KNOWN_FLASHSCORE_TEAMS.items():
+        tid = info.get("team_id")
+        if tid is None:
+            continue
+        candidates = [info.get("name"), info.get("short_name"), info.get("slug")] + list(info.get("aliases", []))
+        for cand in candidates:
+            norm = _normalize_club_name(cand)
+            if norm:
+                lookup[norm] = int(tid)
+
+    if conn is not None:
+        try:
+            for row in conn.execute("SELECT team_id, name, short_name FROM teams").fetchall():
+                tid = int(row[0])
+                for cand in (row[1], row[2]):
+                    norm = _normalize_club_name(cand)
+                    if norm and norm not in lookup:
+                        lookup[norm] = tid
+        except sqlite3.OperationalError:
+            pass
+    return lookup
+
+
+def _resolve_team_id_from_event_side(
+    fs_team_id: Optional[str],
+    team_name: Optional[str],
+    name_lookup: Dict[str, int],
+) -> Optional[int]:
+    if fs_team_id and fs_team_id in FLASHSCORE_TO_TEAM_ID:
+        return FLASHSCORE_TO_TEAM_ID[fs_team_id]
+    norm = _normalize_club_name(team_name)
+    if not norm:
+        return None
+    if norm in name_lookup:
+        return name_lookup[norm]
+    for alias_norm, tid in name_lookup.items():
+        if len(alias_norm) >= 4 and (alias_norm in norm or norm in alias_norm):
+            return tid
+    return None
+
+
+def _parse_date_day(date_str: Optional[str]) -> Optional[datetime]:
+    if not date_str or len(str(date_str)) < 10:
+        return None
+    try:
+        return datetime.strptime(str(date_str)[:10], "%Y-%m-%d")
+    except ValueError:
+        return None
+
+
+def match_discovered_events_to_pending_db(
+    conn: sqlite3.Connection,
+    discovered_events: List[Dict[str, Any]],
+    season_id: int = 88529,
+    date_tolerance_days: int = 1,
+) -> Dict[str, Any]:
+    """
+    Matches structured Flashscore events discovered from club pages against played matches
+    in `liga1.db` lacking Flashscore stats (`flashscore_match_team_stats`), pairing by
+    normalized (home_team_id, away_team_id) + date within ±`date_tolerance_days` days.
+    """
+    pending_rows = conn.execute(
+        """
+        SELECT m.match_id, m.match_date, m.round, m.home_team_id, m.away_team_id,
+               CASE WHEN strftime('%m', m.match_date) >= '06' THEN 'Clausura' ELSE 'Apertura' END AS tournament
+        FROM matches m
+        WHERE m.season_id = ?
+          AND m.status = 'played'
+          AND m.match_id NOT IN (
+              SELECT DISTINCT match_id FROM flashscore_match_team_stats WHERE match_id IS NOT NULL
+          )
+        ORDER BY m.match_date ASC, m.match_id ASC
+        """,
+        (season_id,),
+    ).fetchall()
+
+    pending_by_pair: Dict[Tuple[int, int], List[Dict[str, Any]]] = {}
+    pending_apertura_total = 0
+    pending_clausura_total = 0
+    for r in pending_rows:
+        tourn = r[5]
+        if tourn == "Apertura":
+            pending_apertura_total += 1
+        else:
+            pending_clausura_total += 1
+        entry = {
+            "match_id": int(r[0]),
+            "match_date": str(r[1]),
+            "day": _parse_date_day(r[1]),
+            "round": r[2],
+            "home_team_id": int(r[3]),
+            "away_team_id": int(r[4]),
+            "tournament": tourn,
+        }
+        pending_by_pair.setdefault((entry["home_team_id"], entry["away_team_id"]), []).append(entry)
+
+    name_lookup = _build_normalized_team_lookup(conn)
+    matched_event_ids: List[str] = []
+    event_metadata: Dict[str, Dict[str, Any]] = {}
+    matched_match_ids: Set[int] = set()
+    matched_apertura_ids: Set[int] = set()
+    matched_clausura_ids: Set[int] = set()
+    unmatched_events = 0
+
+    for ev in discovered_events:
+        eid = ev.get("event_id")
+        if not eid or eid in event_metadata:
+            continue
+
+        h_tid = _resolve_team_id_from_event_side(ev.get("home_fs_id"), ev.get("home_name"), name_lookup)
+        a_tid = _resolve_team_id_from_event_side(ev.get("away_fs_id"), ev.get("away_name"), name_lookup)
+        ev_day = _parse_date_day(ev.get("match_date"))
+
+        if h_tid is None or a_tid is None or ev_day is None:
+            unmatched_events += 1
+            continue
+
+        candidates = pending_by_pair.get((h_tid, a_tid), [])
+        best_match: Optional[Dict[str, Any]] = None
+        best_diff = date_tolerance_days + 1
+        for cand in candidates:
+            if cand["match_id"] in matched_match_ids or cand["day"] is None:
+                continue
+            diff = abs((cand["day"] - ev_day).days)
+            if diff <= date_tolerance_days and diff < best_diff:
+                best_diff = diff
+                best_match = cand
+
+        if best_match is not None:
+            mid = best_match["match_id"]
+            matched_match_ids.add(mid)
+            matched_event_ids.append(eid)
+            event_metadata[eid] = {
+                "match_id": mid,
+                "match_date": best_match["match_date"],
+                "tournament": best_match["tournament"],
+                "round": best_match["round"],
+            }
+            if best_match["tournament"] == "Apertura":
+                matched_apertura_ids.add(mid)
+            else:
+                matched_clausura_ids.add(mid)
+        else:
+            unmatched_events += 1
+
+    return {
+        "pending_db_total": len(pending_rows),
+        "pending_apertura_total": pending_apertura_total,
+        "pending_clausura_total": pending_clausura_total,
+        "matched_event_ids": matched_event_ids,
+        "event_metadata": event_metadata,
+        "matched_total": len(matched_match_ids),
+        "matched_apertura": len(matched_apertura_ids),
+        "matched_clausura": len(matched_clausura_ids),
+        "unmatched_discovered_events": unmatched_events,
+    }
+
+
 def filter_pending_events(
     discovered_ids: List[str],
     synced_ids: Set[str],
@@ -131,27 +306,15 @@ def run_sync(
     cooldown_every: int = 5,
     cooldown_range: tuple = (12.0, 18.0),
     auto_discover: bool = False,
+    discover_teams: bool = False,
     tournament_url: str = "https://www.flashscore.pe/futbol/peru/liga-1/resultados/",
     events_file_explicitly_set: bool = False,
 ) -> Dict[str, Any]:
     """
     Main orchestrator execution function.
-
-    Args:
-        db_path: Path to SQLite database.
-        events_file: Path to discovered matches JSON.
-        limit: Max events to process in this run.
-        dry_run: If True, skips network requests and database updates.
-        client: Optional FlashscoreClient instance (created if None).
-        delay_range: Jitter range between consecutive match requests.
-        cooldown_every: Number of matches before cooldown block.
-        cooldown_range: Cooldown interval range.
-        auto_discover: If True, triggers tournament match discovery before syncing.
-        tournament_url: URL to tournament results page or feed for discovery.
-        events_file_explicitly_set: True if events_file was passed explicitly via CLI/caller.
-
-    Returns:
-        Summary dict of synchronization metrics.
+    When `discover_teams=True`, iterates the 18 Liga 1 clubs in KNOWN_FLASHSCORE_TEAMS,
+    matches discovered Liga 1 2026 events against pending DB matches (normalized teams + ±1 day),
+    and merges matched IDs into `events_file` (skipped in dry-run to remain side-effect free).
     """
     norm_events_file = os.path.normpath(os.path.abspath(events_file))
     norm_default_file = os.path.normpath(os.path.abspath(DEFAULT_EVENTS_FILE))
@@ -160,7 +323,7 @@ def run_sync(
     discovered_ids: List[str] = []
     if os.path.exists(events_file):
         discovered_ids = load_discovered_events(events_file)
-    elif not auto_discover:
+    elif not auto_discover and not discover_teams:
         discovered_ids = load_discovered_events(events_file)
 
     conn = get_connection(db_path)
@@ -171,8 +334,51 @@ def run_sync(
 
         should_discover = auto_discover or (is_default_file and len(pending_before_discovery) == 0)
         newly_discovered_count = 0
+        team_discovery_report: Optional[Dict[str, Any]] = None
+        event_metadata: Dict[str, Dict[str, Any]] = {}
 
-        if should_discover and not dry_run:
+        if discover_teams:
+            if client is None:
+                client = FlashscoreClient()
+            logger.info(
+                "Club-level Flashscore discovery enabled: scanning all 18 Liga 1 clubs for 2026 results..."
+            )
+            team_events = client.discover_league_teams_matches(
+                target_year=2026,
+                liga1_only=True,
+            )
+            match_report = match_discovered_events_to_pending_db(
+                conn=conn,
+                discovered_events=team_events,
+                season_id=88529,
+                date_tolerance_days=1,
+            )
+            event_metadata = match_report["event_metadata"]
+            matched_ids = match_report["matched_event_ids"]
+            team_discovery_report = {
+                "raw_team_events": len(team_events),
+                "pending_db_total": match_report["pending_db_total"],
+                "pending_apertura_total": match_report["pending_apertura_total"],
+                "pending_clausura_total": match_report["pending_clausura_total"],
+                "matched_total": match_report["matched_total"],
+                "matched_apertura": match_report["matched_apertura"],
+                "matched_clausura": match_report["matched_clausura"],
+                "unmatched_discovered_events": match_report["unmatched_discovered_events"],
+                "circuit_breaker_triggered": client.circuit_breaker_triggered,
+            }
+
+            if matched_ids:
+                if dry_run:
+                    existing_set = set(discovered_ids)
+                    new_preview = [eid for eid in matched_ids if eid not in existing_set]
+                    newly_discovered_count = len(new_preview)
+                    discovered_ids = discovered_ids + new_preview
+                else:
+                    discovered_ids, newly_discovered_count = merge_discovered_events(
+                        events_file, matched_ids
+                    )
+
+        elif should_discover and not dry_run:
             if client is None:
                 client = FlashscoreClient()
             logger.info(
@@ -198,14 +404,16 @@ def run_sync(
             "failed_count": 0,
             "total_rows_inserted": 0,
             "matches_linked_count": 0,
-            "circuit_breaker_triggered": False,
+            "circuit_breaker_triggered": bool(client.circuit_breaker_triggered) if client else False,
             "dry_run": dry_run,
+            "discover_teams": discover_teams,
+            "team_discovery": team_discovery_report,
             "results": [],
         }
 
         if dry_run:
             logger.info(
-                f"[DRY RUN] {len(pending_ids)} matches queued (out of {summary['pending_count']} pending). No network calls made."
+                f"[DRY RUN] {len(pending_ids)} matches queued (out of {summary['pending_count']} pending)."
             )
             return summary
 
@@ -221,13 +429,17 @@ def run_sync(
             f"(Pacing: {delay_range[0]}-{delay_range[1]}s jitter, Cooldown: {cooldown_every} matches)..."
         )
 
-        batch_results = client.sync_batch_matches(
-            db_conn=conn,
-            event_ids=pending_ids,
-            delay_range=delay_range,
-            cooldown_every=cooldown_every,
-            cooldown_range=cooldown_range,
-        )
+        batch_kwargs: Dict[str, Any] = {
+            "db_conn": conn,
+            "event_ids": pending_ids,
+            "delay_range": delay_range,
+            "cooldown_every": cooldown_every,
+            "cooldown_range": cooldown_range,
+        }
+        if event_metadata:
+            batch_kwargs["event_metadata"] = event_metadata
+
+        batch_results = client.sync_batch_matches(**batch_kwargs)
 
         summary["results"] = batch_results
         summary["processed_count"] = len(batch_results)
@@ -255,6 +467,19 @@ def print_summary_report(summary: Dict[str, Any]) -> None:
     print(f" Already synced (skipped)        : {summary['already_synced']}")
     print(f" Remaining pending events        : {summary['pending_count']}")
     print(f" Events queued in current run    : {summary['queued_count']}")
+
+    if summary.get("team_discovery"):
+        td = summary["team_discovery"]
+        print("-" * 62)
+        print(f" Club discovery raw Liga 1 events: {td['raw_team_events']}")
+        print(
+            f" Pending DB Apertura matched     : {td['matched_apertura']} / {td['pending_apertura_total']}"
+        )
+        print(
+            f" Pending DB Clausura matched     : {td['matched_clausura']} / {td['pending_clausura_total']}"
+        )
+        print(f" Total pending DB matched        : {td['matched_total']} / {td['pending_db_total']}")
+        print("-" * 62)
 
     if not summary.get("dry_run"):
         print(f" Events processed                : {summary['processed_count']}")
@@ -300,6 +525,11 @@ def parse_args() -> argparse.Namespace:
         help="Automatically discover new matches from Flashscore tournament results before syncing",
     )
     parser.add_argument(
+        "--discover-teams",
+        action="store_true",
+        help="Discover Liga 1 2026 matches by scanning all 18 club results pages on Flashscore",
+    )
+    parser.add_argument(
         "--tournament-url",
         type=str,
         default="https://www.flashscore.pe/futbol/peru/liga-1/resultados/",
@@ -320,6 +550,7 @@ def main() -> None:
             limit=args.limit,
             dry_run=args.dry_run,
             auto_discover=args.auto_discover,
+            discover_teams=args.discover_teams,
             tournament_url=args.tournament_url,
             events_file_explicitly_set=events_file_explicitly_set,
         )

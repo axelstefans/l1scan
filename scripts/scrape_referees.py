@@ -22,7 +22,6 @@ if sys.stdout.encoding.lower() != "utf-8":
 
 from LanusStats.sofascore import _get_chrome_major_version, _get_system_chromedriver_path
 import undetected_chromedriver as uc
-from faker import Faker
 
 logging.basicConfig(
     level=logging.INFO,
@@ -56,7 +55,6 @@ def build_driver() -> uc.Chrome:
     chrome_options.page_load_strategy = "eager"
     chrome_options.add_argument("--no-sandbox")
     chrome_options.add_argument("--disable-dev-shm-usage")
-    chrome_options.add_argument(f"user-agent={Faker().chrome()}")
     
     driver = uc.Chrome(
         options=chrome_options,

@@ -379,7 +379,7 @@ def run_pipeline(args: argparse.Namespace) -> int:
 
                 # 4. Referees
                 try:
-                    assigned_count = scrape_and_store_referees(conn)
+                    assigned_count = scrape_and_store_referees(conn, api_client=api_client)
                     sofa_phase["referees_assigned"] = assigned_count
                 except Exception as e:
                     logger.error(f"Referee ingestion failed: {e}")

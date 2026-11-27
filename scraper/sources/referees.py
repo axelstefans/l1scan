@@ -17,8 +17,8 @@ from typing import Optional, Dict, Any, List
 
 from LanusStats.sofascore import _get_chrome_major_version, _get_system_chromedriver_path
 import undetected_chromedriver as uc
-from faker import Faker
 from scraper import config
+from scraper.http_client import SofaScoreAPIClient
 
 logger = logging.getLogger("scraper.referees")
 
@@ -45,7 +45,6 @@ def build_driver() -> uc.Chrome:
     chrome_options.page_load_strategy = "eager"
     chrome_options.add_argument("--no-sandbox")
     chrome_options.add_argument("--disable-dev-shm-usage")
-    chrome_options.add_argument(f"user-agent={Faker().chrome()}")
     
     driver = uc.Chrome(
         options=chrome_options,
@@ -103,9 +102,14 @@ def upsert_referee(cursor: sqlite3.Cursor, ref_data: Dict[str, Any]) -> int:
     return ref_id
 
 
-def scrape_and_store_referees(conn: sqlite3.Connection, season_id: Optional[int] = config.SEASON_ID) -> int:
+def scrape_and_store_referees(
+    conn: sqlite3.Connection,
+    season_id: Optional[int] = config.SEASON_ID,
+    api_client: Optional[SofaScoreAPIClient] = None,
+) -> int:
     """
     Finds finished/played matches without referee and fetches their officials from SofaScore.
+    Reuses ``api_client.fetch_in_browser`` when provided; falls back to standalone ``build_driver()``.
     Returns the number of matches successfully assigned.
     """
     cursor = conn.cursor()
@@ -135,31 +139,40 @@ def scrape_and_store_referees(conn: sqlite3.Connection, season_id: Optional[int]
     unassigned_count = 0
 
     try:
-        logger.info("Initializing undetected-chromedriver for referee ingestion...")
-        driver = build_driver()
+        if api_client is None:
+            logger.info("Initializing undetected-chromedriver for referee ingestion...")
+            driver = build_driver()
 
-        logger.info("Navigating to https://www.sofascore.com/ for session warm-up...")
-        try:
-            driver.get("https://www.sofascore.com/")
-        except Exception as e:
-            logger.info(f"Page get triggered eager return: {e}")
-        logger.info(f"Waiting {WARMUP_SECONDS}s for Cloudflare Turnstile and session cookies...")
-        time.sleep(WARMUP_SECONDS)
-        logger.info("Warm-up complete. Starting match referee extraction...")
+            logger.info("Navigating to https://www.sofascore.com/ for session warm-up...")
+            try:
+                driver.get("https://www.sofascore.com/")
+            except Exception as e:
+                logger.info(f"Page get triggered eager return: {e}")
+            logger.info(f"Waiting {WARMUP_SECONDS}s for Cloudflare Turnstile and session cookies...")
+            time.sleep(WARMUP_SECONDS)
+            logger.info("Warm-up complete. Starting match referee extraction...")
+        else:
+            logger.info("Reusing shared SofaScoreAPIClient session for referee extraction...")
 
         for idx, match in enumerate(pending_matches, start=1):
             match_id = match["match_id"]
             m_date = match["match_date"]
 
-            res = fetch_event_data(driver, match_id)
-
-            if is_challenge_response(res):
-                logger.warning(f"Cloudflare challenge encountered on match {match_id}. Sleeping 12s and retrying...")
-                time.sleep(12.0)
+            if api_client is not None:
+                try:
+                    res = api_client.fetch_in_browser(f"/api/v1/event/{match_id}")
+                except Exception as e:
+                    logger.error(f"[{idx}/{total_pending}] Match {match_id} ({m_date}): fetch_in_browser error ({e})")
+                    res = None
+            else:
                 res = fetch_event_data(driver, match_id)
                 if is_challenge_response(res):
-                    logger.error(f"Challenge persists for match {match_id}. Skipping.")
-                    continue
+                    logger.warning(f"Cloudflare challenge encountered on match {match_id}. Sleeping 12s and retrying...")
+                    time.sleep(12.0)
+                    res = fetch_event_data(driver, match_id)
+                    if is_challenge_response(res):
+                        logger.error(f"Challenge persists for match {match_id}. Skipping.")
+                        continue
 
             if not isinstance(res, dict) or "event" not in res:
                 err = res.get("error") if isinstance(res, dict) else "Invalid response"

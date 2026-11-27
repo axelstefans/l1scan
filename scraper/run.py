@@ -58,6 +58,7 @@ def main(argv=None):
     parser.add_argument("--flashscore-only", action="store_true", help="Run only the Flashscore match team stats synchronization step")
     parser.add_argument("--flashscore-limit", type=int, default=None, help="Maximum number of Flashscore matches to process in this run")
     parser.add_argument("--flashscore-dry-run", action="store_true", help="Run Flashscore discovery and check pending matches without downloading stats")
+    parser.add_argument("--flashscore-discover-teams", action="store_true", help="Discover historical Liga 1 2026 Flashscore matches by scanning all 18 club results pages")
     parser.add_argument("--test-mode", action="store_true", help="Run step in test mode (e.g. process only 1 match)")
     parser.add_argument("--target-match", type=int, help="Optional match ID to target for single match runs")
     parser.add_argument("--full", action="store_true", help="Run the full pipeline")
@@ -114,7 +115,7 @@ def main(argv=None):
             
     if args.referees_only or args.full:
         logger.info("Starting referee assignment and officials synchronization...")
-        scrape_and_store_referees(conn)
+        scrape_and_store_referees(conn, api_client=api_client)
 
     if args.transfermarkt_only or args.full:
         logger.info("Initialising LanusStats Transfermarkt module...")
@@ -145,14 +146,17 @@ def main(argv=None):
     if args.heatmaps_only or args.full:
         scrape_and_store_heatmaps(conn, api_client)
 
-    if args.flashscore_only or args.flashscore_dry_run or args.full:
+    if args.flashscore_only or args.flashscore_dry_run or args.flashscore_discover_teams or args.full:
         logger.info("Starting Flashscore match team statistics synchronization...")
-        summary = run_sync(
-            db_path=DB_PATH,
-            limit=args.flashscore_limit,
-            dry_run=args.flashscore_dry_run,
-            auto_discover=True,
-        )
+        sync_kwargs = {
+            "db_path": DB_PATH,
+            "limit": args.flashscore_limit,
+            "dry_run": args.flashscore_dry_run,
+            "auto_discover": True,
+        }
+        if args.flashscore_discover_teams:
+            sync_kwargs["discover_teams"] = True
+        summary = run_sync(**sync_kwargs)
         print_summary_report(summary)
 
     logger.info("Pipeline run complete.")

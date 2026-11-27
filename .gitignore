@@ -119,3 +119,6 @@ liga1_rollback_*.db*
 *.db-wal
 *.db-journal
 .runner.lock
+
+# Raw JSON scraper caches
+data/raw/

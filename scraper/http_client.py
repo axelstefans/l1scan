@@ -3,7 +3,6 @@ import random
 import logging
 from typing import Optional
 import undetected_chromedriver as uc
-from faker import Faker
 from LanusStats.sofascore import _get_chrome_major_version, _get_system_chromedriver_path
 from . import config
 import LanusStats as ls
@@ -38,7 +37,6 @@ def _get_headed_driver_builder():
         # Explicitly headed mode to maintain valid Turnstile clearance cookies
         chrome_options.add_argument("--no-sandbox")
         chrome_options.add_argument("--disable-dev-shm-usage")
-        chrome_options.add_argument(f"user-agent={Faker().chrome()}")
         driver = uc.Chrome(
             options=chrome_options,
             version_main=_get_chrome_major_version(),

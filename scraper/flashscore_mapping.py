@@ -11,7 +11,7 @@ from typing import Dict, Any, Optional
 
 logger = logging.getLogger(__name__)
 
-# Complete Liga 1 team mappings (all 18 active clubs) with canonical Flashscore hashes
+# Complete Liga 1 team mappings (all 18 active clubs) with canonical Flashscore hashes & URL slugs
 KNOWN_FLASHSCORE_TEAMS: Dict[str, Dict[str, Any]] = {
     # 1. Alianza Lima
     "tSWpiWmI": {
@@ -19,6 +19,7 @@ KNOWN_FLASHSCORE_TEAMS: Dict[str, Dict[str, Any]] = {
         "name": "Alianza Lima",
         "short_name": "Alianza Lima",
         "slug": "alianza-lima",
+        "flashscore_slug": "alianza-lima",
         "aliases": ["Alianza Lima", "Alianza"],
     },
     # 2. Cusco FC
@@ -27,6 +28,7 @@ KNOWN_FLASHSCORE_TEAMS: Dict[str, Dict[str, Any]] = {
         "name": "Cusco FC",
         "short_name": "Cusco",
         "slug": "cusco-fc",
+        "flashscore_slug": "cusco-fc",
         "aliases": ["Cusco FC", "Cusco", "Real Garcilaso"],
     },
     # 3. Asociación Deportiva Tarma (ADT)
@@ -35,6 +37,7 @@ KNOWN_FLASHSCORE_TEAMS: Dict[str, Dict[str, Any]] = {
         "name": "Asociación Deportiva Tarma",
         "short_name": "ADT",
         "slug": "asociacion-deportiva-tarma",
+        "flashscore_slug": "ad-tarma",
         "aliases": ["Asociación Deportiva Tarma", "ADT", "AD Tarma", "Tarma"],
     },
     # 4. Universitario de Deportes
@@ -43,6 +46,7 @@ KNOWN_FLASHSCORE_TEAMS: Dict[str, Dict[str, Any]] = {
         "name": "Universitario de Deportes",
         "short_name": "Universitario",
         "slug": "universitario",
+        "flashscore_slug": "universitario",
         "aliases": ["Universitario de Deportes", "Universitario", "la U"],
     },
     # 5. ACD Juan Pablo II
@@ -51,6 +55,7 @@ KNOWN_FLASHSCORE_TEAMS: Dict[str, Dict[str, Any]] = {
         "name": "ACD Juan Pablo II",
         "short_name": "Juan Pablo II",
         "slug": "adc-juan-pablo-ii",
+        "flashscore_slug": "juan-pablo-ii",
         "aliases": ["ACD Juan Pablo II", "Juan Pablo II", "Juan Pablo II College", "ADC Juan Pablo II"],
     },
     # 6. Club Sporting Cristal
@@ -59,6 +64,7 @@ KNOWN_FLASHSCORE_TEAMS: Dict[str, Dict[str, Any]] = {
         "name": "Club Sporting Cristal",
         "short_name": "Sporting Cristal",
         "slug": "club-sporting-cristal",
+        "flashscore_slug": "sporting-cristal",
         "aliases": ["Club Sporting Cristal", "Sporting Cristal", "Cristal"],
     },
     # 7. Deportivo Garcilaso
@@ -67,6 +73,7 @@ KNOWN_FLASHSCORE_TEAMS: Dict[str, Dict[str, Any]] = {
         "name": "Deportivo Garcilaso",
         "short_name": "Garcilaso",
         "slug": "deportivo-garcilaso",
+        "flashscore_slug": "deportivo-garcilaso",
         "aliases": ["Deportivo Garcilaso", "Garcilaso"],
     },
     # 8. Alianza Atlético de Sullana
@@ -75,6 +82,7 @@ KNOWN_FLASHSCORE_TEAMS: Dict[str, Dict[str, Any]] = {
         "name": "Alianza Atlético de Sullana",
         "short_name": "Alianza Atlético",
         "slug": "alianza-atletico-de-sullana",
+        "flashscore_slug": "alianza-atl",
         "aliases": ["Alianza Atlético de Sullana", "Alianza Atlético", "Alianza Atletico", "Sullana"],
     },
     # 9. Sport Huancayo
@@ -83,6 +91,7 @@ KNOWN_FLASHSCORE_TEAMS: Dict[str, Dict[str, Any]] = {
         "name": "Sport Huancayo",
         "short_name": "Sport Huancayo",
         "slug": "sport-huancayo",
+        "flashscore_slug": "sport-huancayo",
         "aliases": ["Sport Huancayo", "Huancayo"],
     },
     # 10. Melgar / FBC Melgar
@@ -91,6 +100,7 @@ KNOWN_FLASHSCORE_TEAMS: Dict[str, Dict[str, Any]] = {
         "name": "Melgar",
         "short_name": "Melgar",
         "slug": "melgar",
+        "flashscore_slug": "melgar",
         "aliases": ["Melgar", "FBC Melgar"],
     },
     # 11. Sport Boys
@@ -99,6 +109,7 @@ KNOWN_FLASHSCORE_TEAMS: Dict[str, Dict[str, Any]] = {
         "name": "Sport Boys",
         "short_name": "Sport Boys",
         "slug": "sport-boys",
+        "flashscore_slug": "sport-boys",
         "aliases": ["Sport Boys", "Sport Boys Association", "Boys"],
     },
     # 12. Club Atlético Grau
@@ -107,6 +118,7 @@ KNOWN_FLASHSCORE_TEAMS: Dict[str, Dict[str, Any]] = {
         "name": "Club Atlético Grau",
         "short_name": "Atlético Grau",
         "slug": "club-atletico-grau",
+        "flashscore_slug": "atletico-grau",
         "aliases": ["Club Atlético Grau", "Atlético Grau", "Atletico Grau", "Grau"],
     },
     # 13. Cienciano
@@ -115,6 +127,7 @@ KNOWN_FLASHSCORE_TEAMS: Dict[str, Dict[str, Any]] = {
         "name": "Cienciano",
         "short_name": "Cienciano",
         "slug": "cienciano",
+        "flashscore_slug": "cienciano",
         "aliases": ["Cienciano", "Club Cienciano"],
     },
     # 14. FC Cajamarca
@@ -123,6 +136,7 @@ KNOWN_FLASHSCORE_TEAMS: Dict[str, Dict[str, Any]] = {
         "name": "FC Cajamarca",
         "short_name": "Cajamarca",
         "slug": "fc-cajamarca",
+        "flashscore_slug": "fc-cajamarca",
         "aliases": ["FC Cajamarca", "Cajamarca", "Club FC Cajamarca"],
     },
     # 15. Comerciantes Unidos
@@ -131,6 +145,7 @@ KNOWN_FLASHSCORE_TEAMS: Dict[str, Dict[str, Any]] = {
         "name": "Comerciantes Unidos",
         "short_name": "Comerciantes Unidos",
         "slug": "comerciantes-unidos",
+        "flashscore_slug": "comerciantes-unidos",
         "aliases": ["Comerciantes Unidos", "Comerciantes"],
     },
     # 16. Los Chankas CYC
@@ -139,6 +154,7 @@ KNOWN_FLASHSCORE_TEAMS: Dict[str, Dict[str, Any]] = {
         "name": "Los Chankas CYC",
         "short_name": "Los Chankas",
         "slug": "los-chankas-cyc",
+        "flashscore_slug": "los-chankas",
         "aliases": ["Los Chankas CYC", "Los Chankas", "Chankas CYC", "Chankas"],
     },
     # 17. CD Moquegua / San Antonio Moquegua
@@ -147,6 +163,7 @@ KNOWN_FLASHSCORE_TEAMS: Dict[str, Dict[str, Any]] = {
         "name": "CD Moquegua",
         "short_name": "Moquegua",
         "slug": "ucv-de-moquegua",
+        "flashscore_slug": "moquegua",
         "aliases": ["CD Moquegua", "Moquegua", "San Antonio Moquegua", "UCV de Moquegua", "UCV Moquegua"],
     },
     # 18. Universidad Técnica de Cajamarca (UTC)
@@ -155,6 +172,7 @@ KNOWN_FLASHSCORE_TEAMS: Dict[str, Dict[str, Any]] = {
         "name": "Universidad Técnica de Cajamarca",
         "short_name": "UTC",
         "slug": "universidad-tecnica-de-cajamarca",
+        "flashscore_slug": "utc",
         "aliases": ["Universidad Técnica de Cajamarca", "UTC", "UTC de Cajamarca", "Universidad Tecnica de Cajamarca"],
     },
 }
