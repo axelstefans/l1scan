@@ -424,7 +424,8 @@ def test_real_db_matches_with_and_without_xgot():
     """
     Read-only integration test on liga1.db for:
     - match_id = 16280844 (Clausura F13: UTC 1-2 Melgar, WITH xGOT)
-    - match_id = 15607096 (Apertura F7: Sporting Cristal 3-0 Sport Boys, WITHOUT xGOT, with 3 posts & 1 own-half shot)
+    - match_id = 15607096 (Apertura F7: Sporting Cristal 3-0 Sport Boys, WITH xGOT after Apertura backfill, 3 posts & 1 own-half shot)
+    - match_id = 15445910 (Apertura F4: Cienciano vs Alianza Atlético, WITHOUT Flashscore xGOT)
     """
     conn = sqlite3.connect("file:liga1.db?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
@@ -464,23 +465,29 @@ def test_real_db_matches_with_and_without_xgot():
         assert c["level"] in (0.25, 0.50, 0.75)
         assert c["threshold"] > 0
 
-    # 2. Match WITHOUT xGOT (15607096)
-    without_xgot = _build_sheet_01_chances(conn, match_id=15607096)
+    # 2. Match WITH xGOT + woodwork + own-half shot (15607096)
+    m_1560 = _build_sheet_01_chances(conn, match_id=15607096)
+    assert m_1560["has_xgot"] is True
+    assert m_1560["scoreboard_kpis"]["home"]["xgot"] == 2.02
+    assert m_1560["scoreboard_kpis"]["away"]["xgot"] == 0.31
+    assert m_1560["module_05_chance_to_goal"]["home"]["struck_xgot"] == 2.02
+    assert m_1560["module_05_chance_to_goal"]["away"]["struck_xgot"] == 0.31
+    assert m_1560["module_06_shot_outcomes"]["home"]["woodwork"] == 2
+    assert m_1560["module_06_shot_outcomes"]["away"]["woodwork"] == 1
+    assert m_1560["module_04_away_shots"]["own_half_shots_count"] == 1
+    own_half_shot = [s for s in m_1560["module_04_away_shots"]["shots"] if s["from_own_half"]][0]
+    assert own_half_shot["raw_x"] == 46.4
+    assert own_half_shot["x"] == 50.0
+    assert m_1560["module_03_home_shots"]["density"]["contours"] is not None
+    assert m_1560["module_04_away_shots"]["density"]["contours"] is not None
+
+    # 3. Match WITHOUT Flashscore xGOT (15445910)
+    without_xgot = _build_sheet_01_chances(conn, match_id=15445910)
     assert without_xgot["has_xgot"] is False
     assert without_xgot["scoreboard_kpis"]["home"]["xgot"] is None
     assert without_xgot["scoreboard_kpis"]["away"]["xgot"] is None
     assert without_xgot["module_05_chance_to_goal"]["home"]["struck_xgot"] is None
     assert without_xgot["module_05_chance_to_goal"]["away"]["struck_xgot"] is None
-    assert without_xgot["module_06_shot_outcomes"]["home"]["woodwork"] == 2
-    assert without_xgot["module_06_shot_outcomes"]["away"]["woodwork"] == 1
-    assert without_xgot["module_04_away_shots"]["own_half_shots_count"] == 1
-    own_half_shot = [s for s in without_xgot["module_04_away_shots"]["shots"] if s["from_own_half"]][0]
-    assert own_half_shot["raw_x"] == 46.4
-    assert own_half_shot["x"] == 50.0
-
-    # Contours also present in match 15607096
-    assert without_xgot["module_03_home_shots"]["density"]["contours"] is not None
-    assert without_xgot["module_04_away_shots"]["density"]["contours"] is not None
 
     conn.close()
 

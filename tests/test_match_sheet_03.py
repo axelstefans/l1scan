@@ -13,10 +13,65 @@ from fastapi.testclient import TestClient
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from api.main import app
+from api.core.database import get_db
 from api.routers.matches_sheet_03 import build_match_sheet_03_datahub, _build_sheet_03_datahub
 from api.schemas.match import MatchSheet03DataHubResponse, DataHubMetricRow
 
 client = TestClient(app)
+
+
+def _create_sheet03_memory_db(with_sofascore_fouls: bool = False) -> sqlite3.Connection:
+    """In-memory SQLite DB with no Flashscore rows to test Sofascore/NULL fallbacks."""
+    conn = sqlite3.connect(":memory:", check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.executescript(
+        """
+        CREATE TABLE matches (match_id INT, home_team_id INT, away_team_id INT, home_score INT, away_score INT, round INT, match_date TEXT, referee_id INT);
+        CREATE TABLE teams (team_id INT, name TEXT, short_name TEXT, logo_url TEXT, primary_color TEXT);
+        CREATE TABLE team_match_metrics (match_id INT, team_id INT, tournament TEXT);
+        CREATE TABLE flashscore_match_team_stats (match_id INT, team_id INT, period TEXT, xg REAL, xgot REAL, shots_total INT, fouls INT, yellow_cards INT, red_cards INT, corner_kicks INT, offsides INT, free_kicks INT, throw_ins INT, goal_kicks INT, duels_won INT, saves INT, goals_prevented REAL);
+        CREATE TABLE match_period_stats (match_id INT, team_id INT, period TEXT, goals INT, corner_kicks INT, fouls INT, yellow_cards INT, possession REAL);
+        CREATE TABLE player_match_stats (id INT, player_id INT, match_id INT, team_id INT, minutes_played INT, was_substitute INT, position TEXT, replaced_player_id INT, sofascore_rating REAL, goals INT, assists INT, expected_goals REAL, total_shots INT, shots_on_target INT, key_passes INT, accurate_passes INT, accurate_passes_pct REAL, tackles INT, interceptions INT, clearances INT, saves INT);
+        CREATE TABLE players (player_id INT, name TEXT, shirt_number INT);
+        CREATE TABLE player_passes (match_id INT, player_id INT, is_successful INT, x_end REAL, y_end REAL);
+        CREATE TABLE player_defensive_actions (match_id INT, player_id INT, action_type TEXT);
+        CREATE TABLE player_shots (shot_id INT, match_id INT, player_id INT, is_home INT, shot_type TEXT, situation TEXT);
+        CREATE TABLE player_shots_xg (shot_id INT, calculated_xg REAL);
+        CREATE TABLE match_goal_incidents (match_id INT, minute INT, period TEXT, team_id INT, player_name TEXT, incident_type TEXT, is_corner_origin INT);
+        CREATE TABLE referees (referee_id INT, name TEXT, country TEXT, total_games_sofa INT, total_yellows_sofa INT, total_reds_sofa INT);
+        """
+    )
+    if with_sofascore_fouls:
+        conn.executemany(
+            "INSERT INTO teams VALUES (?, ?, ?, '', ?)",
+            [(33895, "Sport Huancayo", "SHU", "#E30613"), (2311, "Alianza Lima", "ALI", "#002366")],
+        )
+        conn.execute("INSERT INTO referees VALUES (77, 'Joel Alarcon', 'Peru', 50, 220, 12)")
+        conn.execute("INSERT INTO matches VALUES (990001, 33895, 2311, 1, 2, 1, '2026-01-30', 77)")
+        conn.executemany("INSERT INTO team_match_metrics VALUES (990001, ?, 'Apertura')", [(33895,), (2311,)])
+        conn.executemany(
+            "INSERT INTO match_period_stats VALUES (990001, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (33895, "1ST", 1, 2, 5, 1, 48.0),
+                (2311, "1ST", 1, 3, 6, 1, 52.0),
+                (33895, "2ND", 0, 1, 4, 1, 50.0),
+                (2311, "2ND", 1, 2, 12, 2, 50.0),
+                (33895, "ALL", 1, 3, 9, 2, 49.0),
+                (2311, "ALL", 2, 5, 18, 3, 51.0),
+            ],
+        )
+        conn.executemany(
+            "INSERT INTO match_goal_incidents VALUES (990001, ?, ?, ?, ?, 'regular', 0)",
+            [(20, "1ST", 33895, "Local 9"), (35, "1ST", 2311, "Visita 9"), (78, "2ND", 2311, "Visita 10")],
+        )
+    else:
+        conn.executemany(
+            "INSERT INTO teams VALUES (?, ?, ?, '', ?)",
+            [(10, "Home FC", "HFC", "#000000"), (20, "Away FC", "AFC", "#FFFFFF")],
+        )
+        conn.execute("INSERT INTO matches VALUES (1, 10, 20, 0, 0, 1, '2026-01-01', NULL)")
+    conn.commit()
+    return conn
 
 EMOJI_PATTERN = re.compile(
     "["
@@ -295,14 +350,14 @@ def test_match_sheet_03_expanded_features_real_match_16280844():
     assert venue["altitude"] == 2750
     assert "Sint" in venue["surface"]
 
-    # 3. Referee validation
+    # 3. Referee validation (full 306-match 2026 season sample for Junior Rivera)
     ref = data["referee"]
     assert ref is not None
     assert ref["referee_id"] == 790829
     assert ref["name"] == "Junior Rivera"
-    assert ref["sample_matches"] == 8
-    assert abs(ref["yellow_cards_per_match"] - 4.75) < 0.05
-    assert abs(ref["red_cards_per_match"] - 0.25) < 0.05
+    assert ref["sample_matches"] == 9
+    assert abs(ref["yellow_cards_per_match"] - 4.89) < 0.05
+    assert abs(ref["red_cards_per_match"] - 0.22) < 0.05
     assert ref["is_small_sample"] is True
 
     # 4. Goals and Game State
@@ -362,45 +417,28 @@ def test_match_sheet_03_expanded_features_real_match_16280844():
 
 def test_match_sheet_03_contrast_match_15362086_missing_data():
     """
-    Test contrast match 15362086 (Sport Huancayo vs Alianza Lima):
-    - Referee is present in current liga1.db ('Joel Alarcon')
-    - Venue is Huancayo altitude ~3259
-    - No Flashscore period stats -> period xG is None and displays '-'
-    - Game state preserves 90 minutes sum
+    Synthetic contrast match without Flashscore period stats (Sport Huancayo vs Alianza Lima):
+    - Referee ('Joel Alarcon') and Huancayo venue (altitude 3259) resolved cleanly.
+    - No Flashscore period stats -> period xG is None and displays '-'.
+    - Game state preserves 90 minutes sum.
     """
-    db_path = "liga1.db"
-    if not os.path.exists(db_path):
-        pytest.skip("liga1.db not available in test environment")
-
-    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-    conn.row_factory = sqlite3.Row
-    data = build_match_sheet_03_datahub(conn, match_id=15362086)
+    conn = _create_sheet03_memory_db(with_sofascore_fouls=True)
+    data = build_match_sheet_03_datahub(conn, match_id=990001)
     conn.close()
 
     resp = MatchSheet03DataHubResponse(**data)
-    assert resp.match_id == 15362086
+    assert resp.match_id == 990001
+    assert data["referee"] is not None and data["referee"]["name"] == "Joel Alarcon"
+    assert data["venue"] is not None and "Huancayo" in data["venue"]["stadium"] and data["venue"]["altitude"] == 3259
 
-    # Referee updated in liga1.db
-    assert data["referee"] is not None
-    assert data["referee"]["name"] == "Joel Alarcon"
-
-    # Venue
-    venue = data["venue"]
-    assert venue is not None
-    assert "Huancayo" in venue["stadium"]
-    assert venue["altitude"] == 3259
-
-    # Halves without Flashscore have None xG
     for h in data["half_period_stats"]:
         assert h["home_xg"] is None
         assert h["away_xg"] is None
 
-    # Game state sums to 90 min
     gs = data["game_state"]
     assert gs["total_duration_minutes"] == 90
     assert gs["lead_minutes"] + gs["draw_minutes"] + gs["trail_minutes"] == 90
 
-    # Clipboard text renders referee and handles missing xG gracefully
     clip = data["clipboard_text"]
     assert "Arbitro: Joel Alarcon" in clip
     assert "Sede: Estadio IPD de Huancayo" in clip
@@ -491,85 +529,36 @@ def test_match_sheet_03_fouls_flashscore_sum_and_coherence():
 
 def test_match_sheet_03_fouls_fallback_sofascore():
     """
-    Test match 15362086 (Sport Huancayo vs Alianza Lima) without Flashscore period stats:
+    Synthetic match without Flashscore period stats:
     - Falls back to match_period_stats (Sofascore).
     - 1T + 2T fouls strictly equals total fouls for each team (9 and 18).
     """
-    db_path = "liga1.db"
-    if not os.path.exists(db_path):
-        pytest.skip("liga1.db not available in test environment")
-
-    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-    conn.row_factory = sqlite3.Row
-    data = build_match_sheet_03_datahub(conn, match_id=15362086)
+    conn = _create_sheet03_memory_db(with_sofascore_fouls=True)
+    data = build_match_sheet_03_datahub(conn, match_id=990001)
     conn.close()
 
     assert data["fouls_source"] == "sofascore"
-
-    halves = data["half_period_stats"]
-    assert len(halves) == 2
-    h1, h2 = halves[0], halves[1]
-
-    # Home: 5 + 4 = 9
-    assert h1["home_fouls"] == 5
-    assert h2["home_fouls"] == 4
-    assert h1["home_fouls"] + h2["home_fouls"] == 9
-
-    # Away: 6 + 12 = 18
-    assert h1["away_fouls"] == 6
-    assert h2["away_fouls"] == 12
-    assert h1["away_fouls"] + h2["away_fouls"] == 18
+    h1, h2 = data["half_period_stats"]
+    assert h1["home_fouls"] == 5 and h2["home_fouls"] == 4 and h1["home_fouls"] + h2["home_fouls"] == 9
+    assert h1["away_fouls"] == 6 and h2["away_fouls"] == 12 and h1["away_fouls"] + h2["away_fouls"] == 18
 
     fouls_metric = next(r for r in data["discipline_metrics"] if r["key"] == "fouls")
-    assert fouls_metric["home_val"] == 9
-    assert fouls_metric["away_val"] == 18
+    assert fouls_metric["home_val"] == 9 and fouls_metric["away_val"] == 18
     assert fouls_metric["source"] == "sofascore"
 
 
 def test_match_sheet_03_fouls_null_fallback_in_memory():
-    """
-    Test in-memory match where neither Flashscore nor Sofascore has fouls:
-    - fouls_source is None
-    - period home_fouls and away_fouls are None
-    - total fouls in discipline_metrics is None
-    - clipboard shows '-'
-    """
-    conn = sqlite3.connect(":memory:")
-    conn.row_factory = sqlite3.Row
-    c = conn.cursor()
-
-    # Create minimal tables
-    c.execute("CREATE TABLE matches (match_id INT, home_team_id INT, away_team_id INT, home_score INT, away_score INT, round INT, match_date TEXT, referee_id INT)")
-    c.execute("CREATE TABLE teams (team_id INT, name TEXT, short_name TEXT, logo_url TEXT, primary_color TEXT)")
-    c.execute("CREATE TABLE team_match_metrics (match_id INT, team_id INT, tournament TEXT)")
-    c.execute("CREATE TABLE flashscore_match_team_stats (match_id INT, team_id INT, period TEXT, xg REAL, xgot REAL, shots_total INT, fouls INT, yellow_cards INT, red_cards INT, corner_kicks INT, offsides INT, free_kicks INT, throw_ins INT, goal_kicks INT, duels_won INT, saves INT, goals_prevented REAL)")
-    c.execute("CREATE TABLE match_period_stats (match_id INT, team_id INT, period TEXT, goals INT, corner_kicks INT, fouls INT, yellow_cards INT, possession REAL)")
-    c.execute("CREATE TABLE player_match_stats (id INT, player_id INT, match_id INT, team_id INT, minutes_played INT, was_substitute INT, position TEXT, replaced_player_id INT, sofascore_rating REAL, goals INT, assists INT, expected_goals REAL, total_shots INT, shots_on_target INT, key_passes INT, accurate_passes INT, accurate_passes_pct REAL, tackles INT, interceptions INT, clearances INT, saves INT)")
-    c.execute("CREATE TABLE players (player_id INT, name TEXT, shirt_number INT)")
-    c.execute("CREATE TABLE player_passes (match_id INT, player_id INT, is_successful INT, x_end REAL, y_end REAL)")
-    c.execute("CREATE TABLE player_defensive_actions (match_id INT, player_id INT, action_type TEXT)")
-    c.execute("CREATE TABLE player_shots (shot_id INT, match_id INT, player_id INT, is_home INT, shot_type TEXT, situation TEXT)")
-    c.execute("CREATE TABLE player_shots_xg (shot_id INT, calculated_xg REAL)")
-    c.execute("CREATE TABLE match_goal_incidents (match_id INT, minute INT, period TEXT, team_id INT, player_name TEXT, incident_type TEXT, is_corner_origin INT)")
-    c.execute("CREATE TABLE referees (referee_id INT, name TEXT, country TEXT, total_games_sofa INT, total_yellows_sofa INT, total_reds_sofa INT)")
-
-    c.execute("INSERT INTO teams VALUES (10, 'Home FC', 'HFC', '', '#000000')")
-    c.execute("INSERT INTO teams VALUES (20, 'Away FC', 'AFC', '', '#FFFFFF')")
-    c.execute("INSERT INTO matches VALUES (1, 10, 20, 0, 0, 1, '2026-01-01', NULL)")
-
+    """In-memory match where neither Flashscore nor Sofascore has fouls returns None and '-'."""
+    conn = _create_sheet03_memory_db(with_sofascore_fouls=False)
     data = build_match_sheet_03_datahub(conn, match_id=1)
     conn.close()
 
     assert data["fouls_source"] is None
     for h in data["half_period_stats"]:
-        assert h["home_fouls"] is None
-        assert h["away_fouls"] is None
+        assert h["home_fouls"] is None and h["away_fouls"] is None
 
     fouls_metric = next(r for r in data["discipline_metrics"] if r["key"] == "fouls")
-    assert fouls_metric["home_val"] is None
-    assert fouls_metric["away_val"] is None
-
-    # Check clipboard contains '-' for fouls
+    assert fouls_metric["home_val"] is None and fouls_metric["away_val"] is None
     assert "       -    Faltas Cometidas                       -" in data["clipboard_text"]
     assert "       -    Faltas                                 -" in data["clipboard_text"]
 
@@ -617,9 +606,9 @@ def test_match_sheet_03_player_passes_formatting_never_hyphen_pct():
 def test_match_sheet_03_halves_xg_flashscore_label_and_width_alignment():
     """
     Verify halves block clipboard formatting:
-    - Label 'xG (Flashscore)' is present.
+    - Label 'xG (Flashscore)' is present on real Flashscore match 16280856.
     - Every row in the halves block is strictly 52 characters wide.
-    - Missing xG shows '-' without shifting columns.
+    - Synthetic match without Flashscore renders '-' without shifting columns.
     """
     db_path = "liga1.db"
     if not os.path.exists(db_path):
@@ -628,14 +617,15 @@ def test_match_sheet_03_halves_xg_flashscore_label_and_width_alignment():
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     data = build_match_sheet_03_datahub(conn, match_id=16280856)
-    data_missing = build_match_sheet_03_datahub(conn, match_id=15362086)
     conn.close()
 
-    # Check match 16280856
+    mem_conn = _create_sheet03_memory_db(with_sofascore_fouls=True)
+    data_missing = build_match_sheet_03_datahub(mem_conn, match_id=990001)
+    mem_conn.close()
+
     clip = data["clipboard_text"]
     assert "xG (Flashscore)" in clip
 
-    # Extract all lines in DESGLOSE POR PERIODOS
     in_halves = False
     for line in clip.split("\n"):
         if "DESGLOSE POR PERIODOS" in line:
@@ -644,54 +634,50 @@ def test_match_sheet_03_halves_xg_flashscore_label_and_width_alignment():
         if in_halves:
             if "CANALES DE ATAQUE" in line:
                 break
-            # Every line in the halves block must be exactly 52 characters
             assert len(line) == 52, f"Line '{line}' has length {len(line)} != 52"
 
-    # Check match 15362086 (no Flashscore period stats)
-    clip_missing = data_missing["clipboard_text"]
     expected_missing_xg_line = f"{'-':>8}    {'xG (Flashscore)':<28}    {'-':>8}"
-    assert expected_missing_xg_line in clip_missing
+    assert expected_missing_xg_line in data_missing["clipboard_text"]
 
 
 def test_match_sheet_03_http_endpoint_fouls_serialization():
     """
     Test GET /api/matches/{match_id}/sheet-03-datahub HTTP endpoint serialization:
-    - Match with Flashscore (16280856): returns HTTP 200, fouls_source='flashscore',
-      and half_period_stats contains integer home_fouls and away_fouls.
-    - Match without Flashscore (15362086): returns HTTP 200, fouls_source='sofascore',
-      and half_period_stats contains integer home_fouls and away_fouls.
+    - Match with Flashscore (16280856): returns HTTP 200, fouls_source='flashscore'.
+    - Synthetic match without Flashscore (990001 via get_db override): fouls_source='sofascore'.
     """
     db_path = "liga1.db"
     if not os.path.exists(db_path):
         pytest.skip("liga1.db not available in test environment")
 
-    # 1. Match with Flashscore
+    # 1. Real match with Flashscore
     resp1 = client.get("/api/matches/16280856/sheet-03-datahub")
     assert resp1.status_code == 200
     data1 = resp1.json()
     assert data1["fouls_source"] == "flashscore"
-    assert len(data1["half_period_stats"]) == 2
-    h1_1, h1_2 = data1["half_period_stats"][0], data1["half_period_stats"][1]
-    assert h1_1["home_fouls"] == 2
-    assert h1_1["away_fouls"] == 10
-    assert h1_1["fouls_source"] == "flashscore"
-    assert h1_2["home_fouls"] == 6
-    assert h1_2["away_fouls"] == 7
-    assert h1_2["fouls_source"] == "flashscore"
+    h1_1, h1_2 = data1["half_period_stats"]
+    assert h1_1["home_fouls"] == 2 and h1_1["away_fouls"] == 10 and h1_1["fouls_source"] == "flashscore"
+    assert h1_2["home_fouls"] == 6 and h1_2["away_fouls"] == 7 and h1_2["fouls_source"] == "flashscore"
 
-    # 2. Match without Flashscore (fallback to Sofascore)
-    resp2 = client.get("/api/matches/15362086/sheet-03-datahub")
+    # 2. Synthetic match without Flashscore (fallback to Sofascore)
+    mem_conn = _create_sheet03_memory_db(with_sofascore_fouls=True)
+
+    def _override_get_db():
+        yield mem_conn
+
+    app.dependency_overrides[get_db] = _override_get_db
+    try:
+        resp2 = client.get("/api/matches/990001/sheet-03-datahub")
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        mem_conn.close()
+
     assert resp2.status_code == 200
     data2 = resp2.json()
     assert data2["fouls_source"] == "sofascore"
-    assert len(data2["half_period_stats"]) == 2
-    h2_1, h2_2 = data2["half_period_stats"][0], data2["half_period_stats"][1]
-    assert h2_1["home_fouls"] == 5
-    assert h2_1["away_fouls"] == 6
-    assert h2_1["fouls_source"] == "sofascore"
-    assert h2_2["home_fouls"] == 4
-    assert h2_2["away_fouls"] == 12
-    assert h2_2["fouls_source"] == "sofascore"
+    h2_1, h2_2 = data2["half_period_stats"]
+    assert h2_1["home_fouls"] == 5 and h2_1["away_fouls"] == 6 and h2_1["fouls_source"] == "sofascore"
+    assert h2_2["home_fouls"] == 4 and h2_2["away_fouls"] == 12 and h2_2["fouls_source"] == "sofascore"
 
 
 def test_match_sheet_03_period_shots_serialization_and_52_chars():
