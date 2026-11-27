@@ -10,6 +10,7 @@ No dependency on `liga1.db`.
 
 import os
 import sqlite3
+import pytest
 from fastapi.testclient import TestClient
 
 from api.main import app
@@ -271,3 +272,115 @@ def test_http_contract_gk_season_stats_and_similar():
     finally:
         app.dependency_overrides.pop(get_db, None)
         conn.close()
+
+
+@pytest.mark.parametrize(
+    "player_id",
+    [846373, 789265, 978557, 176225],
+)
+def test_goalkeeper_profile_witness_gks(player_id: int):
+    client = TestClient(app)
+    resp = client.get(f"/api/players/{player_id}/goalkeeper-profile")
+    assert resp.status_code == 200
+    data = resp.json()
+
+    expected_sections = {
+        "meta",
+        "pillars",
+        "box_breakdown",
+        "club_minutes",
+        "shots_faced",
+        "exits_aerial",
+        "sweeper_actions",
+        "gk_cohort",
+    }
+    assert expected_sections.issubset(data.keys())
+    assert data["meta"]["player_id"] == player_id
+    assert data["meta"]["qualified_gk_count"] >= 26
+
+    # Pillars: all 4 scores strictly within 0..100
+    for pillar_key in ("shot_stopping", "command_aerial", "distribution", "sweeping"):
+        score = data["pillars"][pillar_key]["score"]
+        assert isinstance(score, int)
+        assert 0 <= score <= 100
+
+    # Club minutes: shares sum to ~100% and target GK is flagged
+    club_gks = data["club_minutes"]["goalkeepers"]
+    assert len(club_gks) >= 1
+    assert abs(sum(g["share_pct"] for g in club_gks) - 100.0) <= 0.5
+    assert sum(1 for g in club_gks if g["is_target"]) == 1
+
+    # Shots faced: strict zone/shot counts and real Flashscore xGOT / Goals Prevented populated
+    sf = data["shots_faced"]
+    summary = sf["summary"]
+    assert summary["xgot_faced"] is not None and summary["xgot_faced"] >= 0.0
+    assert summary["goals_prevented"] is not None
+    assert summary["xgot_faced_p90"] is not None and summary["xgot_faced_p90"] >= 0.0
+    assert summary["goals_prevented_p90"] is not None
+    assert summary["xgot_minutes"] > 0
+    assert summary["goals_vs_xg"] == round(summary["xg_faced"] - summary["goals_conceded"], 2)
+    assert len(sf["goal_mouth_zones"]) == 6
+    assert sum(z["shots"] for z in sf["goal_mouth_zones"]) == summary["total_sot"]
+    assert len(sf["shots"]) == summary["total_sot"]
+
+    # Sweeper actions: zero events inside 6-yard box (x <= 5.5 and 36.8 <= y <= 63.2)
+    for ev in data["sweeper_actions"]["events"]:
+        assert not (ev["x"] <= 5.5 and 36.8 <= ev["y"] <= 63.2)
+    sw_sum = data["sweeper_actions"]["summary"]
+    assert sw_sum["total_filtered"] == len(data["sweeper_actions"]["events"])
+    assert sw_sum["in_6yd"] + sw_sum["in_box_control"] + sw_sum["outside_box_sweeper"] == sw_sum["total_raw"]
+    assert 0.0 <= sw_sum["avg_action_x"] <= 100.0
+    assert sw_sum["avg_action_m"] == round(sw_sum["avg_action_x"] * 1.05, 1)
+
+    # GK cohort: at least 26 qualified GKs and exactly 1 target
+    cohort = data["gk_cohort"]
+    assert len(cohort) >= 26
+    assert sum(1 for g in cohort if g["is_target"]) == 1
+
+
+def test_goalkeeper_profile_outfield_returns_400():
+    client = TestClient(app)
+    resp = client.get("/api/players/585102/goalkeeper-profile")
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == "Player is not a goalkeeper"
+
+
+def test_goalkeeper_profile_not_found_returns_404():
+    client = TestClient(app)
+    resp = client.get("/api/players/999999999/goalkeeper-profile")
+    assert resp.status_code == 404
+
+
+@pytest.mark.parametrize(
+    "stat",
+    [
+        "save_pct",
+        "saves",
+        "goals_prevented_p90",
+        "goals_conceded_p90",
+        "clean_sheets_rate",
+        "high_claims",
+        "punches",
+        "runs_out",
+        "accurate_passes_percentage",
+        "accurate_long_balls_percentage",
+        "xt_pass_pos_p90",
+    ],
+)
+def test_gk_floor03_rankings_catalog_all_26_qualified(stat: str):
+    client = TestClient(app)
+    resp = client.get(
+        "/api/rankings/players",
+        params={"stat": stat, "position_group": "Goalkeeper", "min_minutes": 450, "limit": 500},
+    )
+    assert resp.status_code == 200
+    rows = resp.json()
+    assert len(rows) == 26
+    assert all(r["minutes_played"] >= 450 for r in rows)
+    vals = [r["value"] for r in rows]
+    if stat == "goals_conceded_p90":
+        assert vals == sorted(vals)
+    else:
+        assert vals == sorted(vals, reverse=True)
+
+

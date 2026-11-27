@@ -4,6 +4,11 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 
 from ..core.roles import get_cohort_role_group
+from ..core.tournaments import (
+    is_single_tournament,
+    resolve_latest_season_id,
+    resolve_min_minutes,
+)
 
 SIMILARITY_METRICS = [
     'goals_pct', 'assists_pct', 'key_passes_pct', 'successful_dribbles_pct',
@@ -41,18 +46,21 @@ def get_similar_players(
     db: sqlite3.Connection,
     player_id: int,
     limit: int = 10,
-    min_minutes: int = 450,
+    min_minutes: Optional[int] = None,
     same_role: bool = False,
     percentile_basis: str = "group",
+    tournament: str = "all",
 ) -> Optional[List[Dict[str, Any]]]:
     """
     Find players with the most similar percentile performance profiles (Similarity v2 / M3b).
-    - Outfield players: uniform 100 - RMSE across 15 metrics (SIMILARITY_METRICS), unlocked
-      cross-position_group role filtering when same_role=True and tactical cohort qualifies,
-      and homogeneous percentile basis alignment.
-    - Goalkeepers: uniform 100 - RMSE across 10 GK-specific metrics (GK_SIMILARITY_METRICS)
-      evaluated homogeneously on player_season_percentiles (position_group='Goalkeeper').
+    Supports `tournament` ('all', 'Apertura', 'Clausura').
     """
+    effective_min = resolve_min_minutes(tournament, min_minutes)
+    single_t = is_single_tournament(tournament)
+    season_id = resolve_latest_season_id(db) if single_t else None
+    if single_t and season_id is None:
+        return []
+
     target_meta = db.execute(
         """
         SELECT p.player_id, p.position_group, prg.role_group
@@ -81,24 +89,46 @@ def get_similar_players(
         use_role_filter = bool(same_role and target_cohort_role)
         use_role_basis = (percentile_basis == "role") and (target_cohort_role is not None)
 
+    if single_t:
+        stats_table = "player_tournament_stats"
+        pct_table = "player_tournament_percentiles"
+        role_pct_table = "player_tournament_role_percentiles"
+        pct_on = "AND psp.season_id = ? AND psp.tournament = ?"
+        role_on = "AND psrp.season_id = ? AND psrp.tournament = ?"
+        stats_on = "AND pss.season_id = ? AND pss.tournament = ?"
+    else:
+        stats_table = "player_season_stats"
+        pct_table = "player_season_percentiles"
+        role_pct_table = "player_season_role_percentiles"
+        pct_on = ""
+        role_on = ""
+        stats_on = ""
+
     if use_role_basis:
         metric_cols = ", ".join(f"COALESCE(psrp.{m}, psp.{m}) AS {m}" for m in active_metrics)
-        role_join = "LEFT JOIN player_season_role_percentiles psrp ON p.player_id = psrp.player_id"
-        cand_psp_join = "LEFT JOIN player_season_percentiles psp ON p.player_id = psp.player_id"
+        role_join = f"LEFT JOIN {role_pct_table} psrp ON p.player_id = psrp.player_id {role_on}"
+        cand_psp_join = f"LEFT JOIN {pct_table} psp ON p.player_id = psp.player_id {pct_on}"
     else:
         metric_cols = ", ".join(f"psp.{m} AS {m}" for m in active_metrics)
         role_join = ""
-        cand_psp_join = "JOIN player_season_percentiles psp ON p.player_id = psp.player_id"
+        cand_psp_join = f"JOIN {pct_table} psp ON p.player_id = psp.player_id {pct_on}"
+
+    target_params: List[Any] = []
+    if single_t:
+        if use_role_basis:
+            target_params.extend([season_id, tournament])
+        target_params.extend([season_id, tournament])
+    target_params.append(player_id)
 
     target_row = db.execute(
         f"""
         SELECT {metric_cols}
         FROM players p
         {role_join}
-        LEFT JOIN player_season_percentiles psp ON p.player_id = psp.player_id
+        LEFT JOIN {pct_table} psp ON p.player_id = psp.player_id {pct_on}
         WHERE p.player_id = ?
         """,
-        (player_id,),
+        tuple(target_params),
     ).fetchone()
     if not target_row:
         return []
@@ -109,12 +139,21 @@ def get_similar_players(
 
     u = np.array([target.get(m) or 0.0 for m in active_metrics], dtype=float)
 
+    cand_join_params: List[Any] = []
+    if single_t:
+        cand_join_params.extend([season_id, tournament])
+        if use_role_basis:
+            cand_join_params.extend([season_id, tournament])
+        cand_join_params.extend([season_id, tournament])
+
     if use_role_filter:
         cand_where = ["prg.role_group = ?", "pss.minutes_played >= ?", "p.player_id != ?"]
-        cand_params: List[Any] = [target_cohort_role, min_minutes, player_id]
+        cand_where_params: List[Any] = [target_cohort_role, effective_min, player_id]
     else:
         cand_where = ["p.position_group = ?", "pss.minutes_played >= ?", "p.player_id != ?"]
-        cand_params = [pos_group, min_minutes, player_id]
+        cand_where_params = [pos_group, effective_min, player_id]
+
+    team_join_expr = "COALESCE(pss.team_id, p.team_id)" if single_t else "p.team_id"
 
     cand_query = f"""
         SELECT
@@ -124,14 +163,14 @@ def get_similar_players(
             prg.role_group,
             {metric_cols}
         FROM players p
-        JOIN player_season_stats pss ON p.player_id = pss.player_id
+        JOIN {stats_table} pss ON p.player_id = pss.player_id {stats_on}
         {role_join}
         {cand_psp_join}
         LEFT JOIN player_role_groups prg ON p.player_id = prg.player_id
-        LEFT JOIN teams t ON p.team_id = t.team_id
+        LEFT JOIN teams t ON {team_join_expr} = t.team_id
         WHERE {' AND '.join(cand_where)}
     """
-    candidates = db.execute(cand_query, tuple(cand_params)).fetchall()
+    candidates = db.execute(cand_query, tuple(cand_join_params + cand_where_params)).fetchall()
 
     today = date.today()
     results: List[Dict[str, Any]] = []

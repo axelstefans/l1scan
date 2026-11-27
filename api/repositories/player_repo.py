@@ -4,6 +4,13 @@ import pandas as pd
 import joblib
 from scraper.sources.xt_model import MODEL_VERSION, compute_p90, coord_to_cell, is_corner_g1
 from ..core.roles import get_cohort_role_group
+from ..core.tournaments import (
+    TOURNAMENT_MIN_MINUTES,
+    build_empty_tournament_season_stats,
+    is_single_tournament,
+    resolve_latest_season_id,
+    synthesize_tournament_heatmap,
+)
 from .similarity_repo import SIMILARITY_METRICS, get_similar_players
 
 # Cargar el modelo xG globalmente al iniciar el repositorio
@@ -14,7 +21,11 @@ except Exception as e:
     print(f"Advertencia: No se pudo cargar el modelo xG. Error: {e}")
     xg_model = None
 
-def get_player_profile(db: sqlite3.Connection, player_id: int) -> Optional[Dict[str, Any]]:
+def get_player_profile(
+    db: sqlite3.Connection,
+    player_id: int,
+    tournament: str = "all",
+) -> Optional[Dict[str, Any]]:
     """Fetch base player profile including team and market value."""
     query = """
         SELECT
@@ -55,6 +66,23 @@ def get_player_profile(db: sqlite3.Connection, player_id: int) -> Optional[Dict[
         "market_value_str": data["market_value_str"]
     }
 
+    if is_single_tournament(tournament):
+        season_id = resolve_latest_season_id(db)
+        if season_id is not None:
+            t_team = db.execute(
+                """
+                SELECT t.team_id, t.name as team_name, t.short_name as team_short_name,
+                       t.logo_url as team_logo_url, t.primary_color as team_primary_color
+                FROM player_tournament_stats pts
+                JOIN teams t ON t.team_id = pts.team_id
+                WHERE pts.player_id = ? AND pts.season_id = ? AND pts.tournament = ?
+                LIMIT 1
+                """,
+                (player_id, season_id, tournament),
+            ).fetchone()
+            if t_team:
+                data.update(dict(t_team))
+
     if data["team_id"]:
         profile["team"] = {
             "team_id": data["team_id"],
@@ -86,93 +114,88 @@ def search_players(db: sqlite3.Connection, query: str) -> List[Dict[str, Any]]:
     rows = db.execute(sql, (f"%{query}%",)).fetchall()
     return [dict(row) for row in rows]
 
+_XT_SELECT_COLS = """
+    psx.xt_pass_pos, psx.xt_pass_net, psx.xt_pass_loss_origin,
+    psx.xt_carry_pos, psx.xt_carry_net, psx.xt_total_pos, psx.xt_total_net,
+    psx.xt_total_pos_p90, psx.xt_pass_pos_p90, psx.xt_carry_pos_p90, psx.xt_total_net_p90,
+    psx.prog_xt_passes, psx.prog_xt_carries
+"""
+
+_PCT_COLS = (
+    "goals_pct", "assists_pct", "key_passes_pct", "successful_dribbles_pct",
+    "tackles_pct", "interceptions_pct", "rating_pct", "minutes_played_pct",
+    "accurate_passes_percentage_pct", "ground_duels_won_percentage_pct",
+    "saves_pct", "clean_sheets_pct", "expected_goals_pct",
+    "accurate_final_third_passes_pct", "clearances_pct", "shots_on_target_pct",
+    "aerial_duels_won_pct", "xt_total_pos_pct", "xt_pass_pos_pct", "xt_carry_pos_pct",
+    "save_pct_pct", "goals_conceded_p90_pct", "high_claims_pct",
+    "successful_runs_out_pct", "punches_pct", "accurate_long_balls_percentage_pct",
+)
+
+
 def get_player_season_stats(
     db: sqlite3.Connection,
     player_id: int,
-    percentile_basis: str = "group"
+    percentile_basis: str = "group",
+    tournament: str = "all",
 ) -> Optional[Dict[str, Any]]:
     """
-    Fetch aggregate season stats for a player with percentile rankings.
-    - percentile_basis="group": percentiles evaluated against position_group (from player_season_percentiles).
-    - percentile_basis="role": percentiles evaluated against tactical role_group (from player_season_role_percentiles).
+    Fetch aggregate season or tournament stats for a player with percentile rankings.
+    - tournament="all": reads `player_season_*` (100% preserved default).
+    - tournament in ('Apertura', 'Clausura'): reads `player_tournament_*` with strict NULL semantics.
     """
-    profile = get_player_profile(db, player_id)
+    profile = get_player_profile(db, player_id, tournament=tournament)
     if not profile:
         return None
 
     pos_group = profile.get("position_group")
     cohort_role = profile.get("cohort_role_group")
+    single_t = is_single_tournament(tournament)
+    season_id = resolve_latest_season_id(db) if single_t else None
+
+    if single_t:
+        stats_tbl, xt_tbl = "player_tournament_stats", "player_tournament_xt"
+        pct_tbl, rpct_tbl = "player_tournament_percentiles", "player_tournament_role_percentiles"
+        xt_on = "ON pss.player_id = psx.player_id AND psx.season_id = pss.season_id AND psx.tournament = pss.tournament"
+        rpct_on = "ON pss.player_id = psrp.player_id AND psrp.season_id = pss.season_id AND psrp.tournament = pss.tournament"
+        pct_on = "ON pss.player_id = psp.player_id AND psp.season_id = pss.season_id AND psp.tournament = pss.tournament"
+        where_sql, q_params = "WHERE pss.player_id = ? AND pss.season_id = ? AND pss.tournament = ?", (player_id, season_id, tournament)
+    else:
+        stats_tbl, xt_tbl = "player_season_stats", "player_season_xt"
+        pct_tbl, rpct_tbl = "player_season_percentiles", "player_season_role_percentiles"
+        xt_on = "ON pss.player_id = psx.player_id AND psx.season_id = (SELECT MAX(season_id) FROM matches)"
+        rpct_on, pct_on = "ON pss.player_id = psrp.player_id", "ON pss.player_id = psp.player_id"
+        where_sql, q_params = "WHERE pss.player_id = ?", (player_id,)
 
     if percentile_basis == "role":
-        query = """
-            SELECT 
-                pss.*,
-                psrp.role_group as psrp_role_group,
-                psrp.cohort_size as psrp_cohort_size,
-                psx.xt_pass_pos, psx.xt_pass_net, psx.xt_pass_loss_origin,
-                psx.xt_carry_pos, psx.xt_carry_net, psx.xt_total_pos, psx.xt_total_net,
-                psx.xt_total_pos_p90, psx.xt_pass_pos_p90, psx.xt_carry_pos_p90, psx.xt_total_net_p90,
-                psx.prog_xt_passes, psx.prog_xt_carries,
-                COALESCE(psrp.goals_pct, psp.goals_pct) as goals_pct,
-                COALESCE(psrp.assists_pct, psp.assists_pct) as assists_pct,
-                COALESCE(psrp.key_passes_pct, psp.key_passes_pct) as key_passes_pct,
-                COALESCE(psrp.successful_dribbles_pct, psp.successful_dribbles_pct) as successful_dribbles_pct,
-                COALESCE(psrp.tackles_pct, psp.tackles_pct) as tackles_pct,
-                COALESCE(psrp.interceptions_pct, psp.interceptions_pct) as interceptions_pct,
-                COALESCE(psrp.rating_pct, psp.rating_pct) as rating_pct,
-                COALESCE(psrp.minutes_played_pct, psp.minutes_played_pct) as minutes_played_pct,
-                COALESCE(psrp.accurate_passes_percentage_pct, psp.accurate_passes_percentage_pct) as accurate_passes_percentage_pct,
-                COALESCE(psrp.ground_duels_won_percentage_pct, psp.ground_duels_won_percentage_pct) as ground_duels_won_percentage_pct,
-                COALESCE(psrp.saves_pct, psp.saves_pct) as saves_pct,
-                COALESCE(psrp.clean_sheets_pct, psp.clean_sheets_pct) as clean_sheets_pct,
-                COALESCE(psrp.expected_goals_pct, psp.expected_goals_pct) as expected_goals_pct,
-                COALESCE(psrp.accurate_final_third_passes_pct, psp.accurate_final_third_passes_pct) as accurate_final_third_passes_pct,
-                COALESCE(psrp.clearances_pct, psp.clearances_pct) as clearances_pct,
-                COALESCE(psrp.shots_on_target_pct, psp.shots_on_target_pct) as shots_on_target_pct,
-                COALESCE(psrp.aerial_duels_won_pct, psp.aerial_duels_won_pct) as aerial_duels_won_pct,
-                COALESCE(psrp.xt_total_pos_pct, psp.xt_total_pos_pct) as xt_total_pos_pct,
-                COALESCE(psrp.xt_pass_pos_pct, psp.xt_pass_pos_pct) as xt_pass_pos_pct,
-                COALESCE(psrp.xt_carry_pos_pct, psp.xt_carry_pos_pct) as xt_carry_pos_pct,
-                COALESCE(psrp.save_pct_pct, psp.save_pct_pct) as save_pct_pct,
-                COALESCE(psrp.goals_conceded_p90_pct, psp.goals_conceded_p90_pct) as goals_conceded_p90_pct,
-                COALESCE(psrp.high_claims_pct, psp.high_claims_pct) as high_claims_pct,
-                COALESCE(psrp.successful_runs_out_pct, psp.successful_runs_out_pct) as successful_runs_out_pct,
-                COALESCE(psrp.punches_pct, psp.punches_pct) as punches_pct,
-                COALESCE(psrp.accurate_long_balls_percentage_pct, psp.accurate_long_balls_percentage_pct) as accurate_long_balls_percentage_pct
-            FROM player_season_stats pss
-            LEFT JOIN player_season_xt psx
-                   ON pss.player_id = psx.player_id
-                  AND psx.season_id = (SELECT MAX(season_id) FROM matches)
-            LEFT JOIN player_season_role_percentiles psrp ON pss.player_id = psrp.player_id
-            LEFT JOIN player_season_percentiles psp ON pss.player_id = psp.player_id
-            WHERE pss.player_id = ?
-        """
+        pct_select = ", ".join(f"COALESCE(psrp.{c}, psp.{c}) AS {c}" for c in _PCT_COLS)
+        extra_select = "psrp.role_group AS psrp_role_group, psrp.cohort_size AS psrp_cohort_size,"
+        rpct_join = f"LEFT JOIN {rpct_tbl} psrp {rpct_on}"
     else:
-        query = """
-            SELECT 
-                pss.*,
-                psx.xt_pass_pos, psx.xt_pass_net, psx.xt_pass_loss_origin,
-                psx.xt_carry_pos, psx.xt_carry_net, psx.xt_total_pos, psx.xt_total_net,
-                psx.xt_total_pos_p90, psx.xt_pass_pos_p90, psx.xt_carry_pos_p90, psx.xt_total_net_p90,
-                psx.prog_xt_passes, psx.prog_xt_carries,
-                psp.goals_pct, psp.assists_pct, psp.key_passes_pct, psp.successful_dribbles_pct,
-                psp.tackles_pct, psp.interceptions_pct, psp.rating_pct, psp.minutes_played_pct,
-                psp.accurate_passes_percentage_pct, psp.ground_duels_won_percentage_pct,
-                psp.saves_pct, psp.clean_sheets_pct,
-                psp.expected_goals_pct, psp.accurate_final_third_passes_pct, psp.clearances_pct,
-                psp.shots_on_target_pct, psp.aerial_duels_won_pct,
-                psp.xt_total_pos_pct, psp.xt_pass_pos_pct, psp.xt_carry_pos_pct,
-                psp.save_pct_pct, psp.goals_conceded_p90_pct, psp.high_claims_pct,
-                psp.successful_runs_out_pct, psp.punches_pct, psp.accurate_long_balls_percentage_pct
-            FROM player_season_stats pss
-            LEFT JOIN player_season_xt psx
-                   ON pss.player_id = psx.player_id
-                  AND psx.season_id = (SELECT MAX(season_id) FROM matches)
-            LEFT JOIN player_season_percentiles psp ON pss.player_id = psp.player_id
-            WHERE pss.player_id = ?
-        """
-    row = db.execute(query, (player_id,)).fetchone()
+        pct_select = ", ".join(f"psp.{c}" for c in _PCT_COLS)
+        extra_select, rpct_join = "", ""
+
+    query = f"""
+        SELECT pss.*, {extra_select} {_XT_SELECT_COLS}, {pct_select}
+        FROM {stats_tbl} pss
+        LEFT JOIN {xt_tbl} psx {xt_on}
+        {rpct_join}
+        LEFT JOIN {pct_tbl} psp {pct_on}
+        {where_sql}
+    """
+    row = db.execute(query, q_params).fetchone() if (not single_t or season_id is not None) else None
     if not row:
+        if single_t:
+            min_t = TOURNAMENT_MIN_MINUTES.get(tournament, 450)
+            c_size = None
+            if season_id is not None and pos_group:
+                cnt_r = db.execute(
+                    "SELECT COUNT(*) FROM player_tournament_stats pts JOIN players p ON pts.player_id = p.player_id "
+                    "WHERE p.position_group = ? AND pts.season_id = ? AND pts.tournament = ? AND pts.minutes_played >= ?",
+                    (pos_group, season_id, tournament, min_t),
+                ).fetchone()
+                c_size = cnt_r[0] if cnt_r else None
+            return build_empty_tournament_season_stats(player_id, cohort_role, c_size)
         return None
     res = dict(row)
 
@@ -186,10 +209,18 @@ def get_player_season_stats(
             cohort_size = res.get("psrp_cohort_size")
     else:
         used_cohort = pos_group
-        count_q = db.execute(
-            "SELECT COUNT(*) FROM player_season_stats pss JOIN players p ON pss.player_id = p.player_id WHERE p.position_group = ? AND pss.minutes_played >= 450",
-            (pos_group,)
-        ).fetchone()
+        if single_t:
+            min_t = TOURNAMENT_MIN_MINUTES.get(tournament, 450)
+            count_q = db.execute(
+                "SELECT COUNT(*) FROM player_tournament_stats pts JOIN players p ON pts.player_id = p.player_id "
+                "WHERE p.position_group = ? AND pts.season_id = ? AND pts.tournament = ? AND pts.minutes_played >= ?",
+                (pos_group, season_id, tournament, min_t),
+            ).fetchone()
+        else:
+            count_q = db.execute(
+                "SELECT COUNT(*) FROM player_season_stats pss JOIN players p ON pss.player_id = p.player_id WHERE p.position_group = ? AND pss.minutes_played >= 450",
+                (pos_group,)
+            ).fetchone()
         cohort_size = count_q[0] if count_q else None
 
     # Fetch low confidence metrics for the cohort used
@@ -243,9 +274,18 @@ def get_player_season_stats(
 
     return res
 
-def get_player_match_stats(db: sqlite3.Connection, player_id: int) -> List[Dict[str, Any]]:
+def get_player_match_stats(
+    db: sqlite3.Connection,
+    player_id: int,
+    tournament: str = "all",
+) -> List[Dict[str, Any]]:
     """Fetch match-by-match stats for a player, including match details, opponent and W/D/L result."""
-    query = """
+    t_filter = (
+        " AND pms.match_id IN (SELECT DISTINCT match_id FROM team_match_metrics WHERE tournament = ?)"
+        if is_single_tournament(tournament)
+        else ""
+    )
+    query = f"""
         SELECT
             pms.match_id,
             m.match_date,
@@ -273,11 +313,11 @@ def get_player_match_stats(db: sqlite3.Connection, player_id: int) -> List[Dict[
         JOIN matches m ON pms.match_id = m.match_id
         JOIN teams home_t ON m.home_team_id = home_t.team_id
         JOIN teams away_t ON m.away_team_id = away_t.team_id
-        WHERE pms.player_id = ?
+        WHERE pms.player_id = ?{t_filter}
         ORDER BY m.match_date DESC
     """
-
-    rows = db.execute(query, (player_id,)).fetchall()
+    params = (player_id, tournament) if is_single_tournament(tournament) else (player_id,)
+    rows = db.execute(query, params).fetchall()
 
     results = []
     for row in rows:
@@ -317,16 +357,19 @@ def get_player_match_stats(db: sqlite3.Connection, player_id: int) -> List[Dict[
 
     return results
 
-def get_player_shotmap(db: sqlite3.Connection, player_id: int, season_id: Optional[int] = None) -> List[Dict[str, Any]]:
+def get_player_shotmap(
+    db: sqlite3.Connection,
+    player_id: int,
+    season_id: Optional[int] = None,
+    tournament: str = "all",
+) -> List[Dict[str, Any]]:
     """Fetch all shots for a player reading precalculated xG from player_shots_xg (with pipeline fallback)."""
     
     if season_id is None:
-        # Default to the player's most recent season in the shots table
         row = db.execute("SELECT MAX(season_id) as max_season FROM player_shots WHERE player_id = ?", (player_id,)).fetchone()
         if row and row['max_season']:
             season_id = row['max_season']
 
-    # 1. Obtenemos los tiros con su xG unificado desde player_shots_xg (excluyendo penales en el mapa de juego abierto)
     query = """
         SELECT
             ps.shot_id,
@@ -348,11 +391,14 @@ def get_player_shotmap(db: sqlite3.Connection, player_id: int, season_id: Option
         LEFT JOIN player_shots_xg psx ON ps.shot_id = psx.shot_id
         WHERE ps.player_id = ? AND ps.situation != 'penalty'
     """
-    params = [player_id]
+    params: List[Any] = [player_id]
 
     if season_id:
         query += " AND ps.season_id = ?"
         params.append(season_id)
+    if is_single_tournament(tournament):
+        query += " AND ps.match_id IN (SELECT DISTINCT match_id FROM team_match_metrics WHERE tournament = ?)"
+        params.append(tournament)
 
     query += " ORDER BY ps.shot_id DESC"
 
@@ -387,11 +433,15 @@ def get_player_shotmap(db: sqlite3.Connection, player_id: int, season_id: Option
     df['calculated_xg'] = df['calculated_xg'].astype(float).round(3)
     return df.to_dict(orient='records')
 
-def get_player_passes(db: sqlite3.Connection, player_id: int, match_id: Optional[int] = None) -> List[Dict[str, Any]]:
+def get_player_passes(
+    db: sqlite3.Connection,
+    player_id: int,
+    match_id: Optional[int] = None,
+    tournament: str = "all",
+) -> List[Dict[str, Any]]:
     """Fetch passes for a specific player."""
     season_id = None
     if match_id is None:
-        # Default to the player's most recent season in the passes table
         row = db.execute(
             "SELECT MAX(m.season_id) as max_season "
             "FROM matches m "
@@ -411,7 +461,7 @@ def get_player_passes(db: sqlite3.Connection, player_id: int, match_id: Optional
         query += " JOIN matches m ON pp.match_id = m.match_id"
 
     query += " WHERE pp.player_id = ?"
-    params = [player_id]
+    params: List[Any] = [player_id]
 
     if match_id is not None:
         query += " AND pp.match_id = ?"
@@ -420,6 +470,10 @@ def get_player_passes(db: sqlite3.Connection, player_id: int, match_id: Optional
     if season_id is not None:
         query += " AND m.season_id = ?"
         params.append(season_id)
+
+    if is_single_tournament(tournament):
+        query += " AND pp.match_id IN (SELECT DISTINCT match_id FROM team_match_metrics WHERE tournament = ?)"
+        params.append(tournament)
 
     query += " ORDER BY pp.id ASC"
 
@@ -434,11 +488,15 @@ def get_player_passes(db: sqlite3.Connection, player_id: int, match_id: Optional
         
     return results
 
-def get_player_defending_stats(db: sqlite3.Connection, player_id: int, season_id: Optional[int] = None) -> Dict[str, Any]:
+def get_player_defending_stats(
+    db: sqlite3.Connection,
+    player_id: int,
+    season_id: Optional[int] = None,
+    tournament: str = "all",
+) -> Dict[str, Any]:
     """Fetch defensive actions and dribbles for a specific player."""
     
     if season_id is None:
-        # Default to the player's most recent season with defending data
         row = db.execute("""
             SELECT MAX(m.season_id) as max_season
             FROM matches m
@@ -453,15 +511,19 @@ def get_player_defending_stats(db: sqlite3.Connection, player_id: int, season_id
             season_id = row['max_season']
         else:
             season_id = db.execute("SELECT MAX(season_id) FROM matches").fetchone()[0]
-        
+
+    single_t = is_single_tournament(tournament)
+    t_clause = " AND m.match_id IN (SELECT DISTINCT match_id FROM team_match_metrics WHERE tournament = ?)" if single_t else ""
+    q_params = (player_id, season_id, tournament) if single_t else (player_id, season_id)
+
     # 1. Fetch defensive actions
-    def_query = """
+    def_query = f"""
         SELECT a.id, a.match_id, a.player_id, a.x, a.y, a.action_type, a.end_x, a.end_y, a.is_home, a.created_at
         FROM player_defensive_actions a
         JOIN matches m ON a.match_id = m.match_id
-        WHERE a.player_id = ? AND m.season_id = ?
+        WHERE a.player_id = ? AND m.season_id = ?{t_clause}
     """
-    def_rows = db.execute(def_query, (player_id, season_id)).fetchall()
+    def_rows = db.execute(def_query, q_params).fetchall()
     
     defensive_actions = []
     for row in def_rows:
@@ -470,13 +532,13 @@ def get_player_defending_stats(db: sqlite3.Connection, player_id: int, season_id
         defensive_actions.append(d)
     
     # 2. Fetch dribbles
-    dribbles_query = """
+    dribbles_query = f"""
         SELECT d.id, d.match_id, d.player_id, d.x, d.y, d.is_successful, d.created_at
         FROM player_dribbles d
         JOIN matches m ON d.match_id = m.match_id
-        WHERE d.player_id = ? AND m.season_id = ?
+        WHERE d.player_id = ? AND m.season_id = ?{t_clause}
     """
-    dribbles_rows = db.execute(dribbles_query, (player_id, season_id)).fetchall()
+    dribbles_rows = db.execute(dribbles_query, q_params).fetchall()
     
     dribbles = []
     for row in dribbles_rows:
@@ -485,13 +547,13 @@ def get_player_defending_stats(db: sqlite3.Connection, player_id: int, season_id
         dribbles.append(d)
         
     # 3. Fetch ball carries
-    bc_query = """
+    bc_query = f"""
         SELECT bc.id, bc.match_id, bc.player_id, bc.x_start, bc.y_start, bc.x_end, bc.y_end, bc.is_home, bc.created_at
         FROM player_ball_carries bc
         JOIN matches m ON bc.match_id = m.match_id
-        WHERE bc.player_id = ? AND m.season_id = ?
+        WHERE bc.player_id = ? AND m.season_id = ?{t_clause}
     """
-    bc_rows = db.execute(bc_query, (player_id, season_id)).fetchall()
+    bc_rows = db.execute(bc_query, q_params).fetchall()
     
     ball_carries = []
     for row in bc_rows:
@@ -505,7 +567,14 @@ def get_player_defending_stats(db: sqlite3.Connection, player_id: int, season_id
         "ball_carries": ball_carries
     }
 
-def get_player_heatmap(db: sqlite3.Connection, player_id: int) -> List[Dict[str, Any]]:
+def get_player_heatmap(
+    db: sqlite3.Connection,
+    player_id: int,
+    tournament: str = "all",
+) -> List[Dict[str, Any]]:
+    if is_single_tournament(tournament):
+        return synthesize_tournament_heatmap(db, player_id, None, tournament)
+
     import json
     row = db.execute(
         "SELECT heatmap_json FROM player_heatmaps WHERE player_id = ? ORDER BY season_id DESC LIMIT 1",
@@ -524,6 +593,7 @@ def get_player_xt_zones(
     db: sqlite3.Connection,
     player_id: int,
     match_id: Optional[int] = None,
+    tournament: str = "all",
 ) -> Optional[Dict[str, Any]]:
     """
     Fetch precalculated Markovian xT grid and aggregate origin-cell xT breakdown
@@ -587,6 +657,9 @@ def get_player_xt_zones(
     if match_id is not None:
         scope_sql += " AND m.match_id = ?"
         scope_params.append(match_id)
+    if is_single_tournament(tournament):
+        scope_sql += " AND m.match_id IN (SELECT DISTINCT match_id FROM team_match_metrics WHERE season_id = ? AND tournament = ?)"
+        scope_params.extend([season_id, tournament])
 
     mins_row = db.execute(
         f"""

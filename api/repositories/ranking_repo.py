@@ -2,6 +2,13 @@ import sqlite3
 from typing import List, Dict, Any, Optional
 from datetime import datetime, date
 
+from ..core.tournaments import (
+    build_gk_xgot_cte,
+    is_single_tournament,
+    resolve_latest_season_id,
+    resolve_min_minutes,
+)
+
 # Metrics that are counting / volume stats and should be normalized Per 90:
 # Formula: ROUND((CAST(COALESCE(stat_col, 0) AS FLOAT) / pss.minutes_played) * 90.0, 2)
 VOLUME_STATS = {
@@ -27,6 +34,10 @@ VOLUME_STATS = {
     "tackles": "pss.tackles",
     "saves": "pss.saves",
     "clean_sheets": "pss.clean_sheets",
+    "high_claims": "pss.high_claims",
+    "punches": "pss.punches",
+    "runs_out": "pss.runs_out",
+    "successful_runs_out": "pss.successful_runs_out",
     
     # --- MÉTRICAS ADICIONALES ---
     "big_chances_missed": "pss.big_chances_missed",
@@ -83,6 +94,49 @@ DIRECT_STATS = {
     "xt_pass_pos_p90": "ROUND(psx.xt_pass_pos_p90, 3)",
     "xt_carry_pos_p90": "ROUND(psx.xt_carry_pos_p90, 3)",
     "xt_total_net_p90": "ROUND(psx.xt_total_net_p90, 3)",
+    "save_pct": (
+        "ROUND(CASE WHEN (COALESCE(pss.saves, 0) + COALESCE(pss.goals_conceded_inside_box, 0) "
+        "+ COALESCE(pss.goals_conceded_outside_box, 0)) > 0 "
+        "THEN (CAST(COALESCE(pss.saves, 0) AS FLOAT) / (COALESCE(pss.saves, 0) "
+        "+ COALESCE(pss.goals_conceded_inside_box, 0) + COALESCE(pss.goals_conceded_outside_box, 0))) * 100.0 "
+        "ELSE NULL END, 1)"
+    ),
+    "goals_conceded_p90": (
+        "ROUND(CASE WHEN pss.minutes_played > 0 "
+        "THEN (CAST(COALESCE(pss.goals_conceded_inside_box, 0) + COALESCE(pss.goals_conceded_outside_box, 0) AS FLOAT) "
+        "/ pss.minutes_played) * 90.0 ELSE NULL END, 2)"
+    ),
+    "clean_sheets_rate": (
+        "ROUND(CASE WHEN COALESCE(pss.appearances, 0) > 0 "
+        "THEN (CAST(COALESCE(pss.clean_sheets, 0) AS FLOAT) / pss.appearances) * 100.0 "
+        "ELSE NULL END, 1)"
+    ),
+    "goals_prevented_p90": (
+        "ROUND(CASE WHEN COALESCE(gxa.xgot_minutes, 0) > 0 AND gxa.goals_prevented IS NOT NULL "
+        "THEN (gxa.goals_prevented / CAST(gxa.xgot_minutes AS FLOAT)) * 90.0 "
+        "ELSE NULL END, 2)"
+    ),
+    "xgot_faced_p90": (
+        "ROUND(CASE WHEN COALESCE(gxa.xgot_minutes, 0) > 0 AND gxa.xgot_faced IS NOT NULL "
+        "THEN (gxa.xgot_faced / CAST(gxa.xgot_minutes AS FLOAT)) * 90.0 "
+        "ELSE NULL END, 2)"
+    ),
+}
+
+GK_XGOT_RANKING_STATS = {"goals_prevented_p90", "xgot_faced_p90"}
+
+# Inverted metrics where lower values rank better
+INVERTED_RANKING_STATS = {"goals_conceded_p90"}
+
+TOURNAMENT_SAMPLE_FILTERS = {
+    "accurate_passes_percentage": "pss.accurate_passes >= 50",
+    "ground_duels_won_percentage": "pss.ground_duels_won >= 10",
+    "aerial_duels_won_percentage": "pss.aerial_duels_won >= 5",
+    "successful_dribbles_percentage": "pss.successful_dribbles >= 5",
+    "total_duels_won_percentage": "pss.total_duels_won >= 15",
+    "accurate_crosses_percentage": "pss.accurate_crosses >= 5",
+    "accurate_long_balls_percentage": "pss.accurate_long_balls >= 8",
+    "goal_conversion_percentage": "pss.total_shots >= 8",
 }
 
 # Strict whitelist of allowed fields to sort by to prevent SQL injection
@@ -97,26 +151,44 @@ def get_player_rankings(
     stat: str,
     limit: int = 10,
     position_group: Optional[str] = None,
-    min_minutes: int = 450,
+    min_minutes: Optional[int] = None,
     role_group: Optional[str] = None,
+    tournament: str = "all",
 ) -> List[Dict[str, Any]]:
     """
     Fetch top players for a specific stat.
-    - Applies minimum minutes threshold (default 450) to exclude insignificant sample sizes.
-    - Normalizes volume/counting stats to Per 90 (P90) rounded to 2 decimal places.
-    - Applies minimum sample size thresholds to percentage stats (e.g. passes >= 100).
-    - Safely supports optional position_group filtering.
+    Supports `tournament` ('all', 'Apertura', 'Clausura') with proportional minute
+    thresholds (450 / 232 / 218) when `min_minutes` is omitted.
     """
     if stat not in ALLOWED_RANKING_STATS:
         raise ValueError(f"Stat '{stat}' is not allowed for ranking.")
 
+    single_t = is_single_tournament(tournament)
+    effective_min = resolve_min_minutes(tournament, min_minutes)
+    uses_gk_xgot = stat in GK_XGOT_RANKING_STATS
+    season_id = resolve_latest_season_id(db) if (single_t or uses_gk_xgot) else None
+    if (single_t or uses_gk_xgot) and season_id is None:
+        return []
+
+    cte_params: List[Any] = []
+    if uses_gk_xgot:
+        if single_t:
+            cte_params.extend([season_id, season_id, tournament])
+        else:
+            cte_params.append(season_id)
+
     params: List[Any] = []
     where_clauses: List[str] = []
 
+    if single_t:
+        where_clauses.append("pss.season_id = ?")
+        where_clauses.append("pss.tournament = ?")
+        params.extend([season_id, tournament])
+
     # 1. Base minutes threshold
-    if min_minutes > 0:
+    if effective_min > 0:
         where_clauses.append("pss.minutes_played >= ?")
-        params.append(min_minutes)
+        params.append(effective_min)
 
     # 2. Position group filter
     if position_group:
@@ -141,7 +213,6 @@ def get_player_rankings(
     # 3. Determine value expression, sort expression, and extra sample filters
     if stat in VOLUME_STATS:
         raw_col = VOLUME_STATS[stat]
-        # P90 formula: (total / minutes_played) * 90.0
         val_expr = f"ROUND((CAST(COALESCE({raw_col}, 0) AS FLOAT) / pss.minutes_played) * 90.0, 2)"
         where_clauses.append("pss.minutes_played > 0")
         where_clauses.append(f"{raw_col} IS NOT NULL")
@@ -151,8 +222,9 @@ def get_player_rankings(
         col = info["col"]
         val_expr = f"ROUND({col}, 2)"
         where_clauses.append(f"{col} IS NOT NULL")
-        if info.get("sample_filter"):
-            where_clauses.append(info["sample_filter"])
+        sample_filter = TOURNAMENT_SAMPLE_FILTERS.get(stat) if single_t else info.get("sample_filter")
+        if sample_filter:
+            where_clauses.append(sample_filter)
         order_expr = val_expr
     else:
         col = DIRECT_STATS[stat]
@@ -163,7 +235,30 @@ def get_player_rankings(
     where_sql = " AND ".join(where_clauses) if where_clauses else "1=1"
     params.append(limit)
 
+    cte_sql = build_gk_xgot_cte(tournament) if uses_gk_xgot else ""
+    gk_join_sql = "LEFT JOIN gk_xgot_agg gxa ON gxa.player_id = pss.player_id" if uses_gk_xgot else ""
+    order_dir = "ASC" if stat in INVERTED_RANKING_STATS else "DESC"
+
+    if single_t:
+        stats_table = "player_tournament_stats"
+        xt_join = (
+            "LEFT JOIN player_tournament_xt psx "
+            "ON pss.player_id = psx.player_id "
+            "AND psx.season_id = pss.season_id "
+            "AND psx.tournament = pss.tournament"
+        )
+        team_join = "LEFT JOIN teams t ON COALESCE(pss.team_id, p.team_id) = t.team_id"
+    else:
+        stats_table = "player_season_stats"
+        xt_join = (
+            "LEFT JOIN player_season_xt psx "
+            "ON pss.player_id = psx.player_id "
+            "AND psx.season_id = (SELECT MAX(season_id) FROM matches)"
+        )
+        team_join = "LEFT JOIN teams t ON p.team_id = t.team_id"
+
     query = f"""
+        {cte_sql}
         SELECT 
             p.player_id,
             p.name,
@@ -176,19 +271,18 @@ def get_player_rankings(
             pss.minutes_played,
             ROUND(pss.accurate_passes_percentage, 2) as accurate_passes_percentage,
             {val_expr} as value
-        FROM player_season_stats pss
+        FROM {stats_table} pss
         JOIN players p ON pss.player_id = p.player_id
-        LEFT JOIN player_season_xt psx
-               ON pss.player_id = psx.player_id
-              AND psx.season_id = (SELECT MAX(season_id) FROM matches)
+        {xt_join}
+        {gk_join_sql}
         LEFT JOIN player_role_groups prg ON p.player_id = prg.player_id
-        LEFT JOIN teams t ON p.team_id = t.team_id
+        {team_join}
         WHERE {where_sql}
-        ORDER BY {order_expr} DESC
+        ORDER BY {order_expr} {order_dir}
         LIMIT ?
     """
 
-    rows = db.execute(query, tuple(params)).fetchall()
+    rows = db.execute(query, tuple(cte_params + params)).fetchall()
 
     today = date.today()
     results = []
