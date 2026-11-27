@@ -320,7 +320,11 @@ def test_synthetic_xt_zones_rankings_and_teams_arithmetic():
         assert abs(t1["xt_pass_pos"] - 1.3) < 1e-6
         assert abs(t1["xt_carry_pos"] - 0.7) < 1e-6
         assert abs(t1["xt_total_pos"] - 2.0) < 1e-6
+        assert t1["xt_matches_played"] == 2
+        assert abs(t1["xt_pass_pos_pg"] - 0.65) < 1e-6
+        assert abs(t1["xt_carry_pos_pg"] - 0.35) < 1e-6
         assert abs(t1["xt_total_pos_pg"] - 1.0) < 1e-6
+        assert abs(t1["xt_total_net_pg"] - 0.7) < 1e-6
         assert abs(t1["xt_against_pos"] - 1.2) < 1e-6
         assert abs(t1["xt_against_pos_pg"] - 0.6) < 1e-6
     finally:
@@ -370,20 +374,26 @@ def test_live_teams_metrics_xt_invariants():
     if not os.path.exists("liga1.db"):
         pytest.skip("liga1.db not available in test environment")
 
-    resp = client.get("/api/v1/teams/metrics")
-    assert resp.status_code == 200
-    data = resp.json()
-    assert len(data) == 18
+    for tourn_param in ("", "?tournament=Apertura", "?tournament=Clausura"):
+        resp = client.get(f"/api/v1/teams/metrics{tourn_param}")
+        assert resp.status_code == 200
+        data = resp.json()
+        assert len(data) == 18
 
-    for team in data:
-        assert team["xt_total_pos"] is not None
-        assert team["xt_against_pos"] is not None
-        assert team["xt_pass_pos"] is not None
-        assert team["xt_carry_pos"] is not None
-        assert team["xt_total_net"] is not None
-        assert team["xt_against_net"] is not None
-        assert team["xt_total_pos"] > 0.0
-        assert team["xt_against_pos"] > 0.0
-        assert team["xt_total_pos_pg"] >= 0.0
-        assert team["xt_against_pos_pg"] >= 0.0
-        assert abs(team["xt_total_pos"] - (team["xt_pass_pos"] + team["xt_carry_pos"])) <= 1e-2
+        for team in data:
+            assert team["xt_matches_played"] is not None and team["xt_matches_played"] > 0
+            assert team["xt_total_pos"] is not None
+            assert team["xt_against_pos"] is not None
+            assert team["xt_pass_pos"] is not None
+            assert team["xt_carry_pos"] is not None
+            assert team["xt_total_net"] is not None
+            assert team["xt_against_net"] is not None
+            assert team["xt_total_pos"] > 0.0
+            assert team["xt_against_pos"] > 0.0
+            assert team["xt_pass_pos_pg"] >= 0.0
+            assert team["xt_carry_pos_pg"] >= 0.0
+            assert team["xt_total_pos_pg"] >= 0.0
+            assert team["xt_total_net_pg"] is not None
+            assert team["xt_against_pos_pg"] >= 0.0
+            assert abs(team["xt_total_pos"] - (team["xt_pass_pos"] + team["xt_carry_pos"])) <= 1e-2
+            assert abs(team["xt_total_pos_pg"] - (team["xt_pass_pos_pg"] + team["xt_carry_pos_pg"])) <= 0.002

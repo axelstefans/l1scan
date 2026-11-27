@@ -97,13 +97,17 @@ class TeamMetricEntry(BaseModel):
     final_third_passes_p90: Optional[float] = None
 
     # Expected Threat (xT v1.0-xt)
+    xt_matches_played: Optional[int] = None
     xt_pass_pos: Optional[float] = None
     xt_carry_pos: Optional[float] = None
     xt_total_pos: Optional[float] = None
     xt_total_net: Optional[float] = None
     xt_against_pos: Optional[float] = None
     xt_against_net: Optional[float] = None
+    xt_pass_pos_pg: Optional[float] = None
+    xt_carry_pos_pg: Optional[float] = None
     xt_total_pos_pg: Optional[float] = None
+    xt_total_net_pg: Optional[float] = None
     xt_against_pos_pg: Optional[float] = None
 
 class ShotZoneCell(BaseModel):
