@@ -83,9 +83,7 @@ export const TeamLeagueAnalytics: React.FC = () => {
   return (
     <div className="min-h-screen bg-[#f8f9fa] -m-4 sm:-m-6 lg:-m-8 p-4 sm:p-6 lg:p-8 text-slate-900">
       <div className="max-w-7xl mx-auto space-y-4">
-        {/* =================================================================== */}
         {/* 1. HEADER STRIP: Title + View Mode + Tournament Switchers           */}
-        {/* =================================================================== */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between pb-3 border-b border-slate-200 gap-3">
           <h1 className="text-2xl sm:text-3xl font-display tracking-tight text-slate-900 font-bold">
             Liga 1 — Análisis de Equipos y Rendimiento
@@ -159,9 +157,7 @@ export const TeamLeagueAnalytics: React.FC = () => {
           </div>
         </div>
 
-        {/* =================================================================== */}
         {/* 2. ACTIVE CHART SELECTOR (When in Single View Mode)                 */}
-        {/* =================================================================== */}
         {viewMode === 'single' && (
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -231,9 +227,7 @@ export const TeamLeagueAnalytics: React.FC = () => {
           </div>
         )}
 
-        {/* =================================================================== */}
         {/* 3. DYNAMIC CONTROL BAR BASED ON ACTIVE CHART (Single View Only)     */}
-        {/* =================================================================== */}
         {viewMode === 'single' && activeChart !== 'referees' && activeChart !== 'xt' && (
           <div className="bg-white border border-slate-200/80 rounded-xl px-4 py-3 shadow-xs space-y-2.5">
             {/* Case A: SCATTER PLOT CONTROLS */}
@@ -596,9 +590,7 @@ export const TeamLeagueAnalytics: React.FC = () => {
       </div>
     )}
 
-      {/* =================================================================== */}
       {/* 4. MAIN CANVAS ROUTING                                              */}
-      {/* =================================================================== */}
       {isLoading ? (
         <div className="flex flex-col items-center justify-center py-20 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
           <Loader2 className="w-10 h-10 text-slate-400 animate-spin mb-4" />

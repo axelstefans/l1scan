@@ -12,7 +12,6 @@ from ..core.tournaments import (
 # Metrics that are counting / volume stats and should be normalized Per 90:
 # Formula: ROUND((CAST(COALESCE(stat_col, 0) AS FLOAT) / pss.minutes_played) * 90.0, 2)
 VOLUME_STATS = {
-    # --- MÉTRICAS ORIGINALES ---
     "goals": "pss.goals",
     "assists": "pss.assists",
     "expected_goals": "pss.expected_goals",
@@ -39,7 +38,6 @@ VOLUME_STATS = {
     "runs_out": "pss.runs_out",
     "successful_runs_out": "pss.successful_runs_out",
     
-    # --- MÉTRICAS ADICIONALES ---
     "big_chances_missed": "pss.big_chances_missed",
     "accurate_final_third_passes": "pss.accurate_final_third_passes",
     "accurate_long_balls": "pss.accurate_long_balls",
@@ -185,12 +183,10 @@ def get_player_rankings(
         where_clauses.append("pss.tournament = ?")
         params.extend([season_id, tournament])
 
-    # 1. Base minutes threshold
     if effective_min > 0:
         where_clauses.append("pss.minutes_played >= ?")
         params.append(effective_min)
 
-    # 2. Position group filter
     if position_group:
         normalized_pos = position_group.strip().lower()
         if normalized_pos in ("full back", "full backs", "full-back", "full-backs", "defender", "defenders"):

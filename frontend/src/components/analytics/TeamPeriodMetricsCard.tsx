@@ -136,9 +136,7 @@ export const TeamPeriodMetricsCard: React.FC<TeamPeriodMetricsCardProps> = ({
           <p className="text-xs text-rose-600 font-medium">Información no disponible temporalmente</p>
         </div>
       ) : activeTab === 'splits' ? (
-        /* ======================================================== */
         /* TAB A: TIME SPLITS (1T vs 2T)                            */
-        /* ======================================================== */
         <>
           <div className="grid grid-cols-2 divide-x divide-y divide-slate-200/60 bg-slate-50/50 rounded-lg border border-slate-200/60 overflow-hidden flex-1">
             {/* 1. Goles en 1T */}
@@ -223,9 +221,7 @@ export const TeamPeriodMetricsCard: React.FC<TeamPeriodMetricsCardProps> = ({
           </div>
         </>
       ) : (
-        /* ======================================================== */
         /* TAB B: DYNAMICS & MATCH ESTIMATIONS                      */
-        /* ======================================================== */
         <>
           <div className="grid grid-cols-2 divide-x divide-y divide-slate-200/60 bg-slate-50/50 rounded-lg border border-slate-200/60 overflow-hidden flex-1">
             {/* 1. Ambos Equipos Anotan (BTTS) */}

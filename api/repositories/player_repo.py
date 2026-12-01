@@ -516,7 +516,6 @@ def get_player_defending_stats(
     t_clause = " AND m.match_id IN (SELECT DISTINCT match_id FROM team_match_metrics WHERE tournament = ?)" if single_t else ""
     q_params = (player_id, season_id, tournament) if single_t else (player_id, season_id)
 
-    # 1. Fetch defensive actions
     def_query = f"""
         SELECT a.id, a.match_id, a.player_id, a.x, a.y, a.action_type, a.end_x, a.end_y, a.is_home, a.created_at
         FROM player_defensive_actions a
@@ -531,7 +530,6 @@ def get_player_defending_stats(
         d['is_home'] = bool(d['is_home']) if d['is_home'] is not None else None
         defensive_actions.append(d)
     
-    # 2. Fetch dribbles
     dribbles_query = f"""
         SELECT d.id, d.match_id, d.player_id, d.x, d.y, d.is_successful, d.created_at
         FROM player_dribbles d
@@ -546,7 +544,6 @@ def get_player_defending_stats(
         d['is_successful'] = bool(d['is_successful'])
         dribbles.append(d)
         
-    # 3. Fetch ball carries
     bc_query = f"""
         SELECT bc.id, bc.match_id, bc.player_id, bc.x_start, bc.y_start, bc.x_end, bc.y_end, bc.is_home, bc.created_at
         FROM player_ball_carries bc

@@ -293,7 +293,6 @@ def run_pipeline(args: argparse.Namespace) -> int:
         conn = sqlite3.connect(uri, uri=True)
         conn.row_factory = sqlite3.Row
     else:
-        # Phase 0: Lock acquisition
         t0 = time.time()
         try:
             lock.acquire()
@@ -327,9 +326,6 @@ def run_pipeline(args: argparse.Namespace) -> int:
         )
         summary["scoped_matches_count"] = len(scoped_matches)
 
-        # ==========================================
-        # Phase 1: Sofascore Ingestion
-        # ==========================================
         if args.only in (None, "sofascore"):
             t_sofa = time.time()
             sofa_phase = summary["phases"]["sofascore"]
@@ -400,9 +396,6 @@ def run_pipeline(args: argparse.Namespace) -> int:
                 sofa_phase["status"] = "success" if not sofa_phase["errors"] else "partial_error"
                 sofa_phase["duration"] = round(time.time() - t_sofa, 3)
 
-        # ==========================================
-        # Phase 2: Flashscore Ingestion
-        # ==========================================
         if args.only in (None, "flashscore"):
             t_fs = time.time()
             fs_phase = summary["phases"]["flashscore"]
@@ -476,9 +469,6 @@ def run_pipeline(args: argparse.Namespace) -> int:
                 fs_phase["status"] = "success" if not fs_phase["errors"] else "partial_error"
                 fs_phase["duration"] = round(time.time() - t_fs, 3)
 
-        # ==========================================
-        # Phase 3: Aggregates Recomputation
-        # ==========================================
         if args.only in (None, "aggregates"):
             t_agg = time.time()
             agg_phase = summary["phases"]["aggregates"]
@@ -510,9 +500,6 @@ def run_pipeline(args: argparse.Namespace) -> int:
                 agg_phase["status"] = "success" if not agg_phase["errors"] else "partial_error"
                 agg_phase["duration"] = round(time.time() - t_agg, 3)
 
-        # ==========================================
-        # Phase 4: Final Database Health Check
-        # ==========================================
         if not dry_run:
             integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
             if integrity != "ok":
@@ -563,13 +550,11 @@ def print_runner_report(summary: Dict[str, Any]) -> None:
 
     phases = summary["phases"]
 
-    # Phase 0: Lock & Backup
     p0 = phases["backup_and_lock"]
     print(f" [0] Lock & Snapshot  : {p0['status'].upper()} ({p0.get('duration', 0.0)}s)")
     if p0.get("backup_path"):
         print(f"     Backup Snapshot  : {p0['backup_path']}")
 
-    # Phase 1: Sofascore
     p1 = phases["sofascore"]
     print(f" [1] Sofascore Source : {p1['status'].upper()} ({p1.get('duration', 0.0)}s)")
     if p1.get("status") == "dry_run":
@@ -583,7 +568,6 @@ def print_runner_report(summary: Dict[str, Any]) -> None:
             for pr in p1["pending_referees"][:3]:
                 print(f"       * Match {pr['match_id']}: {pr['matchup']} ({pr['reason']})")
 
-    # Phase 2: Flashscore
     p2 = phases["flashscore"]
     print(f" [2] Flashscore Source: {p2['status'].upper()} ({p2.get('duration', 0.0)}s)")
     if p2.get("status") == "dry_run":
@@ -598,7 +582,6 @@ def print_runner_report(summary: Dict[str, Any]) -> None:
             for pm in p2["pending"][:3]:
                 print(f"       * Match {pm['match_id']}: {pm['matchup']} (Attempts: {pm['failed_attempts']}/3)")
 
-    # Phase 3: Aggregates
     p3 = phases["aggregates"]
     print(f" [3] Aggregates       : {p3['status'].upper()} ({p3.get('duration', 0.0)}s)")
     if p3.get("status") == "dry_run":

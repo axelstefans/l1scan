@@ -165,9 +165,6 @@ export const ClubInstitutionalHeader: React.FC<ClubInstitutionalHeaderProps> = (
         </div>
       </div>
 
-      {/* ================================================================= */}
-      {/* PRIMARY VIEW MODE NAVIGATION BAR (SWISS EDITORIAL, NO ICONS)      */}
-      {/* ================================================================= */}
       <div className="px-4 bg-slate-50/70 border-t border-slate-200/80 flex items-center justify-between">
         <div className="flex items-center gap-6">
           <button

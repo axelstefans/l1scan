@@ -1222,11 +1222,8 @@ def _build_sheet_01_chances(db: sqlite3.Connection, match_id: int) -> Dict[str, 
 
     has_any_match_data = bool(len(processed_shots) > 0 or len(tmm_rows) > 0 or len(goal_rows) > 0)
 
-    # -----------------------------------------------------------------------
     # Editorial Module Builders (each independently nullable)
-    # -----------------------------------------------------------------------
 
-    # Cabecera / Scoreboard KPIs
     scoreboard_kpis: Optional[Dict[str, Any]] = None
     if has_any_match_data:
         scoreboard_kpis = {
@@ -1484,7 +1481,6 @@ def _build_sheet_02_buildup(db: sqlite3.Connection, match_id: int) -> Dict[str, 
     """
     cursor = db.cursor()
 
-    # 1. Fetch match and teams metadata
     match_row = cursor.execute(
         """
         SELECT
@@ -1521,7 +1517,6 @@ def _build_sheet_02_buildup(db: sqlite3.Connection, match_id: int) -> Dict[str, 
     home_id = int(match_row["home_team_id"])
     away_id = int(match_row["away_team_id"])
 
-    # 2. Tournament info & team_match_metrics
     tmm_rows = cursor.execute(
         "SELECT * FROM team_match_metrics WHERE match_id = ?",
         (match_id,),
@@ -1555,7 +1550,6 @@ def _build_sheet_02_buildup(db: sqlite3.Connection, match_id: int) -> Dict[str, 
         },
     }
 
-    # 3. Retrieve raw passes
     pass_rows = cursor.execute(
         """
         SELECT
@@ -1581,7 +1575,6 @@ def _build_sheet_02_buildup(db: sqlite3.Connection, match_id: int) -> Dict[str, 
         if tid in passes_by_team:
             passes_by_team[tid].append(dict(r))
 
-    # 4. Retrieve raw carries
     carry_rows = cursor.execute(
         """
         SELECT
@@ -1605,7 +1598,6 @@ def _build_sheet_02_buildup(db: sqlite3.Connection, match_id: int) -> Dict[str, 
         if tid in carries_by_team:
             carries_by_team[tid].append(dict(r))
 
-    # 5. Calculate the 4 KPIs
     # KPI 1: Field Tilt (% of final third passes/touches x >= 66.7)
     ft_home = sum(1 for p in passes_by_team[home_id] if p.get("is_successful") == 1 and p.get("x_end") is not None and p["x_end"] >= 66.7)
     ft_away = sum(1 for p in passes_by_team[away_id] if p.get("is_successful") == 1 and p.get("x_end") is not None and p["x_end"] >= 66.7)
@@ -1713,7 +1705,6 @@ def _build_sheet_02_buildup(db: sqlite3.Connection, match_id: int) -> Dict[str, 
         },
     }
 
-    # 6. Passing Shape Modules (16 Sectors Polar Rose)
     def build_passing_shape(
         team_id: int,
         team_name: str,

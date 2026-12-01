@@ -984,7 +984,6 @@ def get_team_pass_network(
         node["defensive_actions_p90"] = def_p90 if is_p else None
         node["is_exposed_pivot"] = bool(is_p and def_p90 < 2.0)
 
-    # 3. Matches played by the XI
     mp_query = f"""
         SELECT pms.match_id, pms.player_id
         FROM player_match_stats pms
@@ -1715,7 +1714,6 @@ def _get_team_attack_zones_impl(
     placeholders = ",".join("?" * len(match_ids))
     team_op = "= ?" if norm_mode == "for" else "!= ?"
 
-    # 1. Passes
     passes_query = f"""
         SELECT 
             pp.player_id,
@@ -1735,7 +1733,6 @@ def _get_team_attack_zones_impl(
     """
     passes_rows = db.execute(passes_query, match_ids + [team_id]).fetchall()
 
-    # 2. Ball carries
     carries_query = f"""
         SELECT 
             pbc.player_id,
@@ -1772,7 +1769,6 @@ def _get_team_attack_zones_impl(
     """
     dribbles_rows = db.execute(dribbles_query, match_ids + [team_id]).fetchall()
 
-    # 4. Shots and threat xG
     shot_team_cond = (
         "AND (CASE WHEN ps.is_home = 1 THEN m.home_team_id ELSE m.away_team_id END) = ?"
         if norm_mode == "for"
@@ -2022,7 +2018,6 @@ def get_team_period_metrics(
     foul_committed_ratio = (team_season_fouls / team_mps_fouls) if team_mps_fouls > 0 and team_season_fouls > 0 else 3.25
     foul_drawn_ratio = (team_season_drawn / team_mps_drawn) if team_mps_drawn > 0 and team_season_drawn > 0 else 3.25
 
-    # 1. Main team period query
     query_team = f"""
         SELECT
             mps.period,
@@ -3712,9 +3707,5 @@ def get_team_goal_contributions(db: sqlite3.Connection, team_id: int, tournament
             "peak_goals": peak_goals
         }
     }
-
-
-
-
 
 

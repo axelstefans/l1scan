@@ -62,7 +62,7 @@ Plataforma local de scouting, análisis espacial y reportes de partido para la L
      - `--test-mode` descarga únicamente **1 partido de muestra** para validar la extracción espacial sin esperar horas.
      - Con los catálogos ya inicializados, puedes poblar jornadas completas bajo demanda con `python -m scraper.unified_runner --recent 5` (o `--round 14 --tournament Clausura`) para activar las pizarras de **Análisis de club** y **Reporte de partido**.
 
-   - **Opción B — Histórico completo (varias horas, ~82.5 MB en disco, reanudable):**
+   - **Opción B — Histórico completo (varias horas, ~95 MB en disco, reanudable):**
      ```bash
      python -m scraper.run --full
      ```
@@ -74,14 +74,15 @@ Plataforma local de scouting, análisis espacial y reportes de partido para la L
 
 Los datos provienen de **Sofascore** (eventos espaciales en coordenadas normalizadas `0–100`, mapas de tiros, estadísticas individuales y arbitraje), **Flashscore** (estadísticas colectivas por tiempo `1T`/`2T`/`ALL` vía `curl_cffi`) y **Transfermarkt** (metadatos de clubes y plantillas).
 
-Cobertura tras ejecutar el histórico completo (corte: **noviembre 2026**):
+Cobertura tras ejecutar el histórico completo (esquema `v29`, corte: **noviembre 2026**):
 - **Temporadas**: `2023–2026` (incluye Torneos Apertura y Clausura)
-- **Partidos finalizados**: `1,253`
+- **Partidos finalizados**: `1,274` (de `1,338` programados)
 - **Clubes registrados**: `26` (`18` activos en la temporada 2026)
-- **Jugadores**: `891`
-- **Tiros geolocalizados con xG**: `23,142`
+- **Jugadores**: `920`
+- **Acciones micro-espaciales geolocalizadas**: `419,996` (`+419,000` eventos de pase, conducción, acción defensiva, tiro y regate)
+- **Tiros geolocalizados con xG**: `23,754`
 
-Para el desglose completo de las 28 tablas, 3 vistas SQL y conteos por entidad, consulte [`docs/DATA.md`](docs/DATA.md).
+Para el desglose completo de las 36 tablas, 3 vistas SQL y conteos por entidad, consulte [`docs/DATA.md`](docs/DATA.md).
 
 ---
 
@@ -114,20 +115,20 @@ El servidor backend y el servidor de desarrollo frontend se ejecutan en **dos te
 curl -s "http://localhost:8000/api/teams/metrics?tournament=all"
 ```
 
-El endpoint devuelve un arreglo JSON con los 18 clubes (acumulado anual Apertura + Clausura 2026 a la fecha de corte; el esquema completo está en `http://localhost:8000/docs`). Extracto del primer elemento del arreglo (Alianza Lima, 31 partidos jugados):
+El endpoint devuelve un arreglo JSON con los 18 clubes (acumulado anual Apertura + Clausura 2026 a la fecha de corte; el esquema completo está en `http://localhost:8000/docs`). Extracto del primer elemento del arreglo (Alianza Lima, 34 partidos jugados):
 
 ```json
 [
   {
     "team_id": 2311,
     "name": "Alianza Lima",
-    "matches_played": 31,
-    "points": 65,
-    "goals_scored": 52,
-    "xg": 51.91,
-    "xga": 24.54,
-    "ppda": 8.53,
-    "field_tilt": 63.0
+    "matches_played": 34,
+    "points": 72,
+    "goals_scored": 59,
+    "xg": 57.21,
+    "xga": 27.83,
+    "ppda": 8.35,
+    "field_tilt": 62.2
   }
 ]
 ```
@@ -151,8 +152,8 @@ npm run build --prefix frontend
 
 ![Scouting](docs/assets/scouting.png)
 
-- Radar de percentiles por posición y buscador de jugadores con perfil estadístico similar.
-- Seis mapas individuales en cancha: tiros, ocasiones creadas, regates, inicio y destino de pases, mapa de calor y acciones defensivas.
+- Radar de percentiles por posición y rol táctico (con filtro por torneo Apertura/Clausura), dossier dedicado para arqueros (`xGOT`, goles prevenidos y radar específico de 10 métricas) y buscador de jugadores con perfil estadístico similar.
+- Mapas individuales en cancha: tiros, ocasiones creadas, zonas de **Expected Threat (`xT`)**, regates, inicio y destino de pases, mapa de calor y acciones defensivas.
 - Distribuciones comparativas frente a la liga y descarga de la ficha en PNG o PDF.
 
 ### Análisis de club y liga
@@ -173,9 +174,9 @@ npm run build --prefix frontend
 
 ---
 
-## Modelo xG
+## Modelo xG y Expected Threat (xT)
 
-El xG de todos los tiros se calcula con [`xg_model_pipeline.pkl`](xg_model_pipeline.pkl) (`XGBClassifier`). Los penales reciben una constante fija de `0.79` xG definida en el pipeline (la conversión histórica registrada en la base es de `78.2%`, 280 goles en 358 penales), ya que su probabilidad no depende de las coordenadas de campo.
+El xG de todos los tiros se calcula con [`xg_model_pipeline.pkl`](xg_model_pipeline.pkl) (`XGBClassifier`). Los penales reciben una constante fija de `0.79` xG definida en el pipeline (la conversión histórica registrada en la base es de `78.23%`, 291 goles en 372 penales), ya que su probabilidad no depende de las coordenadas de campo. Adicionalmente, el pipeline batch calcula **Expected Threat (`xT`)** sobre una grilla espacial de `12×8` celdas (`xt_grid_cells`) para valorar pases y conducciones progresivas por jugador, partido y torneo.
 
 Las métricas de entrenamiento se evalúan sobre los mismos datos utilizados para ajustar el modelo; la validación posterior fuera de muestra es la referencia de generalización.
 
@@ -186,7 +187,7 @@ Variables de entrada (4): distancia a portería (`distance_m`), ángulo de visi�
 | Entrenamiento (2023 – jul. 2026) | 18,920 | 0.8123 | 0.0719 | 0.2513 |
 | Validación posterior (jul. – nov. 2026) | 3,864 | 0.7874 | 0.0729 | 0.2563 |
 
-Calibración acumulada (incluyendo penales): `2,446.17` xG estimados frente a `2,426` goles reales en `23,142` remates.
+Calibración acumulada al corte `v29` (incluyendo penales): `2,515.91` xG estimados frente a `2,496` goles reales en `23,754` remates.
 
 - **Limitaciones**: el modelo utiliza solo 4 variables de evento y no incorpora posición del portero ni presión defensiva.
 - **Compatibilidad y seguridad**: requiere `scikit-learn==1.9.0` y `xgboost==3.3.0`; los archivos `.pkl` cargados con `pickle`/`joblib` pueden ejecutar código arbitrario, por lo que debe cargarse únicamente el artefacto del repositorio.
@@ -196,7 +197,7 @@ Calibración acumulada (incluyendo penales): `2,446.17` xG estimados frente a `2
 ## Más documentación
 
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — Diseño interno, flujo de datos y árbol del repositorio.
-- [`docs/DATA.md`](docs/DATA.md) — Esquema SQLite, catálogo de las 28 tablas y cobertura por temporada.
+- [`docs/DATA.md`](docs/DATA.md) — Esquema SQLite, catálogo de las 36 tablas y cobertura por temporada.
 - [`docs/XG_MODEL.md`](docs/XG_MODEL.md) — Entrenamiento, calibración y versionado del modelo de Expected Goals.
 - [`docs/SCRAPER.md`](docs/SCRAPER.md) — Comandos de ingesta por etapa, recálculo histórico y sincronización incremental.
 

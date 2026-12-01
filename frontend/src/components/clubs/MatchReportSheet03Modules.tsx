@@ -22,9 +22,7 @@ function computeRatio(h: number | null | undefined, a: number | null | undefined
   return { hRatio, aRatio: 100 - hRatio };
 }
 
-// ---------------------------------------------------------------------------
 // 1. FRANJA DE CONTEXTO (Sede, Altitud, Superficie, Árbitro)
-// ---------------------------------------------------------------------------
 export interface MatchContextFriezeProps {
   venue?: MatchVenueInfo | null;
   referee?: MatchRefereeInfo | null;
@@ -76,9 +74,7 @@ export const MatchContextFrieze: React.FC<MatchContextFriezeProps> = ({ venue, r
   );
 };
 
-// ---------------------------------------------------------------------------
 // 2. CRONOLOGÍA DE GOLES Y GAME STATE
-// ---------------------------------------------------------------------------
 export interface GoalsAndGameStateModuleProps {
   goals?: GoalIncident[];
   cards?: CardIncident[];
@@ -273,9 +269,7 @@ export const GoalsAndGameStateModule: React.FC<GoalsAndGameStateModuleProps> = (
   );
 };
 
-// ---------------------------------------------------------------------------
 // 3. DESGLOSE POR MITADES (1T / 2T)
-// ---------------------------------------------------------------------------
 export interface HalvesBreakdownModuleProps {
   halves?: HalfPeriodStats[];
   homeShort: string;
@@ -397,9 +391,7 @@ export const HalvesBreakdownModule: React.FC<HalvesBreakdownModuleProps> = ({
   );
 };
 
-// ---------------------------------------------------------------------------
 // 4. CANALES DE ATAQUE Y TIPOLOGÍA DE REMATES
-// ---------------------------------------------------------------------------
 export interface TacticalChannelsAndTypologyProps {
   homeChannels?: AttackChannelBreakdown | null;
   awayChannels?: AttackChannelBreakdown | null;

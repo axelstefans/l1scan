@@ -2,7 +2,7 @@ import os
 from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
-    PROJECT_NAME: str = "Liga 1 Scout API"
+    PROJECT_NAME: str = "L1Scan API"
     VERSION: str = "1.0.0"
     
     # SQLite Database

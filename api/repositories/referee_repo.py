@@ -20,7 +20,6 @@ def get_referees_summary(
     Computes cards_avg, cards_1t_avg, cards_2t_avg, over_1_5_cards_1t_pct,
     over_4_5_cards_pct, penalties_avg, fouls_avg, and home_cards_pct.
     """
-    # 1. Build filter conditions
     conditions = ["m.referee_id IS NOT NULL", "m.status IN ('played', 'finished', 'FT')"]
     params: List[Any] = []
 
@@ -262,7 +261,6 @@ def get_referee_detail(
     """
     Returns full profile and recent match history for a referee.
     """
-    # 1. Fetch summary for this specific referee
     all_summaries = get_referees_summary(db, season_id=None)
     ref_summary = next((s for s in all_summaries if s.referee_id == referee_id), None)
 
@@ -296,14 +294,12 @@ def get_referee_detail(
             is_sample_sufficient=False
         )
 
-    # 2. Total matches count in DB
     total_matches_row = db.execute(
         "SELECT COUNT(*) FROM matches WHERE referee_id = ? AND status IN ('played', 'finished', 'FT')",
         (referee_id,)
     ).fetchone()
     total_matches = total_matches_row[0] if total_matches_row else 0
 
-    # 3. Matches history
     matches = get_referee_matches(db, referee_id=referee_id, limit=limit)
 
     return RefereeDetailResponse(

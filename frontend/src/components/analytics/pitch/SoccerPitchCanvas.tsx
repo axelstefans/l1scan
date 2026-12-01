@@ -191,9 +191,7 @@ export const SoccerPitchCanvas: React.FC<SoccerPitchCanvasProps> = ({
         {/* Optional Underlay Layer (e.g. translucent channel fills rendered beneath crisp pitch lines) */}
         {underlay}
 
-        {/* =================================================================== */}
         {/* CASE 1: VERTICAL HALF PITCH (ATTACKING UPWARDS)                     */}
-        {/* =================================================================== */}
         {orientation === 'vertical' && half && (
           <g stroke={themeCfg.line} strokeWidth={strokeWidth} fill="none" pointerEvents="none">
             {/* Halfway Line (at bottom) */}
@@ -260,9 +258,7 @@ export const SoccerPitchCanvas: React.FC<SoccerPitchCanvasProps> = ({
           </g>
         )}
 
-        {/* =================================================================== */}
         {/* CASE 2: VERTICAL FULL PITCH                                         */}
-        {/* =================================================================== */}
         {orientation === 'vertical' && !half && (
           <g stroke={themeCfg.line} strokeWidth={strokeWidth} fill="none" pointerEvents="none">
             {/* Halfway Horizontal Line */}
@@ -364,9 +360,7 @@ export const SoccerPitchCanvas: React.FC<SoccerPitchCanvasProps> = ({
           </g>
         )}
 
-        {/* =================================================================== */}
         {/* CASE 3: HORIZONTAL FULL PITCH                                       */}
-        {/* =================================================================== */}
         {orientation === 'horizontal' && !half && (
           <g stroke={themeCfg.line} strokeWidth={strokeWidth} fill="none" pointerEvents="none">
             {/* Halfway Vertical Line */}

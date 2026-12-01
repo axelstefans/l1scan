@@ -69,7 +69,6 @@ class PlayerSeasonStats(BaseModel):
     goals_conceded_p90: Optional[float] = None
     clean_sheets_rate: Optional[float] = None
     
-    # --- NUEVAS MÉTRICAS DEL GRÁFICO INTERACTIVO ---
     big_chances_missed: Optional[int] = None
     accurate_final_third_passes: Optional[int] = None
     accurate_long_balls: Optional[int] = None
@@ -81,7 +80,6 @@ class PlayerSeasonStats(BaseModel):
     fouls: Optional[int] = None
     expected_goals: Optional[float] = None
     
-    # --- PERCENTILES ---
     goals_pct: Optional[float] = None
     assists_pct: Optional[float] = None
     rating_pct: Optional[float] = None
@@ -108,12 +106,10 @@ class PlayerSeasonStats(BaseModel):
     accurate_final_third_passes_pct: Optional[float] = None
     clearances_pct: Optional[float] = None
     
-    # --- COHORT & QUALITY METADATA ---
     cohort_role_group: Optional[str] = None
     cohort_size: Optional[int] = None
     low_confidence_metrics: List[str] = []
 
-    # --- EXPECTED THREAT (xT v1.0-xt) ---
     xt_pass_pos: Optional[float] = None
     xt_pass_net: Optional[float] = None
     xt_pass_loss_origin: Optional[float] = None

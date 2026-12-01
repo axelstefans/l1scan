@@ -88,9 +88,7 @@ export function useScoutingReportData() {
     [navigate]
   );
 
-  // --------------------------------------------------------------------------
   // Configuration State
-  // --------------------------------------------------------------------------
   const [minAge, setMinAge] = useState<number>(16);
   const [maxAge, setMaxAge] = useState<number>(45);
   const [selectedLeagues, setSelectedLeagues] = useState<string[]>([LEAGUE_KEY_ALL]);
@@ -134,9 +132,7 @@ export function useScoutingReportData() {
   const playerSearchRef = useRef<HTMLDivElement>(null);
   const radarDropdownRef = useRef<HTMLDivElement>(null);
 
-  // --------------------------------------------------------------------------
   // Data Queries
-  // --------------------------------------------------------------------------
   const { data: profile, isLoading: isProfileLoading, isFetching: isProfileFetching } =
     usePlayerProfile(playerId, tournament);
   const { data: seasonStats, isLoading: isSeasonStatsLoading, isFetching: isSeasonStatsFetching } =
@@ -411,9 +407,7 @@ export function useScoutingReportData() {
     );
   }, []);
 
-  // --------------------------------------------------------------------------
   // Role Metrics and Pure SVG Polar Pizza Radar Computation
-  // --------------------------------------------------------------------------
   const radarSliceOptions = useMemo(() => {
     return selectableRadarMetrics.map((m) => m.key);
   }, [selectableRadarMetrics]);
@@ -440,9 +434,7 @@ export function useScoutingReportData() {
     [isPlayerLoading, activeMetrics, seasonStats]
   );
 
-  // --------------------------------------------------------------------------
   // Floor 3: Defensive 18-Zone Tactical Grid & Distributions
-  // --------------------------------------------------------------------------
   const {
     defendingGrid,
     totalDefendingActions,
@@ -588,9 +580,7 @@ export function useScoutingReportData() {
     t,
   ]);
 
-  // --------------------------------------------------------------------------
   // Export Handlers
-  // --------------------------------------------------------------------------
   const handleDownloadPNG = useCallback(async () => {
     if (isExportingPng || isExportingPdf) return;
     const targetElement = dossierRef.current || document.getElementById('scouting-dossier-canvas');

@@ -159,7 +159,6 @@ def resolve_match_id(
     if db_conn is None:
         return None
 
-    # Step 0: Check if match_id was already assigned in flashscore_match_team_stats
     try:
         cur = db_conn.cursor()
         existing = cur.execute(
@@ -171,7 +170,6 @@ def resolve_match_id(
     except Exception:
         pass
 
-    # Step 1: Look up internal team IDs
     team_mapping = get_flashscore_team_mapping(db_conn)
     home_team_id = team_mapping.get(home_fs_id)
     away_team_id = team_mapping.get(away_fs_id)
@@ -185,7 +183,6 @@ def resolve_match_id(
 
     cur = db_conn.cursor()
 
-    # Step 2: Query matches table
     # 2a. If match_date is provided, try exact / date-prefix match first
     if match_date:
         date_prefix = match_date[:10]  # YYYY-MM-DD

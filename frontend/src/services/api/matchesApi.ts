@@ -1,8 +1,6 @@
 import { apiClient } from './apiClient';
 
-// ---------------------------------------------------------------------------
 // Match Report Sheet 01 / 04 ("The result and the chances") API
-// ---------------------------------------------------------------------------
 
 export interface MatchSheetTeamInfo {
   team_id: number;
@@ -218,9 +216,7 @@ export interface MatchSheet01EditorialResponse {
 
 export type MatchSheet01Response = MatchSheet01EditorialResponse;
 
-// ---------------------------------------------------------------------------
 // Match Report Sheet 02 ("Build-up and box access") API
-// ---------------------------------------------------------------------------
 
 export interface TeamKpiFloat {
   home: number | null;
@@ -327,9 +323,7 @@ export interface MatchSheet02Response {
   module_06_entry_origin_lane: EntryOriginLaneModule;
 }
 
-// ---------------------------------------------------------------------------
 // Match Report Sheet 03 ("Data Hub: Pressing & Turnovers") API
-// ---------------------------------------------------------------------------
 
 export interface DataHubMetricRow {
   key: string;

@@ -222,9 +222,7 @@ export function formatMatchReportText(
   ) =>
     `${(h == null ? 'N/D' : String(h)).padStart(8, ' ')}    ${lbl.padEnd(28, ' ')}    ${(a == null ? 'N/D' : String(a)).padStart(8, ' ')}`;
 
-  // =========================================================================
   // 0. AGREGACIONES INDIVIDUALES EN MEMORIA (FALLBACKS MANDATORIOS)
-  // =========================================================================
   // Faltas cometidas sumadas directamente de player_match_stats
   const homePlayerFoulsSum = home_players.reduce((sum, p) => sum + (p.fouls ?? 0), 0);
   const awayPlayerFoulsSum = away_players.reduce((sum, p) => sum + (p.fouls ?? 0), 0);
@@ -257,9 +255,7 @@ export function formatMatchReportText(
   const homeTacklesSum = home_players.reduce((sum, p) => sum + (p.tackles ?? 0), 0);
   const awayTacklesSum = away_players.reduce((sum, p) => sum + (p.tackles ?? 0), 0);
 
-  // =========================================================================
   // 1. ENCABEZADO PRINCIPAL DEL PARTIDO
-  // =========================================================================
   const matchDate = (metadata.match_date || '').slice(0, 10);
   const headerLines = [
     `${isEs ? 'REPORTE ESTADÍSTICO' : 'MATCH REPORT'}: ${homeName} ${homeScore} - ${awayScore} ${awayName}`,
@@ -272,11 +268,8 @@ export function formatMatchReportText(
       : `${isEs ? 'Árbitro' : 'Referee'}: -`,
   ];
 
-  // =========================================================================
   // 2. MÉTRICAS COMPARATIVAS DE EQUIPO CON CUADRE ARITMÉTICO Y SIN CEROS FANTASMA
-  // =========================================================================
 
-  // --- Bloque A: Calidad de Ocasiones y Remate ---
   const xgSofaRow = getMetricRow(data.attack_metrics, 'xg_sofascore') || getMetricRow(data.attack_metrics, 'xg_for');
   const xgFlashRow = getMetricRow(data.attack_metrics, 'xg_flashscore') || getMetricRow(data.attack_metrics, 'xg');
   const npxgRow = getMetricRow(data.attack_metrics, 'npxg_for');
@@ -352,7 +345,6 @@ export function formatMatchReportText(
     rFmt(sanitizeDisplay(getMetricRow(data.attack_metrics, 'big_chances_breakdown')?.home_val), isEs ? 'G. Ocasiones Anot/Fall' : 'Big Chances Scored/Missed', sanitizeDisplay(getMetricRow(data.attack_metrics, 'big_chances_breakdown')?.away_val)),
   ];
 
-  // --- Bloque B: Construcción y Distribución ---
   const possRow = getMetricRow(data.passing_metrics, 'possession');
   const hPoss = possRow?.home_val != null ? `${Math.round(Number(possRow.home_val))}%` : '50%';
   const aPoss = possRow?.away_val != null ? `${Math.round(Number(possRow.away_val))}%` : '50%';
@@ -411,7 +403,6 @@ export function formatMatchReportText(
     rFmt(sanitizeDisplay(getMetricRow(data.passing_metrics, 'successful_dribbles')?.home_val), isEs ? 'Regates Exitosos' : 'Successful Dribbles', sanitizeDisplay(getMetricRow(data.passing_metrics, 'successful_dribbles')?.away_val)),
   ];
 
-  // --- Bloque C: Presión, Duelos y Portería ---
   // Field Tilt: si existen pases en último tercio en canales de ataque, calcular el porcentaje real.
   // Si no hay coordenadas espaciales o los pases en último tercio son 0/0, mostrar N/D en lugar del 50%-50% artificial.
   const hacTot = data.home_attack_channels?.total_passes ?? 0;
@@ -466,7 +457,6 @@ export function formatMatchReportText(
     rFmt(sanitizeDisplay(getMetricRow(data.defense_metrics, 'goals_prevented')?.home_val), isEs ? 'Goles Prevenidos' : 'Goals Prevented', sanitizeDisplay(getMetricRow(data.defense_metrics, 'goals_prevented')?.away_val)),
   ];
 
-  // --- Bloque D: Disciplina y Pelota Parada ---
   // Faltas Cometidas con fallback obligatorio a suma de player_match_stats
   const foulsRow = getMetricRow(data.discipline_metrics, 'fouls');
   const hFouls = homePlayerFoulsSum > 0 ? homePlayerFoulsSum : Number(foulsRow?.home_val || 0);
@@ -505,9 +495,7 @@ export function formatMatchReportText(
     ...disciplineLines,
   ];
 
-  // =========================================================================
   // 3. CRONOLOGÍA PROGRESIVA DE GOLES E INCIDENCIAS (MARCADOR EN TIEMPO REAL)
-  // =========================================================================
   interface RawGoalEvent {
     type: 'goal';
     minute: number;
@@ -629,9 +617,7 @@ export function formatMatchReportText(
   }
   incidentsLines.push(sep52);
 
-  // =========================================================================
   // 4. DESGLOSE TEMPORAL (1T / 2T) SIN GUIONES Y CON GOLES POR TIEMPO
-  // =========================================================================
   const halvesLines: string[] = [];
   if (data.half_period_stats && data.half_period_stats.length > 0) {
     halvesLines.push(isEs ? 'DESGLOSE POR PERIODOS (1T / 2T)' : 'HALF-BY-HALF BREAKDOWN (1H / 2H)', sep52);
@@ -681,9 +667,7 @@ export function formatMatchReportText(
     }
   }
 
-  // =========================================================================
   // 5. CANALES DE ATAQUE Y TIPOLOGÍA DE REMATES
-  // =========================================================================
   const tacticsLines: string[] = [];
   if (data.home_attack_channels && data.away_attack_channels && hasSpatialChannels) {
     const hac = data.home_attack_channels;
@@ -730,9 +714,7 @@ export function formatMatchReportText(
     }
   }
 
-  // =========================================================================
   // 6 y 7. TABLAS DE RENDIMIENTO INDIVIDUAL (CON FAL/REC Y TAR)
-  // =========================================================================
   const homePlayerLines = formatTeamPlayerSection(
     home_players,
     homeName,

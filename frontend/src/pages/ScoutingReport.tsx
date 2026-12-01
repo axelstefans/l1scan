@@ -82,9 +82,7 @@ const ScoutingReport: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-white text-slate-800 antialiased font-sans p-[12px] w-full flex flex-col gap-3">
-      {/* =================================================================== */}
       {/* TIER 1: FULL-WIDTH CONFIGURATION PANEL                              */}
-      {/* =================================================================== */}
       <ScoutingConfigPanel
         t={t}
         lang={lang}
@@ -146,13 +144,9 @@ const ScoutingReport: React.FC = () => {
         toggleRadarSlice={toggleRadarSlice}
       />
 
-      {/* =================================================================== */}
       {/* TIER 2: FULL-BLEED PANORAMIC DOSSIER CANVAS                         */}
-      {/* =================================================================== */}
       <div id="scouting-dossier-canvas" ref={dossierRef} className="w-full max-w-full bg-[#EEF0EE] p-[10px] flex flex-col gap-[10px] rounded-[8px]">
-        {/* ----------------------------------------------------------------- */}
         {/* FLOOR 1: Bio & Polar Pizza Rose Radar Section                     */}
-        {/* ----------------------------------------------------------------- */}
         <ScoutingFloor01
           t={t}
           lang={lang}
@@ -187,9 +181,7 @@ const ScoutingReport: React.FC = () => {
           topPlayers={topPlayers}
         />
 
-        {/* ----------------------------------------------------------------- */}
         {/* FLOOR 2: Similarity & Real Event Pitches Section                  */}
-        {/* ----------------------------------------------------------------- */}
         <ScoutingFloor02
           playerId={playerId}
           playerName={playerName}
@@ -210,9 +202,7 @@ const ScoutingReport: React.FC = () => {
           onSelectPlayer={onSelectPlayer}
         />
 
-        {/* ----------------------------------------------------------------- */}
         {/* FLOOR 3: Distributions & Defending Section                         */}
-        {/* ----------------------------------------------------------------- */}
         <ScoutingFloor03
           beeswarmStrips={beeswarmStrips}
           getTopStripPeers={getTopStripPeers}
@@ -241,9 +231,7 @@ const ScoutingReport: React.FC = () => {
         />
       </div>
 
-      {/* =================================================================== */}
       {/* TIER 3: BOTTOM EXPORT BUTTONS                                       */}
-      {/* =================================================================== */}
       <ScoutingExportBar
         onDownloadPNG={handleDownloadPNG}
         onDownloadPDF={handleDownloadPDF}

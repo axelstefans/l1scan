@@ -38,9 +38,7 @@ export function getSimilarityColorClass(score: number): string {
   return 'text-[#dc4c41]';
 }
 
-// ----------------------------------------------------------------------------
 // Props Interface
-// ----------------------------------------------------------------------------
 
 export interface ScoutingFloor02Props {
   playerId: number;
@@ -62,9 +60,7 @@ export interface ScoutingFloor02Props {
   onSelectPlayer?: (targetId: number) => void;
 }
 
-// ----------------------------------------------------------------------------
 // Component Implementation
-// ----------------------------------------------------------------------------
 
 const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
   playerId,

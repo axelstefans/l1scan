@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
-    description="Data API for Liga 1 Scout Dashboard"
+    description="Data API for L1Scan Dashboard"
 )
 
 @app.on_event("startup")

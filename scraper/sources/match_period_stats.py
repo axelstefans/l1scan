@@ -97,7 +97,6 @@ def scrape_and_store_match_period_stats(conn, api_client, matches=None, test_mod
 
     logger.info(f"Checking match period stats for {len(played_matches)} played matches...")
 
-    # Step 1: Pre-filtering with skipping query
     unprocessed_matches = []
     for match in played_matches:
         match_id = match["match_id"]
@@ -121,7 +120,6 @@ def scrape_and_store_match_period_stats(conn, api_client, matches=None, test_mod
     total_count = len(matches_to_process)
     logger.info(f"Targeting {total_count} matches for period stats and goal incidents.")
 
-    # Step 3: Session Warm-up
     try:
         driver = api_client.sofascore._ensure_driver()
         logger.info("Initializing session: Navigating to SofaScore homepage for Cloudflare warm-up...")

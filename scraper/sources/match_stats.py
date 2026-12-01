@@ -156,9 +156,7 @@ def scrape_and_store_match_stats(conn, sofascore_lanus, matches) -> int:
         success = False
         for attempt in range(1, config.MAX_RETRIES + 1):
             try:
-                # ==========================================
                 # NUEVO: Extraer Formaciones y Posiciones primero
-                # ==========================================
                 tactical_positions = {}
                 sub_inferred_positions = {}
                 sub_replaced_players = {}
@@ -197,7 +195,6 @@ def scrape_and_store_match_stats(conn, sofascore_lanus, matches) -> int:
                     save_match_substitutions(conn, match_id, home_team_id, away_team_id, incidents_list)
 
                 time.sleep(1) # Pequeño delay de cortesía después de la llamada extra
-                # ==========================================
                 
                 # LanusStats get_players_match_stats returns [home_df, away_df]
                 dfs = sofascore_lanus.get_players_match_stats(match_url)

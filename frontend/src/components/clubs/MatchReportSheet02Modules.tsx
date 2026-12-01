@@ -445,9 +445,7 @@ export const BoxEntriesPitchModule: React.FC<BoxEntriesPitchModuleProps> = ({
   );
 };
 
-// ============================================================================
 // HELPER: ESCALAS Y TICKS ADAPTATIVOS PARA DOT PLOTS
-// ============================================================================
 
 function computeDumbbellScale(maxVal: number): { maxScale: number; ticks: number[] } {
   let step = 20;
@@ -488,9 +486,7 @@ const STAGE_LABELS_ES: Record<string, string> = {
 
 const LANE_LABELS_ES: Record<string, string> = { left: 'Izquierda', centre: 'Centro', right: 'Derecha' };
 
-// ============================================================================
 // BASE REUTILIZABLE: CLEVELAND DOT PLOT / DUMBBELL EN "L" ABIERTA
-// ============================================================================
 
 interface DumbbellDotPlotModuleProps {
   moduleNumber: '05' | '06';
@@ -693,9 +689,7 @@ const DumbbellDotPlotModule: React.FC<DumbbellDotPlotModuleProps> = ({
   );
 };
 
-// ============================================================================
 // MÓDULO 05: NESTED POSSESSION STAGES
-// ============================================================================
 
 export interface NestedPossessionStagesModuleProps {
   moduleData: NestedPossessionStagesModuleData | null;
@@ -737,9 +731,7 @@ export const NestedPossessionStagesModule05: React.FC<NestedPossessionStagesModu
   );
 };
 
-// ============================================================================
 // MÓDULO 06: ENTRY ORIGIN LANE
-// ============================================================================
 
 export interface EntryOriginLaneModuleProps {
   moduleData: EntryOriginLaneModuleData | null;
