@@ -46,10 +46,16 @@ def get_team_matches(
 def get_team_shot_zones(
     team_id: int,
     tournament: Optional[str] = Query(None, description="Filter by tournament: Apertura or Clausura"),
+    include_penalties: bool = Query(False, description="Include penalty shots in shot zones and tactics summary (default: False)"),
     db: sqlite3.Connection = Depends(get_db)
 ):
     """Get spatial shot distribution across a 5x6 pitch grid for both shots taken and conceded."""
-    zones = team_repo.get_team_shot_zones(db, team_id, tournament)
+    zones = team_repo.get_team_shot_zones(
+        db,
+        team_id,
+        tournament,
+        include_penalties=include_penalties,
+    )
     if not zones:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Team {team_id} not found")
     return zones

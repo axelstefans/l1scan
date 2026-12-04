@@ -1,14 +1,15 @@
 import sqlite3
 from typing import List, Dict, Any, Optional
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, Depends, HTTPException, Response, status, Query
 
 from ..core.database import get_db
-from ..core.tournaments import TournamentParam, resolve_min_minutes
+from ..core.tournaments import TournamentParam, resolve_heatmap_source, resolve_min_minutes
 from ..schemas.player import (
     PlayerProfile,
     PlayerSeasonStats,
     PlayerMatchStats,
     PlayerSearchResult,
+    PlayerHeatmapPoint,
     PlayerPass,
     SimilarPlayer,
     PlayerXtZonesResponse,
@@ -66,17 +67,19 @@ def get_player_match_stats(
 
     return player_repo.get_player_match_stats(db, player_id, tournament=tournament)
 
-@router.get("/{player_id}/heatmap", response_model=List[Dict[str, Any]])
+@router.get("/{player_id}/heatmap", response_model=List[PlayerHeatmapPoint])
 def get_player_heatmap(
     player_id: int,
+    response: Response,
     tournament: TournamentParam = Query("all", description="Tournament filter: 'all', 'Apertura', or 'Clausura'"),
     db: sqlite3.Connection = Depends(get_db),
 ):
-    """Get player's season heatmap coordinates from the database."""
+    """Get player's season/tournament heatmap coordinates with provenance (`source` + `X-Heatmap-Source`)."""
     profile = player_repo.get_player_profile(db, player_id)
     if not profile:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Player not found")
 
+    response.headers["X-Heatmap-Source"] = resolve_heatmap_source(tournament)
     return player_repo.get_player_heatmap(db, player_id, tournament=tournament)
 
 @router.get("/{player_id}/shotmap", response_model=List[Dict[str, Any]])
@@ -138,7 +141,7 @@ def get_player_defending(
 def get_similar_players(
     player_id: int,
     limit: int = Query(10, ge=1, le=50, description="Maximum number of similar players to return"),
-    min_minutes: Optional[int] = Query(None, ge=0, description="Minimum minutes played for candidates (defaults to 450 all, 232 Apertura, 218 Clausura)"),
+    min_minutes: Optional[int] = Query(None, ge=0, description="Minimum minutes played for candidates (defaults to 450 all, 225 Apertura, 225 Clausura)"),
     same_role: bool = Query(False, description="Filter candidates by the same tactical role group if qualified"),
     percentile_basis: str = Query("group", description="Percentile basis: 'group' (default) or 'role'"),
     tournament: TournamentParam = Query("all", description="Tournament filter: 'all', 'Apertura', or 'Clausura'"),

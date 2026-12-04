@@ -11,8 +11,8 @@ class TeamRef(BaseModel):
 
 class YellowCardsSplit(BaseModel):
     total: int
-    first_half: int = 0
-    second_half: int = 0
+    first_half: Optional[int] = None
+    second_half: Optional[int] = None
 
 
 class RefereeSummary(BaseModel):
@@ -22,20 +22,21 @@ class RefereeSummary(BaseModel):
     country: str = "Peru"
     category: Optional[str] = "FIFA / CONAR"
     matches_count: int
+    stats_matches_count: Optional[int] = None  # matches with match_period_stats available
     yellow_cards_total: int
-    yellow_cards_avg: float
+    yellow_cards_avg: Optional[float] = None
     red_cards_total: int
-    red_cards_avg: float
-    cards_avg: float  # (yellow + red per match)
-    cards_1t_avg: float = 0.0  # cards in first half per match
-    cards_2t_avg: float = 0.0  # cards in second half per match
-    over_1_5_cards_1t_pct: float = 0.0  # percentage of matches with > 1.5 cards in 1T
+    red_cards_avg: Optional[float] = None
+    cards_avg: Optional[float] = None  # (yellow + red per match with mps)
+    cards_1t_avg: Optional[float] = None  # cards in first half per match with 1ST mps
+    cards_2t_avg: Optional[float] = None  # cards in second half per match with 2ND mps
+    over_1_5_cards_1t_pct: Optional[float] = None  # percentage of matches with > 1.5 cards in 1T
     over_1_5_cards_1t_count: int = 0  # matches with > 1.5 cards in 1T
     penalties_total: int
-    penalties_avg: float
-    fouls_avg: float
-    over_4_5_cards_pct: float  # percentage of matches with > 4.5 total cards
-    home_cards_pct: float  # cards shown to home team vs total
+    penalties_avg: Optional[float] = None
+    fouls_avg: Optional[float] = None
+    over_4_5_cards_pct: Optional[float] = None  # percentage of matches with > 4.5 total cards
+    home_cards_pct: float  # cards shown to home team vs total (Bayesian smoothed)
     sample_label: str = "Suficiente"  # "Suficiente" (>= 3 PJ) o "Muestra en construcción" (< 3 PJ)
     is_sample_sufficient: bool = True  # True si matches_count >= 3
 
@@ -49,12 +50,12 @@ class RefereeMatchItem(BaseModel):
     away_team: TeamRef
     home_score: Optional[int] = 0
     away_score: Optional[int] = 0
-    yellow_cards: int
+    yellow_cards: Optional[int] = None
     yellow_cards_split: Optional[YellowCardsSplit] = None
-    red_cards: int
-    fouls: int
+    red_cards: Optional[int] = None
+    fouls: Optional[int] = None
     penalties: int
-    over_4_5_cards: bool
+    over_4_5_cards: Optional[bool] = None
 
 
 class RefereeDetailResponse(BaseModel):

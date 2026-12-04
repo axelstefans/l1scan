@@ -36,6 +36,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "OPTIONS"], # Dashboard is read-only + POST for simulate
     allow_headers=["*"],
+    expose_headers=["X-Heatmap-Source"],
 )
 
 # Include routers

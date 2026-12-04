@@ -88,6 +88,14 @@ class TeamMetricEntry(BaseModel):
     passes_total: Optional[int] = None
     xg_per_match: Optional[float] = None
     xga_per_match: Optional[float] = None
+    shots_per_match: Optional[float] = None
+    shots_conceded_per_match: Optional[float] = None
+    npxg_per_match: Optional[float] = None
+    npxg_xt_pg: Optional[float] = None
+    high_recoveries_per_match: Optional[float] = None
+    defensive_actions_per_match: Optional[float] = None
+    passes_into_box_per_match: Optional[float] = None
+    npxg_per_shot: Optional[float] = None
     field_tilt_pct: Optional[float] = None
     conversion_ratio: Optional[float] = None
     set_piece_xg: Optional[float] = 0.0
@@ -136,6 +144,7 @@ class TeamShotZonesResponse(BaseModel):
     team_id: int
     team_name: str
     tournament: Optional[str] = None
+    include_penalties: bool = False
     total_shots_taken: int
     total_xg_taken: float
     total_shots_conceded: int

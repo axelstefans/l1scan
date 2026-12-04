@@ -1,3 +1,4 @@
+import math
 import sqlite3
 from typing import List, Dict, Any, Optional
 from datetime import datetime, date
@@ -48,41 +49,66 @@ VOLUME_STATS = {
 }
 
 # Metrics that are percentages and must be qualified by a minimum sample volume
-# to prevent 1-attempt 100% distortions:
+# of TOTAL ATTEMPTS (denominator) to eliminate survivorship bias and prevent
+# small-sample 100% distortions.
+# Where `attempt_expr` is specified, total attempts are aggregated from
+# `player_match_stats` (scoped to the latest season and optional tournament).
+# Where `pss_attempt_col` is specified, the denominator column is read directly
+# from `player_season_stats` / `player_tournament_stats`.
 PERCENTAGE_STATS = {
     "accurate_passes_percentage": {
         "col": "pss.accurate_passes_percentage",
-        "sample_filter": "pss.accurate_passes >= 100",
+        "attempt_expr": "pms.total_passes",
+        "min_attempts": 150,
+        "tournament_min_attempts": 75,
     },
     "ground_duels_won_percentage": {
         "col": "pss.ground_duels_won_percentage",
-        "sample_filter": "pss.ground_duels_won >= 20",
+        "attempt_expr": "pms.ground_duels_won + pms.ground_duels_lost",
+        "min_attempts": 40,
+        "tournament_min_attempts": 20,
     },
     "aerial_duels_won_percentage": {
         "col": "pss.aerial_duels_won_percentage",
-        "sample_filter": "pss.aerial_duels_won >= 10",
+        "attempt_expr": "pms.aerial_duels_won + pms.aerial_duels_lost",
+        "min_attempts": 20,
+        "tournament_min_attempts": 10,
     },
     "successful_dribbles_percentage": {
         "col": "pss.successful_dribbles_percentage",
-        "sample_filter": "pss.successful_dribbles >= 10",
+        "attempt_expr": "pms.total_dribbles",
+        "min_attempts": 20,
+        "tournament_min_attempts": 10,
     },
     "total_duels_won_percentage": {
         "col": "pss.total_duels_won_percentage",
-        "sample_filter": "pss.total_duels_won >= 30",
+        "attempt_expr": "pms.total_duels_won + pms.total_duels_lost",
+        "min_attempts": 60,
+        "tournament_min_attempts": 30,
     },
     "accurate_crosses_percentage": {
         "col": "pss.accurate_crosses_percentage",
-        "sample_filter": "pss.accurate_crosses >= 10",
+        "attempt_expr": "pms.total_crosses",
+        "min_attempts": 25,
+        "tournament_min_attempts": 13,
     },
     "accurate_long_balls_percentage": {
         "col": "pss.accurate_long_balls_percentage",
-        "sample_filter": "pss.accurate_long_balls >= 15",
+        "attempt_expr": "pms.total_long_balls",
+        "min_attempts": 30,
+        "tournament_min_attempts": 15,
     },
     "goal_conversion_percentage": {
         "col": "pss.goal_conversion_percentage",
-        "sample_filter": "pss.total_shots >= 15",
+        "pss_attempt_col": "pss.total_shots",
+        "min_attempts": 15,
+        "tournament_min_attempts": 8,
     },
 }
+
+# Minimum shots faced required for GK save_pct rankings (enforced in both full
+# season and single tournament modes to avoid small-sample percentage noise).
+GK_SAVE_PCT_MIN_SHOTS_FACED = 15
 
 # Metrics that are direct numbers without per-90 conversion:
 DIRECT_STATS = {
@@ -93,20 +119,25 @@ DIRECT_STATS = {
     "xt_carry_pos_p90": "ROUND(psx.xt_carry_pos_p90, 3)",
     "xt_total_net_p90": "ROUND(psx.xt_total_net_p90, 3)",
     "save_pct": (
-        "ROUND(CASE WHEN (COALESCE(pss.saves, 0) + COALESCE(pss.goals_conceded_inside_box, 0) "
-        "+ COALESCE(pss.goals_conceded_outside_box, 0)) > 0 "
-        "THEN (CAST(COALESCE(pss.saves, 0) AS FLOAT) / (COALESCE(pss.saves, 0) "
-        "+ COALESCE(pss.goals_conceded_inside_box, 0) + COALESCE(pss.goals_conceded_outside_box, 0))) * 100.0 "
+        "ROUND(CASE WHEN pss.saves IS NOT NULL "
+        "AND pss.goals_conceded_inside_box IS NOT NULL "
+        "AND pss.goals_conceded_outside_box IS NOT NULL "
+        "AND (pss.saves + pss.goals_conceded_inside_box + pss.goals_conceded_outside_box) > 0 "
+        "THEN (CAST(pss.saves AS FLOAT) / "
+        "(pss.saves + pss.goals_conceded_inside_box + pss.goals_conceded_outside_box)) * 100.0 "
         "ELSE NULL END, 1)"
     ),
     "goals_conceded_p90": (
         "ROUND(CASE WHEN pss.minutes_played > 0 "
-        "THEN (CAST(COALESCE(pss.goals_conceded_inside_box, 0) + COALESCE(pss.goals_conceded_outside_box, 0) AS FLOAT) "
+        "AND pss.goals_conceded_inside_box IS NOT NULL "
+        "AND pss.goals_conceded_outside_box IS NOT NULL "
+        "THEN (CAST(pss.goals_conceded_inside_box + pss.goals_conceded_outside_box AS FLOAT) "
         "/ pss.minutes_played) * 90.0 ELSE NULL END, 2)"
     ),
     "clean_sheets_rate": (
-        "ROUND(CASE WHEN COALESCE(pss.appearances, 0) > 0 "
-        "THEN (CAST(COALESCE(pss.clean_sheets, 0) AS FLOAT) / pss.appearances) * 100.0 "
+        "ROUND(CASE WHEN pss.clean_sheets IS NOT NULL "
+        "AND pss.appearances IS NOT NULL AND pss.appearances > 0 "
+        "THEN (CAST(pss.clean_sheets AS FLOAT) / pss.appearances) * 100.0 "
         "ELSE NULL END, 1)"
     ),
     "goals_prevented_p90": (
@@ -122,20 +153,36 @@ DIRECT_STATS = {
 }
 
 GK_XGOT_RANKING_STATS = {"goals_prevented_p90", "xgot_faced_p90"}
+XT_RANKING_STATS = {
+    "xt_total_pos_p90",
+    "xt_pass_pos_p90",
+    "xt_carry_pos_p90",
+    "xt_total_net_p90",
+}
 
 # Inverted metrics where lower values rank better
 INVERTED_RANKING_STATS = {"goals_conceded_p90"}
 
-TOURNAMENT_SAMPLE_FILTERS = {
-    "accurate_passes_percentage": "pss.accurate_passes >= 50",
-    "ground_duels_won_percentage": "pss.ground_duels_won >= 10",
-    "aerial_duels_won_percentage": "pss.aerial_duels_won >= 5",
-    "successful_dribbles_percentage": "pss.successful_dribbles >= 5",
-    "total_duels_won_percentage": "pss.total_duels_won >= 15",
-    "accurate_crosses_percentage": "pss.accurate_crosses >= 5",
-    "accurate_long_balls_percentage": "pss.accurate_long_balls >= 8",
-    "goal_conversion_percentage": "pss.total_shots >= 8",
-}
+
+def _build_attempt_totals_cte(attempt_expr: str, single_t: bool) -> str:
+    tourney_filter = (
+        "AND m.match_id IN (SELECT DISTINCT match_id FROM team_match_metrics WHERE season_id = ? AND tournament = ?)"
+        if single_t
+        else ""
+    )
+    return f"""
+WITH attempt_totals AS (
+    SELECT
+        pms.player_id,
+        SUM({attempt_expr}) AS total_attempts
+    FROM player_match_stats pms
+    JOIN matches m ON m.match_id = pms.match_id
+    WHERE m.season_id = ?
+      AND m.status = 'played'
+      {tourney_filter}
+    GROUP BY pms.player_id
+)
+"""
 
 # Strict whitelist of allowed fields to sort by to prevent SQL injection
 ALLOWED_RANKING_STATS = {
@@ -152,11 +199,15 @@ def get_player_rankings(
     min_minutes: Optional[int] = None,
     role_group: Optional[str] = None,
     tournament: str = "all",
+    exclude_goalkeepers: bool = False,
 ) -> List[Dict[str, Any]]:
     """
     Fetch top players for a specific stat.
     Supports `tournament` ('all', 'Apertura', 'Clausura') with proportional minute
-    thresholds (450 / 232 / 218) when `min_minutes` is omitted.
+    thresholds (450 / 225 / 225) when `min_minutes` is omitted.
+    For `xt_*` metrics, qualification (`min_minutes`) and reported `minutes_played`
+    are read from `psx.minutes_played` (`player_season_xt` / `player_tournament_xt`)
+    to stay aligned with `/players/{id}/xt-zones`.
     """
     if stat not in ALLOWED_RANKING_STATS:
         raise ValueError(f"Stat '{stat}' is not allowed for ranking.")
@@ -164,12 +215,14 @@ def get_player_rankings(
     single_t = is_single_tournament(tournament)
     effective_min = resolve_min_minutes(tournament, min_minutes)
     uses_gk_xgot = stat in GK_XGOT_RANKING_STATS
-    season_id = resolve_latest_season_id(db) if (single_t or uses_gk_xgot) else None
-    if (single_t or uses_gk_xgot) and season_id is None:
+    uses_xt = stat in XT_RANKING_STATS
+    uses_pms_attempts = stat in PERCENTAGE_STATS and "attempt_expr" in PERCENTAGE_STATS[stat]
+    season_id = resolve_latest_season_id(db) if (single_t or uses_gk_xgot or uses_pms_attempts) else None
+    if (single_t or uses_gk_xgot or uses_pms_attempts) and season_id is None:
         return []
 
     cte_params: List[Any] = []
-    if uses_gk_xgot:
+    if uses_gk_xgot or uses_pms_attempts:
         if single_t:
             cte_params.extend([season_id, season_id, tournament])
         else:
@@ -183,9 +236,14 @@ def get_player_rankings(
         where_clauses.append("pss.tournament = ?")
         params.extend([season_id, tournament])
 
+    minutes_col = "psx.minutes_played" if uses_xt else "pss.minutes_played"
     if effective_min > 0:
-        where_clauses.append("pss.minutes_played >= ?")
+        where_clauses.append(f"{minutes_col} >= ?")
         params.append(effective_min)
+
+    if exclude_goalkeepers:
+        where_clauses.append("COALESCE(p.position_group, '') != 'Goalkeeper'")
+        where_clauses.append("UPPER(COALESCE(p.position, '')) NOT IN ('G', 'GK')")
 
     if position_group:
         normalized_pos = position_group.strip().lower()
@@ -218,21 +276,45 @@ def get_player_rankings(
         col = info["col"]
         val_expr = f"ROUND({col}, 2)"
         where_clauses.append(f"{col} IS NOT NULL")
-        sample_filter = TOURNAMENT_SAMPLE_FILTERS.get(stat) if single_t else info.get("sample_filter")
-        if sample_filter:
-            where_clauses.append(sample_filter)
+        min_attempts = info["tournament_min_attempts"] if single_t else info["min_attempts"]
+        if uses_pms_attempts:
+            where_clauses.append("att.total_attempts IS NOT NULL AND att.total_attempts >= ?")
+            params.append(min_attempts)
+        elif "pss_attempt_col" in info:
+            attempt_col = info["pss_attempt_col"]
+            where_clauses.append(f"{attempt_col} IS NOT NULL AND {attempt_col} >= ?")
+            params.append(min_attempts)
         order_expr = val_expr
     else:
         col = DIRECT_STATS[stat]
         val_expr = col
-        where_clauses.append(f"{ALLOWED_RANKING_STATS[stat]} IS NOT NULL")
+        where_clauses.append(f"({val_expr}) IS NOT NULL")
+        if stat == "save_pct":
+            where_clauses.append(
+                "(pss.saves + pss.goals_conceded_inside_box + pss.goals_conceded_outside_box) >= ?"
+            )
+            params.append(GK_SAVE_PCT_MIN_SHOTS_FACED)
+        elif stat == "clean_sheets_rate":
+            min_appearances = math.ceil(effective_min / 90.0) if effective_min > 0 else 1
+            where_clauses.append("pss.appearances >= ?")
+            params.append(min_appearances)
+        elif stat in GK_XGOT_RANKING_STATS and effective_min > 0:
+            where_clauses.append("gxa.xgot_minutes >= ?")
+            params.append(effective_min)
         order_expr = val_expr
 
     where_sql = " AND ".join(where_clauses) if where_clauses else "1=1"
     params.append(limit)
 
-    cte_sql = build_gk_xgot_cte(tournament) if uses_gk_xgot else ""
-    gk_join_sql = "LEFT JOIN gk_xgot_agg gxa ON gxa.player_id = pss.player_id" if uses_gk_xgot else ""
+    if uses_gk_xgot:
+        cte_sql = build_gk_xgot_cte(tournament)
+        extra_join_sql = "LEFT JOIN gk_xgot_agg gxa ON gxa.player_id = pss.player_id"
+    elif uses_pms_attempts:
+        cte_sql = _build_attempt_totals_cte(PERCENTAGE_STATS[stat]["attempt_expr"], single_t)
+        extra_join_sql = "JOIN attempt_totals att ON att.player_id = pss.player_id"
+    else:
+        cte_sql = ""
+        extra_join_sql = ""
     order_dir = "ASC" if stat in INVERTED_RANKING_STATS else "DESC"
 
     if single_t:
@@ -264,13 +346,13 @@ def get_player_rankings(
             p.position_group,
             p.position,
             prg.role_group,
-            pss.minutes_played,
+            {minutes_col} as minutes_played,
             ROUND(pss.accurate_passes_percentage, 2) as accurate_passes_percentage,
             {val_expr} as value
         FROM {stats_table} pss
         JOIN players p ON pss.player_id = p.player_id
         {xt_join}
-        {gk_join_sql}
+        {extra_join_sql}
         LEFT JOIN player_role_groups prg ON p.player_id = prg.player_id
         {team_join}
         WHERE {where_sql}

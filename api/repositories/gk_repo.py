@@ -15,7 +15,9 @@ MIN_QUALIFIED_GK_MINUTES = 450
 
 # Pitch coordinate bounds (0-100 Opta/Sofascore scale, own goal at x = 0)
 SIX_YARD_MAX_X, SIX_YARD_MIN_Y, SIX_YARD_MAX_Y = 5.5, 36.8, 63.2
-EIGHTEEN_YARD_MAX_X, EIGHTEEN_YARD_MIN_Y, EIGHTEEN_YARD_MAX_Y = 16.5, 21.1, 78.9
+# 16.5m / 105.0m * 100 = 15.714 (FIFA regulation 18-yard box depth on 0-100 scale)
+EIGHTEEN_YARD_MAX_X = round((16.5 / 105.0) * 100.0, 3)  # 15.714
+EIGHTEEN_YARD_MIN_Y, EIGHTEEN_YARD_MAX_Y = 21.1, 78.9
 
 
 class NotGoalkeeperError(ValueError):
@@ -110,20 +112,12 @@ def _fetch_all_gks_season(
         """
         SELECT p.player_id, p.name AS player_name,
                COALESCE(pss.team_id, p.team_id) AS team_id, COALESCE(t.name, '') AS team_name,
-               COALESCE(pss.appearances, 0) AS appearances, COALESCE(pss.started, 0) AS started,
-               COALESCE(pss.minutes_played, 0) AS minutes_played, COALESCE(pss.saves, 0) AS saves,
-               COALESCE(pss.clean_sheets, 0) AS clean_sheets,
-               COALESCE(pss.saved_shots_inside_box, 0) AS saved_shots_inside_box,
-               COALESCE(pss.saved_shots_outside_box, 0) AS saved_shots_outside_box,
-               COALESCE(pss.goals_conceded_inside_box, 0) AS goals_conceded_inside_box,
-               COALESCE(pss.goals_conceded_outside_box, 0) AS goals_conceded_outside_box,
-               COALESCE(pss.high_claims, 0) AS high_claims, COALESCE(pss.runs_out, 0) AS runs_out,
-               COALESCE(pss.successful_runs_out, 0) AS successful_runs_out, COALESCE(pss.punches, 0) AS punches,
-               COALESCE(pss.accurate_passes_percentage, 0.0) AS accurate_passes_percentage,
-               COALESCE(pss.accurate_long_balls_percentage, 0.0) AS accurate_long_balls_percentage,
-               COALESCE(pss.error_lead_to_shot, 0) AS error_lead_to_shot,
-               COALESCE(pss.error_lead_to_goal, 0) AS error_lead_to_goal,
-               COALESCE(xt.xt_pass_pos_p90, 0.0) AS xt_pass_pos_p90
+               pss.appearances, pss.started, pss.minutes_played, pss.saves, pss.clean_sheets,
+               pss.saved_shots_inside_box, pss.saved_shots_outside_box,
+               pss.goals_conceded_inside_box, pss.goals_conceded_outside_box,
+               pss.high_claims, pss.runs_out, pss.successful_runs_out, pss.punches,
+               pss.accurate_passes_percentage, pss.accurate_long_balls_percentage,
+               pss.error_lead_to_shot, pss.error_lead_to_goal, xt.xt_pass_pos_p90
         FROM player_season_stats pss
         JOIN players p ON p.player_id = pss.player_id
         LEFT JOIN teams t ON t.team_id = COALESCE(pss.team_id, p.team_id)
@@ -480,13 +474,13 @@ def _compute_gk_metrics(
     save_pct: Optional[float] = None
     if saves is not None and gc_total is not None:
         save_denom = int(saves) + gc_total
-        save_pct = (int(saves) / save_denom) * 100.0 if save_denom > 0 else 0.0
+        save_pct = (int(saves) / save_denom) * 100.0 if save_denom > 0 else None
 
     gc_p90 = (gc_total / mins) * 90.0 if gc_total is not None else None
     cs_pct = (
         (int(row["clean_sheets"]) / int(apps)) * 100.0
         if (row["clean_sheets"] is not None and apps is not None and int(apps) > 0)
-        else (0.0 if row["clean_sheets"] is not None else None)
+        else None
     )
 
     sot_goals = sum(1 for s in shots_faced if str(s["shot_type"]).lower() == "goal")

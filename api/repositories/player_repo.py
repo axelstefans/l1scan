@@ -2,9 +2,10 @@ import sqlite3
 from typing import Optional, List, Dict, Any
 import pandas as pd
 import joblib
-from scraper.sources.xt_model import MODEL_VERSION, compute_p90, coord_to_cell, is_corner_g1
+from scraper.sources.xt_model import MODEL_VERSION, SHRINKAGE_M, compute_p90, coord_to_cell, is_corner_g1
 from ..core.roles import get_cohort_role_group
 from ..core.tournaments import (
+    HEATMAP_SOURCE_SOFASCORE,
     TOURNAMENT_MIN_MINUTES,
     build_empty_tournament_season_stats,
     is_single_tournament,
@@ -577,14 +578,28 @@ def get_player_heatmap(
         "SELECT heatmap_json FROM player_heatmaps WHERE player_id = ? ORDER BY season_id DESC LIMIT 1",
         (player_id,)
     ).fetchone()
-    
+
     if not row or not row['heatmap_json']:
         return []
-        
+
     try:
-        return json.loads(row['heatmap_json'])
-    except:
+        raw_points = json.loads(row['heatmap_json'])
+    except Exception:
         return []
+
+    if not isinstance(raw_points, list):
+        return []
+
+    return [
+        {
+            "x": int(round(float(pt["x"]))),
+            "y": int(round(float(pt["y"]))),
+            "count": int(pt["count"]),
+            "source": HEATMAP_SOURCE_SOFASCORE,
+        }
+        for pt in raw_points
+        if isinstance(pt, dict) and "x" in pt and "y" in pt and "count" in pt
+    ]
 
 def get_player_xt_zones(
     db: sqlite3.Connection,
@@ -618,7 +633,7 @@ def get_player_xt_zones(
 
     grid_rows = db.execute(
         """
-        SELECT col_idx, row_idx, x_min, x_max, y_min, y_max, xt_value
+        SELECT col_idx, row_idx, x_min, x_max, y_min, y_max, xt_value, total_actions, shots_count
         FROM xt_grid_cells
         WHERE season_id = ? AND model_version = ?
         ORDER BY col_idx ASC, row_idx ASC
@@ -645,8 +660,11 @@ def get_player_xt_zones(
             "xt_pass_pos": 0.0,
             "xt_carry_pos": 0.0,
             "xt_total_pos": 0.0,
+            "xt_total_pos_p90": None,
             "xt_total_net": 0.0,
             "actions_count": 0,
+            "total_actions": int(r["total_actions"] or 0),
+            "shots_count": int(r["shots_count"] or 0),
         }
 
     scope_sql = "m.season_id = ? AND m.status = 'played'"
@@ -748,11 +766,14 @@ def get_player_xt_zones(
 
     xt_total_pos = xt_pass_pos + xt_carry_pos
     xt_total_net = xt_pass_net + xt_carry_net
+    for cell in cells_map.values():
+        cell["xt_total_pos_p90"] = compute_p90(cell["xt_total_pos"], minutes_played) if minutes_played > 0 else None
 
     return {
         "player_id": player_id,
         "season_id": season_id,
         "model_version": MODEL_VERSION,
+        "shrinkage_m": float(SHRINKAGE_M),
         "minutes_played": minutes_played,
         "xt_total_pos": xt_total_pos,
         "xt_pass_pos": xt_pass_pos,

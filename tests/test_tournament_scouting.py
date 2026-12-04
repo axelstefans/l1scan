@@ -126,7 +126,7 @@ def test_zubczuk_apertura_clausura_consistency():
     assert gk_cl["meta"]["minutes_played"] == 1530
     assert gk_cl["meta"]["qualified_gk_count"] == 25
     assert gk_cl["exits_aerial"]["high_claims"] == 11
-    assert gk_cl["sweeper_actions"]["summary"]["outside_box_sweeper"] == 5
+    assert gk_cl["sweeper_actions"]["summary"]["outside_box_sweeper"] == 6
     assert gk_cl["box_breakdown"]["saves_outside_box"] is None
 
     # Exact additive partitioning: Apertura + Clausura == all
@@ -156,7 +156,7 @@ def test_zubczuk_apertura_clausura_consistency():
         gk_ap["sweeper_actions"]["summary"]["outside_box_sweeper"]
         + gk_cl["sweeper_actions"]["summary"]["outside_box_sweeper"]
         == gk_all["sweeper_actions"]["summary"]["outside_box_sweeper"]
-        == 12
+        == 13
     )
 
     # 4. Passes additive partitioning
@@ -226,13 +226,23 @@ def test_outfield_apertura_clausura_consistency_and_rankings():
 @requires_db
 def test_tournament_heatmap_synthesis_schema_and_bounds():
     for pid in (ZUBCZUK_ID, LLIUYA_ID):
-        hm_all = client.get(f"/api/players/{pid}/heatmap?tournament=all").json()
-        hm_ap = client.get(f"/api/players/{pid}/heatmap?tournament=Apertura").json()
-        hm_cl = client.get(f"/api/players/{pid}/heatmap?tournament=Clausura").json()
+        r_all = client.get(f"/api/players/{pid}/heatmap?tournament=all")
+        r_ap = client.get(f"/api/players/{pid}/heatmap?tournament=Apertura")
+        r_cl = client.get(f"/api/players/{pid}/heatmap?tournament=Clausura")
+        assert r_all.headers.get("X-Heatmap-Source") == "sofascore_heatmap"
+        assert r_ap.headers.get("X-Heatmap-Source") == "event_aggregate"
+        assert r_cl.headers.get("X-Heatmap-Source") == "event_aggregate"
+        hm_all = r_all.json()
+        hm_ap = r_ap.json()
+        hm_cl = r_cl.json()
         assert len(hm_all) > 0 and len(hm_ap) > 0 and len(hm_cl) > 0
-        expected_keys = {"x", "y", "count"}
+        expected_keys = {"x", "y", "count", "source"}
+        for pt in hm_all[:20]:
+            assert set(pt.keys()) == expected_keys
+            assert pt["source"] == "sofascore_heatmap"
         for pt in hm_ap[:20] + hm_cl[:20]:
             assert set(pt.keys()) == expected_keys
+            assert pt["source"] == "event_aggregate"
             assert isinstance(pt["x"], int) and 0 <= pt["x"] <= 100
             assert isinstance(pt["y"], int) and 0 <= pt["y"] <= 100
             assert isinstance(pt["count"], int) and pt["count"] >= 1

@@ -31,6 +31,10 @@ GK_SIMILARITY_METRICS = [
     'xt_pass_pos_pct',
 ]
 
+# Minimum non-null shared metrics required (60%) before computing RMSE similarity
+MIN_SHARED_OUTFIELD_METRICS = 9  # 9 of 15 SIMILARITY_METRICS
+MIN_SHARED_GK_METRICS = 6        # 6 of 10 GK_SIMILARITY_METRICS
+
 
 def _compute_age(dob: Any, today: date) -> Optional[int]:
     if not dob:
@@ -79,6 +83,7 @@ def get_similar_players(
 
     is_gk = (pos_group == "Goalkeeper")
     active_metrics = GK_SIMILARITY_METRICS if is_gk else SIMILARITY_METRICS
+    min_shared_metrics = MIN_SHARED_GK_METRICS if is_gk else MIN_SHARED_OUTFIELD_METRICS
 
     if is_gk:
         target_cohort_role = None
@@ -134,10 +139,9 @@ def get_similar_players(
         return []
 
     target = dict(target_row)
-    if all(target.get(m) is None for m in active_metrics):
+    target_valid = {m: float(target[m]) for m in active_metrics if target.get(m) is not None}
+    if len(target_valid) < min_shared_metrics:
         return []
-
-    u = np.array([target.get(m) or 0.0 for m in active_metrics], dtype=float)
 
     cand_join_params: List[Any] = []
     if single_t:
@@ -176,11 +180,15 @@ def get_similar_players(
     results: List[Dict[str, Any]] = []
     for cand_row in candidates:
         c = dict(cand_row)
-        if all(c.get(m) is None for m in active_metrics):
+        diffs = [
+            target_valid[m] - float(c[m])
+            for m in target_valid
+            if c.get(m) is not None
+        ]
+        if len(diffs) < min_shared_metrics:
             continue
 
-        v = np.array([c.get(m) or 0.0 for m in active_metrics], dtype=float)
-        rmse = float(np.sqrt(np.mean((u - v) ** 2)))
+        rmse = float(np.sqrt(np.mean(np.square(diffs))))
         similarity_pct = round(max(0.0, 100.0 - rmse), 1)
         dob = c.get("date_of_birth")
 

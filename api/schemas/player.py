@@ -1,5 +1,7 @@
 from pydantic import BaseModel
-from typing import Optional, List
+from typing import Optional, List, Literal
+
+HeatmapSource = Literal["sofascore_heatmap", "event_aggregate"]
 
 class TeamBase(BaseModel):
     team_id: int
@@ -139,14 +141,18 @@ class PlayerXtZoneCell(BaseModel):
     xt_pass_pos: float
     xt_carry_pos: float
     xt_total_pos: float
+    xt_total_pos_p90: Optional[float] = None
     xt_total_net: float
     actions_count: int
+    total_actions: int = 0
+    shots_count: int = 0
 
 
 class PlayerXtZonesResponse(BaseModel):
     player_id: int
     season_id: int
     model_version: str
+    shrinkage_m: float = 10.0
     minutes_played: int
     xt_total_pos: float
     xt_pass_pos: float
@@ -180,6 +186,13 @@ class PlayerMatchStats(BaseModel):
     position: Optional[str] = None # Tactical position played
     position_source: Optional[str] = None # Provenance: starting_xi | sub_incident | spatial_inferred | fallback
     tournament_name: Optional[str] = None # Apertura/Clausura derived from date
+
+class PlayerHeatmapPoint(BaseModel):
+    x: int
+    y: int
+    count: int
+    source: HeatmapSource
+
 
 class PlayerPass(BaseModel):
     id: int

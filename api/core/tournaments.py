@@ -7,6 +7,10 @@ from collections import Counter
 from typing import Any, Dict, List, Literal, Optional, Tuple
 
 TournamentParam = Literal["all", "Apertura", "Clausura"]
+HeatmapSource = Literal["sofascore_heatmap", "event_aggregate"]
+
+HEATMAP_SOURCE_SOFASCORE: HeatmapSource = "sofascore_heatmap"
+HEATMAP_SOURCE_EVENT_AGGREGATE: HeatmapSource = "event_aggregate"
 
 TOURNAMENT_MIN_MINUTES: Dict[str, int] = {
     "all": 450,
@@ -26,6 +30,11 @@ GOAL_MOUTH_ZONES: Tuple[str, ...] = (
 
 def is_single_tournament(tournament: Optional[str]) -> bool:
     return tournament in ("Apertura", "Clausura")
+
+
+def resolve_heatmap_source(tournament: str) -> HeatmapSource:
+    """Return provenance source identifier for player heatmap points."""
+    return HEATMAP_SOURCE_EVENT_AGGREGATE if is_single_tournament(tournament) else HEATMAP_SOURCE_SOFASCORE
 
 
 def resolve_min_minutes(tournament: str, explicit_min_minutes: Optional[int]) -> int:
@@ -319,7 +328,7 @@ def synthesize_tournament_heatmap(
     )
 
     return [
-        {"x": x, "y": y, "count": cnt}
+        {"x": x, "y": y, "count": cnt, "source": HEATMAP_SOURCE_EVENT_AGGREGATE}
         for (x, y), cnt in sorted(counts.items())
     ]
 

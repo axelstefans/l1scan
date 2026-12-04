@@ -59,6 +59,12 @@ def get_position_fallback_coords(position_key: Optional[str]) -> Tuple[float, fl
 
 ELITE_TEAM_IDS = (2311, 2305, 2302, 2308)
 ALTITUDE_TEAM_IDS = (2301, 2308, 33895, 63760, 87854, 213609, 252254, 335557, 458584, 1082002)
+ACTIVE_SEASON_ID = 88529
+SET_PIECE_SITUATIONS = ("corner", "set-piece", "free-kick", "throw-in-set-piece")
+PITCH_LENGTH_M = 105.0
+PITCH_WIDTH_M = 68.0
+PENALTY_BOX_LENGTH_M = 16.5
+PENALTY_BOX_HALF_WIDTH_M = 20.16
 
 def _build_context_clause(
     context_filter: Optional[str],
@@ -177,8 +183,8 @@ def get_team_metrics(
     venue (all | home | away), and context_filter (all | vs_elite | vs_rest | altitude | sea_level).
     Returns metrics calculated from pre-aggregated team_match_metrics table under 10ms.
     """
-    where_clauses = []
-    params: List[Any] = []
+    where_clauses = ["tmm.season_id = ?"]
+    params: List[Any] = [ACTIVE_SEASON_ID]
 
     if tournament and tournament.strip().lower() in ('apertura', 'clausura'):
         normalized_tourn = 'Apertura' if tournament.strip().lower() == 'apertura' else 'Clausura'
@@ -258,12 +264,25 @@ def get_team_metrics(
             COALESCE(SUM(tmm.shots_inside_box_against), 0) as shots_conceded_inside_box,
             ROUND(COALESCE(SUM(tmm.xg_against), 0.0), 2) as xga,
             ROUND(COALESCE(SUM(tmm.xg_for), 0.0) - COALESCE(SUM(tmm.xg_against), 0.0), 2) as xgd,
-            ROUND(CAST(COALESCE(SUM(tmm.shots_against), 0) AS FLOAT) / MAX(COALESCE(SUM(tmm.goals_against), 0), 1), 1) as defensive_resistance_ratio,
+            ROUND(CAST(SUM(tmm.shots_against) AS FLOAT) / NULLIF(SUM(tmm.goals_against), 0), 1) as defensive_resistance_ratio,
 
-            -- Compatibility metrics
-            ROUND(COALESCE(SUM(tmm.xg_for), 0.0) / NULLIF(COUNT(tmm.match_id), 0), 2) as xg_per_match,
-            ROUND(COALESCE(SUM(tmm.xg_against), 0.0) / NULLIF(COUNT(tmm.match_id), 0), 2) as xga_per_match,
+            -- Compatibility & normalized per-match metrics (strict NULL preservation)
+            ROUND(SUM(tmm.xg_for) / NULLIF(COUNT(tmm.xg_for), 0), 2) as xg_per_match,
+            ROUND(SUM(tmm.xg_against) / NULLIF(COUNT(tmm.xg_against), 0), 2) as xga_per_match,
+            ROUND(CAST(SUM(tmm.shots_for) AS FLOAT) / NULLIF(COUNT(tmm.shots_for), 0), 2) as shots_per_match,
+            ROUND(CAST(SUM(tmm.shots_against) AS FLOAT) / NULLIF(COUNT(tmm.shots_against), 0), 2) as shots_conceded_per_match,
+            ROUND(SUM(tmm.npxg_for) / NULLIF(COUNT(tmm.npxg_for), 0), 2) as npxg_per_match,
+            ROUND(
+                SUM(CASE WHEN tmm.xt_total_pos > 0 OR tmm.xt_against_pos > 0 THEN tmm.npxg_for ELSE NULL END) /
+                NULLIF(SUM(CASE WHEN (tmm.xt_total_pos > 0 OR tmm.xt_against_pos > 0) AND tmm.npxg_for IS NOT NULL THEN 1 ELSE 0 END), 0),
+                3
+            ) as npxg_xt_pg,
+            ROUND(CAST(SUM(tmm.high_recoveries) AS FLOAT) / NULLIF(COUNT(tmm.high_recoveries), 0), 2) as high_recoveries_per_match,
+            ROUND(CAST(SUM(tmm.defensive_actions) AS FLOAT) / NULLIF(COUNT(tmm.defensive_actions), 0), 2) as defensive_actions_per_match,
+            ROUND(CAST(SUM(tmm.passes_into_box) AS FLOAT) / NULLIF(COUNT(tmm.passes_into_box), 0), 2) as passes_into_box_per_match,
             ROUND(CAST(COALESCE(SUM(tmm.shots_for), 0) AS FLOAT) / NULLIF(SUM(tmm.goals_for), 0), 2) as conversion_ratio,
+            SUM(tmm.shots_for) as _raw_shots_for,
+            SUM(tmm.npxg_for) as _raw_npxg_for,
 
             -- Expected Threat (xT v1.0-xt)
             SUM(CASE WHEN tmm.xt_total_pos > 0 OR tmm.xt_against_pos > 0 THEN 1 ELSE 0 END) as xt_matches_played,
@@ -307,13 +326,13 @@ def get_team_metrics(
     """
     rows = db.execute(query, tuple(params)).fetchall()
 
-    # Set-piece xG aggregation per team for the filtered cohort
+    # Set-piece xG and penalty-shot aggregation per team for the filtered cohort
+    sp_placeholders = ",".join("?" for _ in SET_PIECE_SITUATIONS)
     sp_where = [
-        "ps.situation IN ('corner', 'set_piece')",
         "m.status = 'played'",
-        "(m.season_id = 88529 OR strftime('%Y', m.match_date) = '2026')"
+        "m.season_id = ?",
     ]
-    sp_params: List[Any] = []
+    sp_params: List[Any] = list(SET_PIECE_SITUATIONS) + [ACTIVE_SEASON_ID]
     if tournament and tournament.strip().lower() in ('apertura', 'clausura'):
         target_tourn = 'Apertura' if tournament.strip().lower() == 'apertura' else 'Clausura'
         sp_where.append("CASE WHEN strftime('%m', m.match_date) >= '06' THEN 'Clausura' ELSE 'Apertura' END = ?")
@@ -342,7 +361,14 @@ def get_team_metrics(
     sp_sql = f"""
         SELECT 
             (CASE WHEN ps.is_home = 1 THEN m.home_team_id ELSE m.away_team_id END) as team_id,
-            ROUND(COALESCE(SUM(psx.calculated_xg), 0.0), 2) as set_piece_xg
+            ROUND(
+                SUM(
+                    CASE WHEN LOWER(COALESCE(ps.situation, '')) IN ({sp_placeholders})
+                    THEN COALESCE(psx.calculated_xg, 0.0) ELSE 0.0 END
+                ),
+                2
+            ) as set_piece_xg,
+            SUM(CASE WHEN LOWER(COALESCE(ps.situation, '')) = 'penalty' THEN 1 ELSE 0 END) as penalty_shots
         FROM player_shots ps
         JOIN matches m ON ps.match_id = m.match_id
         LEFT JOIN player_shots_xg psx ON ps.shot_id = psx.shot_id
@@ -350,19 +376,34 @@ def get_team_metrics(
         GROUP BY team_id
     """
     sp_rows = db.execute(sp_sql, tuple(sp_params)).fetchall()
-    sp_map = {r["team_id"]: float(r["set_piece_xg"] or 0.0) for r in sp_rows}
+    shot_meta_map = {
+        r["team_id"]: {
+            "set_piece_xg": float(r["set_piece_xg"] or 0.0),
+            "penalty_shots": int(r["penalty_shots"] or 0),
+        }
+        for r in sp_rows
+    }
 
     results = []
     for row in rows:
         d = dict(row)
         tid = d["team_id"]
-        mp = max(int(d.get("matches_played") or 0), 1)
-        sp_xg = sp_map.get(tid, 0.0)
+        raw_shots = d.pop("_raw_shots_for", None)
+        raw_npxg = d.pop("_raw_npxg_for", None)
+        mp = int(d.get("matches_played") or 0)
+        shot_meta = shot_meta_map.get(tid)
+        sp_xg = shot_meta["set_piece_xg"] if shot_meta is not None else 0.0
+        pen_shots = shot_meta["penalty_shots"] if shot_meta is not None else 0
         d["set_piece_xg"] = sp_xg
-        d["set_piece_xg_p90"] = round(sp_xg / mp, 2)
-        d["set_piece_xg_per_match"] = round(sp_xg / mp, 2)
-        d["progressive_passes_p90"] = round(float(d.get("progressive_passes") or 0) / mp, 1)
-        d["final_third_passes_p90"] = round(float(d.get("passes_into_final_third") or 0) / mp, 1)
+        d["set_piece_xg_p90"] = round(sp_xg / mp, 2) if mp > 0 else None
+        d["set_piece_xg_per_match"] = round(sp_xg / mp, 2) if mp > 0 else None
+        d["progressive_passes_p90"] = round(float(d.get("progressive_passes") or 0) / mp, 1) if mp > 0 else None
+        d["final_third_passes_p90"] = round(float(d.get("passes_into_final_third") or 0) / mp, 1) if mp > 0 else None
+        if raw_npxg is not None and raw_shots is not None:
+            np_shots = int(raw_shots) - pen_shots
+            d["npxg_per_shot"] = round(float(raw_npxg) / np_shots, 3) if np_shots > 0 else None
+        else:
+            d["npxg_per_shot"] = None
         results.append(d)
 
     return results
@@ -370,23 +411,29 @@ def get_team_metrics(
 def get_team_shot_zones(
     db: sqlite3.Connection,
     team_id: int,
-    tournament: Optional[str] = None
+    tournament: Optional[str] = None,
+    include_penalties: bool = False,
 ) -> Optional[Dict[str, Any]]:
     """
     Fetch spatial shot distribution for a team across a 5x6 pitch grid (rows x cols)
     for both shots taken (attacking) and shots conceded (defending).
+    Depth bins are classified in real meters (x_m = coord_x * 1.05) and inside-box
+    classification uses FIFA rectangular penalty-area geometry (x_m <= 16.5 and
+    abs(y_m - 34.0) <= 20.16). Penalties are excluded by default.
     """
     team_row = db.execute("SELECT name FROM teams WHERE team_id = ?", (team_id,)).fetchone()
     if not team_row:
         return None
     team_name = team_row["name"]
 
-    params: List[Any] = [team_id, team_id]
+    params: List[Any] = [ACTIVE_SEASON_ID, team_id, team_id]
     tourn_clause = ""
     if tournament and tournament.strip().lower() in ('apertura', 'clausura'):
         normalized_tourn = 'Apertura' if tournament.strip().lower() == 'apertura' else 'Clausura'
         tourn_clause = "AND CASE WHEN strftime('%m', m.match_date) >= '06' THEN 'Clausura' ELSE 'Apertura' END = ?"
         params.append(normalized_tourn)
+
+    penalty_clause = "" if include_penalties else "AND LOWER(COALESCE(ps.situation, '')) != 'penalty'"
 
     query = f"""
         SELECT 
@@ -401,9 +448,10 @@ def get_team_shot_zones(
         FROM matches m
         JOIN player_shots ps ON m.match_id = ps.match_id
         LEFT JOIN player_shots_xg psx ON ps.shot_id = psx.shot_id
-        WHERE m.season_id = 88529
+        WHERE m.season_id = ?
           AND (m.home_team_id = ? OR m.away_team_id = ?)
           {tourn_clause}
+          {penalty_clause}
     """
     rows = db.execute(query, tuple(params)).fetchall()
 
@@ -416,9 +464,15 @@ def get_team_shot_zones(
         if d["defending_team_id"] == team_id:
             shots_conceded_raw.append(d)
 
-    # 5 width columns x 6 depth rows
+    # 5 width columns (0-100%) x 6 depth rows in real meters (x_m = coord_x * 1.05)
     x_bins = [0.0, 6.0, 12.0, 18.0, 25.0, 35.0, 120.0]
     y_bins = [0.0, 20.0, 40.0, 60.0, 80.0, 100.1]
+
+    def _to_x_m(coord_x: float) -> float:
+        return float(coord_x) * (PITCH_LENGTH_M / 100.0)
+
+    def _to_y_m(coord_y: float) -> float:
+        return float(coord_y) * (PITCH_WIDTH_M / 100.0)
 
     def bin_shots(shot_list: List[Dict[str, Any]]) -> tuple[List[Dict[str, Any]], int, float]:
         total_shots = len(shot_list)
@@ -431,8 +485,8 @@ def get_team_shot_zones(
                 zone_shots = [
                     s for s in shot_list
                     if (s["coord_x"] is not None and s["coord_y"] is not None)
-                    and x_min <= s["coord_x"] < x_max
-                    and y_min <= s["coord_y"] < y_max
+                    and x_min <= _to_x_m(s["coord_x"]) < x_max
+                    and y_min <= float(s["coord_y"]) < y_max
                 ]
                 count = len(zone_shots)
                 c_xg = sum(s["xg"] for s in zone_shots)
@@ -467,8 +521,18 @@ def get_team_shot_zones(
         non_penalty = sum(1 for s in shot_list if str(s.get("situation") or "").lower() != "penalty")
         valid_dists = [s["distance_m"] for s in shot_list if s.get("distance_m") is not None]
         avg_dist = sum(valid_dists) / len(valid_dists) if valid_dists else 0.0
-        inside_box = sum(1 for s in shot_list if s.get("distance_m") is not None and s["distance_m"] <= 16.5)
-        set_piece_situations = {"corner", "free-kick", "set-piece", "throw-in-set-piece"}
+        valid_coord_shots = [
+            s for s in shot_list
+            if s.get("coord_x") is not None and s.get("coord_y") is not None
+        ]
+        inside_box = sum(
+            1
+            for s in valid_coord_shots
+            if _to_x_m(s["coord_x"]) <= PENALTY_BOX_LENGTH_M
+            and abs(_to_y_m(s["coord_y"]) - (PITCH_WIDTH_M / 2.0)) <= PENALTY_BOX_HALF_WIDTH_M
+        )
+        pct_inside_box = round((inside_box * 100.0) / len(valid_coord_shots), 1) if valid_coord_shots else 0.0
+        set_piece_situations = set(SET_PIECE_SITUATIONS)
         set_pieces = sum(1 for s in shot_list if str(s.get("situation") or "").lower() in set_piece_situations)
         fast_breaks = sum(1 for s in shot_list if str(s.get("situation") or "").lower() == "fast-break")
         
@@ -476,7 +540,7 @@ def get_team_shot_zones(
             "total_shots": total,
             "non_penalty_shots": non_penalty,
             "avg_distance_m": round(avg_dist, 1),
-            "pct_inside_box": round((inside_box * 100.0) / total, 1),
+            "pct_inside_box": pct_inside_box,
             "pct_set_piece": round((set_pieces * 100.0) / total, 1),
             "pct_fast_break": round((fast_breaks * 100.0) / total, 1),
         }
@@ -488,6 +552,7 @@ def get_team_shot_zones(
         "team_id": team_id,
         "team_name": team_name,
         "tournament": tournament or "All",
+        "include_penalties": bool(include_penalties),
         "total_shots_taken": t_count,
         "total_xg_taken": t_xg,
         "total_shots_conceded": c_count,
