@@ -69,20 +69,32 @@ export interface TeamMetricEntry {
   passes_total: number;
   xg_per_match: number | null;
   xga_per_match: number | null;
+  shots_per_match?: number | null;
+  shots_conceded_per_match?: number | null;
+  npxg_per_match?: number | null;
+  npxg_xt_pg?: number | null;
+  high_recoveries_per_match?: number | null;
+  defensive_actions_per_match?: number | null;
+  passes_into_box_per_match?: number | null;
+  npxg_per_shot?: number | null;
   field_tilt_pct: number | null;
   conversion_ratio: number | null;
-  set_piece_xg?: number;
-  set_piece_xg_p90?: number;
-  set_piece_xg_per_match?: number;
-  progressive_passes_p90?: number;
-  final_third_passes_p90?: number;
+  set_piece_xg?: number | null;
+  set_piece_xg_p90?: number | null;
+  set_piece_xg_per_match?: number | null;
+  progressive_passes_p90?: number | null;
+  final_third_passes_p90?: number | null;
+  xt_matches_played?: number | null;
   xt_pass_pos?: number | null;
   xt_carry_pos?: number | null;
   xt_total_pos?: number | null;
   xt_total_net?: number | null;
   xt_against_pos?: number | null;
   xt_against_net?: number | null;
+  xt_pass_pos_pg?: number | null;
+  xt_carry_pos_pg?: number | null;
   xt_total_pos_pg?: number | null;
+  xt_total_net_pg?: number | null;
   xt_against_pos_pg?: number | null;
 }
 

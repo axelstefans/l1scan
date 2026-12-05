@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useId } from 'react';
 import { Download, Loader2 } from 'lucide-react';
 import { toPng } from 'html-to-image';
 import { TeamMetricEntry } from '../services/api';
@@ -6,10 +6,24 @@ import {
   Team34MetricKey, 
   METRIC_CATALOG, 
   CohortStats,
+  computeMetricCohortStats,
   formatAxisLabel,
   formatCleanComparisonTitle
 } from '../types/metrics';
 import { getTeamCrestUrl, getTeamThemeColor, getTeamTricode } from '../utils/teams';
+
+const getNumericMetric = (team: TeamMetricEntry, key: Team34MetricKey): number | null => {
+  const raw = team[key];
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : null;
+};
+
+const formatSignedDelta = (
+  delta: number,
+  formatFn: (value: number | null | undefined) => string
+): string => {
+  const formatted = formatFn(delta);
+  return delta > 0 && !formatted.startsWith('+') ? `+${formatted}` : formatted;
+};
 
 interface TeamScatterPlotProps {
   teams: TeamMetricEntry[];
@@ -32,16 +46,17 @@ export const TeamScatterPlot: React.FC<TeamScatterPlotProps> = ({
 }) => {
   const cardRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const clipIdPrefix = useId().replace(/:/g, '');
   const [hoveredTeam, setHoveredTeam] = useState<TeamMetricEntry | null>(null);
   const [tooltipPos, setTooltipPos] = useState<{ x: number; y: number; svgX: number; svgY: number } | null>(null);
   const [isExporting, setIsExporting] = useState(false);
 
-  // SVG Canvas Dimensions: expanded to 960px width with comfortable margins
+  // SVG Canvas Dimensions: expanded to 960px width with room for right Y reference badge
   const SVG_WIDTH = 960;
   const SVG_HEIGHT = 580;
   const MARGIN = {
     top: 40,
-    right: 50,
+    right: 66,
     bottom: 65,
     left: 80,
   };
@@ -56,18 +71,47 @@ export const TeamScatterPlot: React.FC<TeamScatterPlotProps> = ({
   // Metric definitions
   const xDef = METRIC_CATALOG[xAxisMetric];
   const yDef = METRIC_CATALOG[yAxisMetric];
+  const xPositiveBetter = xDef.isPositiveBetter !== false;
+  const yPositiveBetter = yDef.isPositiveBetter !== false;
+
+  // Silently exclude clubs with null/non-finite values in X or Y from plot & reference calculations
+  const validTeams = useMemo(
+    () =>
+      teams.filter(
+        (t) =>
+          getNumericMetric(t, xAxisMetric) !== null &&
+          getNumericMetric(t, yAxisMetric) !== null
+      ),
+    [teams, xAxisMetric, yAxisMetric]
+  );
+
+  const effectiveXStats = useMemo(
+    () =>
+      xStats && xStats.count === validTeams.length
+        ? xStats
+        : computeMetricCohortStats(validTeams, xAxisMetric, referenceLineMode),
+    [xStats, validTeams, xAxisMetric, referenceLineMode]
+  );
+
+  const effectiveYStats = useMemo(
+    () =>
+      yStats && yStats.count === validTeams.length
+        ? yStats
+        : computeMetricCohortStats(validTeams, yAxisMetric, referenceLineMode),
+    [yStats, validTeams, yAxisMetric, referenceLineMode]
+  );
 
   // Coordinate scales with generous 12% outer padding to avoid axis/tick collisions
   const { minX, maxX, minY, maxY, mapSvgX, mapSvgY } = useMemo(() => {
-    const rawXMin = xStats?.min ?? 0;
-    const rawXMax = xStats?.max ?? 100;
+    const rawXMin = effectiveXStats ? effectiveXStats.min : 0;
+    const rawXMax = effectiveXStats ? effectiveXStats.max : 100;
     const spanX = rawXMax - rawXMin || 1;
     const padX = spanX * 0.12;
     const effXMin = rawXMin - padX;
     const effXMax = rawXMax + padX;
 
-    const rawYMin = yStats?.min ?? 0;
-    const rawYMax = yStats?.max ?? 100;
+    const rawYMin = effectiveYStats ? effectiveYStats.min : 0;
+    const rawYMax = effectiveYStats ? effectiveYStats.max : 100;
     const spanY = rawYMax - rawYMin || 1;
     const padY = spanY * 0.12;
     const effYMin = rawYMin - padY;
@@ -86,43 +130,59 @@ export const TeamScatterPlot: React.FC<TeamScatterPlotProps> = ({
       mapSvgX: mapX,
       mapSvgY: mapY,
     };
-  }, [xStats, yStats, plotLeft, plotBottom, plotWidth, plotHeight]);
+  }, [effectiveXStats, effectiveYStats, plotLeft, plotBottom, plotWidth, plotHeight]);
 
   // Reference lines coordinates
-  const refX = xStats?.referenceValue ?? (minX + maxX) / 2;
-  const refY = yStats?.referenceValue ?? (minY + maxY) / 2;
+  const refX = effectiveXStats ? effectiveXStats.referenceValue : (minX + maxX) / 2;
+  const refY = effectiveYStats ? effectiveYStats.referenceValue : (minY + maxY) / 2;
 
   const refSvgX = Math.max(plotLeft, Math.min(plotRight, mapSvgX(refX)));
   const refSvgY = Math.max(plotTop, Math.min(plotBottom, mapSvgY(refY)));
+  const xBadgeSvgX = Math.max(plotLeft + 42, Math.min(plotRight - 42, refSvgX));
+
+  // Quadrant fill semantics respecting isPositiveBetter on both axes
+  const getQuadrantFill = (isHighX: boolean, isHighY: boolean) => {
+    const xGood = xPositiveBetter ? isHighX : !isHighX;
+    const yGood = yPositiveBetter ? isHighY : !isHighY;
+    if (xGood && yGood) return { fill: '#10b981', fillOpacity: 0.03 };
+    if (!xGood && !yGood) return { fill: '#f43f5e', fillOpacity: 0.02 };
+    if (!xGood && yGood) return { fill: '#0ea5e9', fillOpacity: 0.02 };
+    return { fill: '#f59e0b', fillOpacity: 0.02 };
+  };
+
+  const qTopRight = getQuadrantFill(true, true);
+  const qTopLeft = getQuadrantFill(false, true);
+  const qBottomRight = getQuadrantFill(true, false);
+  const qBottomLeft = getQuadrantFill(false, false);
 
   // Generate 5 grid ticks
   const xTicks = useMemo(() => {
-    if (!xStats) return [];
+    if (!effectiveXStats) return [];
     const ticks: number[] = [];
-    const span = xStats.max - xStats.min;
+    const span = effectiveXStats.max - effectiveXStats.min;
     const step = span / 4;
     for (let i = 0; i <= 4; i++) {
-      ticks.push(xStats.min + step * i);
+      ticks.push(effectiveXStats.min + step * i);
     }
     return ticks;
-  }, [xStats]);
+  }, [effectiveXStats]);
 
   const yTicks = useMemo(() => {
-    if (!yStats) return [];
+    if (!effectiveYStats) return [];
     const ticks: number[] = [];
-    const span = yStats.max - yStats.min;
+    const span = effectiveYStats.max - effectiveYStats.min;
     const step = span / 4;
     for (let i = 0; i <= 4; i++) {
-      ticks.push(yStats.min + step * i);
+      ticks.push(effectiveYStats.min + step * i);
     }
     return ticks;
-  }, [yStats]);
+  }, [effectiveYStats]);
 
   // Compute team points with SVG coordinates and collision-aware label placement
   const teamNodes = useMemo(() => {
-    const rawNodes = teams.map((team) => {
-      const rawX = (team[xAxisMetric] as number | null) ?? 0;
-      const rawY = (team[yAxisMetric] as number | null) ?? 0;
+    const rawNodes = validTeams.map((team) => {
+      const rawX = getNumericMetric(team, xAxisMetric)!;
+      const rawY = getNumericMetric(team, yAxisMetric)!;
       const svgX = mapSvgX(rawX);
       const svgY = mapSvgY(rawY);
       const themeColor = getTeamThemeColor(team.name, team.primary_color, team.team_id);
@@ -165,25 +225,26 @@ export const TeamScatterPlot: React.FC<TeamScatterPlotProps> = ({
     }
 
     return positioned;
-  }, [teams, xAxisMetric, yAxisMetric, mapSvgX, mapSvgY]);
+  }, [validTeams, xAxisMetric, yAxisMetric, mapSvgX, mapSvgY]);
 
-  // Sort nodes so hovered team renders on top of others
+  // Explicitly partition so hovered team always renders last (on top of neighbors) in SVG order
   const sortedNodes = useMemo(() => {
     if (!hoveredTeam) return teamNodes;
-    return [...teamNodes].sort((a, b) => {
-      if (a.team.team_id === hoveredTeam.team_id) return 1;
-      if (b.team.team_id === hoveredTeam.team_id) return -1;
-      return 0;
-    });
+    const hoveredId = hoveredTeam.team_id;
+    const nonHovered = teamNodes.filter((n) => n.team.team_id !== hoveredId);
+    const hovered = teamNodes.filter((n) => n.team.team_id === hoveredId);
+    return [...nonHovered, ...hovered];
   }, [teamNodes, hoveredTeam]);
 
-  // Calculate ranks for tooltip context
-  const getRank = (key: Team34MetricKey, value: number, isHigherBetter: boolean = true) => {
-    const sorted = [...teams]
-      .map((t) => (t[key] as number) ?? 0)
+  // Calculate ranks for tooltip context (excluding null values)
+  const getRank = (key: Team34MetricKey, value: number | null, isHigherBetter: boolean = true) => {
+    if (value === null) return '—';
+    const sorted = teams
+      .map((t) => getNumericMetric(t, key))
+      .filter((v): v is number => v !== null)
       .sort((a, b) => (isHigherBetter ? b - a : a - b));
     const rank = sorted.indexOf(value) + 1;
-    return rank > 0 ? `#${rank}` : '--';
+    return rank > 0 ? `#${rank}` : '—';
   };
 
   // High-Resolution Export Handler
@@ -264,12 +325,13 @@ export const TeamScatterPlot: React.FC<TeamScatterPlotProps> = ({
           style={{ maxHeight: '620px' }}
         >
           <defs>
-            {/* Circular Clip Paths for all team crests */}
-            {teams.map((t) => (
-              <clipPath key={`clip-${t.team_id}`} id={`crest-clip-${t.team_id}`}>
-                <circle cx="0" cy="0" r="16" />
-              </clipPath>
-            ))}
+            {/* Circular Clip Paths matched to normal (r=16) and hover (r=20) crest sizes */}
+            <clipPath id={`${clipIdPrefix}-normal`}>
+              <circle cx="0" cy="0" r="16" />
+            </clipPath>
+            <clipPath id={`${clipIdPrefix}-hover`}>
+              <circle cx="0" cy="0" r="20" />
+            </clipPath>
           </defs>
 
           {/* Background Plot Area */}
@@ -283,15 +345,15 @@ export const TeamScatterPlot: React.FC<TeamScatterPlotProps> = ({
             strokeWidth="1"
           />
 
-          {/* Quadrant Shading Highlights */}
+          {/* Quadrant Shading Highlights (semantic green/red aware of isPositiveBetter) */}
           {/* Top-Right Quadrant (High X, High Y) */}
           <rect
             x={refSvgX}
             y={plotTop}
             width={plotRight - refSvgX}
             height={refSvgY - plotTop}
-            fill="#10b981"
-            fillOpacity="0.03"
+            fill={qTopRight.fill}
+            fillOpacity={qTopRight.fillOpacity}
           />
           {/* Top-Left Quadrant (Low X, High Y) */}
           <rect
@@ -299,8 +361,8 @@ export const TeamScatterPlot: React.FC<TeamScatterPlotProps> = ({
             y={plotTop}
             width={refSvgX - plotLeft}
             height={refSvgY - plotTop}
-            fill="#0ea5e9"
-            fillOpacity="0.02"
+            fill={qTopLeft.fill}
+            fillOpacity={qTopLeft.fillOpacity}
           />
           {/* Bottom-Right Quadrant (High X, Low Y) */}
           <rect
@@ -308,8 +370,8 @@ export const TeamScatterPlot: React.FC<TeamScatterPlotProps> = ({
             y={refSvgY}
             width={plotRight - refSvgX}
             height={plotBottom - refSvgY}
-            fill="#f59e0b"
-            fillOpacity="0.02"
+            fill={qBottomRight.fill}
+            fillOpacity={qBottomRight.fillOpacity}
           />
           {/* Bottom-Left Quadrant (Low X, Low Y) */}
           <rect
@@ -317,8 +379,8 @@ export const TeamScatterPlot: React.FC<TeamScatterPlotProps> = ({
             y={refSvgY}
             width={refSvgX - plotLeft}
             height={plotBottom - refSvgY}
-            fill="#f43f5e"
-            fillOpacity="0.02"
+            fill={qBottomLeft.fill}
+            fillOpacity={qBottomLeft.fillOpacity}
           />
 
           {/* Grid Lines: X Ticks */}
@@ -418,7 +480,7 @@ export const TeamScatterPlot: React.FC<TeamScatterPlotProps> = ({
           />
 
           {/* Reference Badge Pill: Top X */}
-          <g transform={`translate(${refSvgX}, ${plotTop - 12})`}>
+          <g transform={`translate(${xBadgeSvgX}, ${plotTop - 12})`}>
             <rect
               x="-42"
               y="-10"
@@ -439,12 +501,12 @@ export const TeamScatterPlot: React.FC<TeamScatterPlotProps> = ({
             </text>
           </g>
 
-          {/* Reference Badge Pill: Right Y */}
-          <g transform={`translate(${plotRight + 2}, ${refSvgY})`}>
+          {/* Reference Badge Pill: Right Y (fits cleanly inside viewBox 960) */}
+          <g transform={`translate(${plotRight + 4}, ${refSvgY})`}>
             <rect
               x="0"
               y="-10"
-              width="54"
+              width="56"
               height="20"
               rx="10"
               fill="#0D1B2A"
@@ -452,7 +514,7 @@ export const TeamScatterPlot: React.FC<TeamScatterPlotProps> = ({
             />
             <text
               textAnchor="middle"
-              x="27"
+              x="28"
               y="3.5"
               fill="#ffffff"
               fontSize="9.5"
@@ -551,7 +613,7 @@ export const TeamScatterPlot: React.FC<TeamScatterPlotProps> = ({
                 />
 
                 {/* Club Crest Image */}
-                <g clipPath={`url(#crest-clip-${team.team_id})`}>
+                <g clipPath={`url(#${clipIdPrefix}-${isHovered ? 'hover' : 'normal'})`}>
                   <image
                     href={crestUrl}
                     x={-radius + 2}
@@ -627,48 +689,84 @@ export const TeamScatterPlot: React.FC<TeamScatterPlotProps> = ({
               </div>
 
               {/* Tooltip Metrics Rows */}
-              <div className="space-y-2 text-xs">
-                {/* Metric X */}
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 truncate pr-2">
-                    <span className="w-2 h-2 rounded-full bg-navy border border-white/40 shrink-0" />
-                    <span className="text-slate-300 truncate">{xDef.label}:</span>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <span className="font-mono font-bold text-white">
-                      {xDef.format(hoveredTeam[xAxisMetric] as number)}
-                    </span>
-                    <span className="text-[10px] text-slate-400 ml-1">
-                      ({getRank(xAxisMetric, (hoveredTeam[xAxisMetric] as number) ?? 0, xDef.isPositiveBetter)})
-                    </span>
-                  </div>
-                </div>
+              {(() => {
+                const hoveredX = getNumericMetric(hoveredTeam, xAxisMetric);
+                const hoveredY = getNumericMetric(hoveredTeam, yAxisMetric);
+                const deltaX = hoveredX !== null ? hoveredX - refX : null;
+                const deltaY = hoveredY !== null ? hoveredY - refY : null;
+                const isXFavorable =
+                  deltaX !== null && (xPositiveBetter ? deltaX >= 0 : deltaX <= 0);
+                const isYFavorable =
+                  deltaY !== null && (yPositiveBetter ? deltaY >= 0 : deltaY <= 0);
 
-                {/* Metric Y */}
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 truncate pr-2">
-                    <span className="w-2 h-2 rounded-full bg-emerald-500 border border-white/40 shrink-0" />
-                    <span className="text-slate-300 truncate">{yDef.label}:</span>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <span className="font-mono font-bold text-emerald-400">
-                      {yDef.format(hoveredTeam[yAxisMetric] as number)}
-                    </span>
-                    <span className="text-[10px] text-slate-400 ml-1">
-                      ({getRank(yAxisMetric, (hoveredTeam[yAxisMetric] as number) ?? 0, yDef.isPositiveBetter)})
-                    </span>
-                  </div>
-                </div>
-              </div>
+                return (
+                  <>
+                    <div className="space-y-2 text-xs">
+                      {/* Metric X */}
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5 truncate pr-2">
+                          <span className="w-2 h-2 rounded-full bg-navy border border-white/40 shrink-0" />
+                          <span className="text-slate-300 truncate">{xDef.label}:</span>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <span className="font-mono font-bold text-white">
+                            {xDef.format(hoveredX)}
+                          </span>
+                          <span className="text-[10px] text-slate-400 ml-1">
+                            ({getRank(xAxisMetric, hoveredX, xPositiveBetter)})
+                          </span>
+                        </div>
+                      </div>
 
-              {/* Difference vs Reference Lines Indicator */}
-              <div className="mt-2.5 pt-2 border-t border-slate-700/60 text-[10px] text-slate-400 flex items-center justify-between">
-                <span>Dif. vs {referenceLineMode}:</span>
-                <span className="font-medium text-slate-300">
-                  X: {((hoveredTeam[xAxisMetric] as number) ?? 0) >= refX ? '▲ Supera' : '▼ Bajo'} · 
-                  Y: {((hoveredTeam[yAxisMetric] as number) ?? 0) >= refY ? ' ▲ Supera' : ' ▼ Bajo'}
-                </span>
-              </div>
+                      {/* Metric Y */}
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-1.5 truncate pr-2">
+                          <span className="w-2 h-2 rounded-full bg-emerald-500 border border-white/40 shrink-0" />
+                          <span className="text-slate-300 truncate">{yDef.label}:</span>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <span className="font-mono font-bold text-emerald-400">
+                            {yDef.format(hoveredY)}
+                          </span>
+                          <span className="text-[10px] text-slate-400 ml-1">
+                            ({getRank(yAxisMetric, hoveredY, yPositiveBetter)})
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Difference vs Reference Lines Indicator */}
+                    <div className="mt-2.5 pt-2 border-t border-slate-700/60 text-[10px] text-slate-400 flex items-center justify-between gap-2">
+                      <span>Dif. vs {referenceLineMode === 'median' ? 'mediana' : 'media'}:</span>
+                      <span className="font-medium font-mono">
+                        <span
+                          className={
+                            deltaX === null
+                              ? 'text-slate-400'
+                              : isXFavorable
+                              ? 'text-emerald-400'
+                              : 'text-rose-400'
+                          }
+                        >
+                          X: {deltaX !== null ? formatSignedDelta(deltaX, xDef.format) : '—'}
+                        </span>
+                        <span className="text-slate-500 mx-1">·</span>
+                        <span
+                          className={
+                            deltaY === null
+                              ? 'text-slate-400'
+                              : isYFavorable
+                              ? 'text-emerald-400'
+                              : 'text-rose-400'
+                          }
+                        >
+                          Y: {deltaY !== null ? formatSignedDelta(deltaY, yDef.format) : '—'}
+                        </span>
+                      </span>
+                    </div>
+                  </>
+                );
+              })()}
             </div>
           </div>
         )}

@@ -21,10 +21,14 @@ export const useTeamMetrics = (
   });
 };
 
-export const useTeamShotZones = (teamId: number, tournament?: 'Apertura' | 'Clausura') => {
+export const useTeamShotZones = (
+  teamId: number,
+  tournament?: 'Apertura' | 'Clausura',
+  includePenalties?: boolean
+) => {
   return useQuery<TeamShotZonesResponse>({
-    queryKey: ['teams', teamId, 'shotZones', tournament || 'all'],
-    queryFn: () => teamsApi.getShotZones(teamId, tournament),
+    queryKey: ['teams', teamId, 'shotZones', tournament || 'all', includePenalties ?? false],
+    queryFn: () => teamsApi.getShotZones(teamId, tournament, includePenalties),
     enabled: !!teamId,
     staleTime: 1000 * 60 * 10,
   });

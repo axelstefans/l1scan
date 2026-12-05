@@ -37,6 +37,23 @@ const ROW_LABELS = [
   { id: 5, title: '35m+', subtitle: 'Larga Distancia' },
 ];
 
+// Default depth cuts in real meters matching get_team_shot_zones (Phase 2A)
+const DEFAULT_ROW_CUTS_M: ReadonlyArray<[number, number]> = [
+  [0, 6],
+  [6, 12],
+  [12, 18],
+  [18, 25],
+  [25, 35],
+  [35, 42],
+];
+const OPEN_END_VISUAL_SPAN_M = 7;
+
+const formatPctOrDash = (value: number | null | undefined): string =>
+  typeof value === 'number' && Number.isFinite(value) ? `${value}%` : '—';
+
+const formatDistanceOrDash = (value: number | null | undefined): string =>
+  typeof value === 'number' && Number.isFinite(value) ? `${value} m` : '—';
+
 export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
   teams,
   selectedTeamId,
@@ -88,7 +105,7 @@ export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
     return perspective === 'taken' ? shotData.shots_taken : shotData.shots_conceded;
   }, [shotData, perspective]);
 
-  // Tactical summary (from API if available, or calculated from cells)
+  // Tactical summary (strictly from API; null metrics render as '—' with zero fabricated constants)
   const tactics: ShotTacticsSummary = useMemo(() => {
     const apiTactics =
       perspective === 'taken' ? shotData?.tactics_taken : shotData?.tactics_conceded;
@@ -96,24 +113,14 @@ export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
       return apiTactics;
     }
 
-    // Fallback calculation from active cells
     const total = activeCells.reduce((acc, c) => acc + c.count, 0);
-    const boxCount = activeCells
-      .filter((c) => c.row <= 2)
-      .reduce((acc, c) => acc + c.count, 0);
-    const rowMidpoints = [3.0, 9.0, 15.0, 21.5, 30.0, 40.0];
-    const totalDistWeighted = activeCells.reduce(
-      (acc, c) => acc + c.count * rowMidpoints[c.row],
-      0
-    );
-
     return {
       total_shots: total,
       non_penalty_shots: total,
-      avg_distance_m: total > 0 ? Number((totalDistWeighted / total).toFixed(1)) : 0.0,
-      pct_inside_box: total > 0 ? Number(((boxCount * 100) / total).toFixed(1)) : 0.0,
-      pct_set_piece: 24.5,
-      pct_fast_break: 8.5,
+      avg_distance_m: null,
+      pct_inside_box: null,
+      pct_set_piece: null,
+      pct_fast_break: null,
     };
   }, [shotData, activeCells, perspective]);
 
@@ -187,7 +194,7 @@ export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
     }
   };
 
-  // Attacking Final Third SVG Geometry
+  // Attacking Final Third SVG Geometry (real-meter proportional depth scaling)
   const SVG_WIDTH = 700;
   const SVG_HEIGHT = 490;
   const PITCH_LEFT = 45;
@@ -196,8 +203,58 @@ export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
   const PITCH_HEIGHT = 420;
 
   const COL_WIDTH = PITCH_WIDTH / 5; // 122px per lane
-  const ROW_HEIGHT = PITCH_HEIGHT / 6; // 70px per depth row
   const pitchCenterX = PITCH_LEFT + PITCH_WIDTH / 2;
+
+  const { rowGeometry, totalDepthM } = useMemo(() => {
+    const bands = DEFAULT_ROW_CUTS_M.map(([startM, endM]) => ({ startM, endM }));
+
+    if (activeCells.length > 0) {
+      for (let r = 0; r < 6; r++) {
+        const sample = activeCells.find((c) => c.row === r);
+        if (
+          sample &&
+          typeof sample.x_min === 'number' &&
+          typeof sample.x_max === 'number' &&
+          Number.isFinite(sample.x_min) &&
+          Number.isFinite(sample.x_max) &&
+          sample.x_max > sample.x_min
+        ) {
+          const endM =
+            r === 5
+              ? Math.min(sample.x_max, sample.x_min + OPEN_END_VISUAL_SPAN_M)
+              : sample.x_max;
+          bands[r] = { startM: sample.x_min, endM };
+        }
+      }
+    }
+
+    const maxDepth = bands[bands.length - 1]?.endM || 42;
+    const geom = bands.map((b) => {
+      const yTop = PITCH_TOP + (b.startM / maxDepth) * PITCH_HEIGHT;
+      const yBottom = PITCH_TOP + (b.endM / maxDepth) * PITCH_HEIGHT;
+      return {
+        startM: b.startM,
+        endM: b.endM,
+        yTop,
+        height: yBottom - yTop,
+      };
+    });
+
+    return { rowGeometry: geom, totalDepthM: maxDepth };
+  }, [activeCells]);
+
+  const mapMetersToSvgY = (meters: number) => PITCH_TOP + (meters / totalDepthM) * PITCH_HEIGHT;
+  const pxPerMeterX = PITCH_WIDTH / 68.0;
+  const pxPerMeterY = PITCH_HEIGHT / totalDepthM;
+
+  const sixYardBoxHeight = mapMetersToSvgY(5.5) - PITCH_TOP;
+  const penaltySpotY = mapMetersToSvgY(11.0);
+  const penaltyBoxHeight = mapMetersToSvgY(16.5) - PITCH_TOP;
+  const penaltyBoxBottomY = PITCH_TOP + penaltyBoxHeight;
+  const arcRadiusM = 9.15;
+  const arcChordHalfWidthPx = Math.sqrt(arcRadiusM * arcRadiusM - 5.5 * 5.5) * pxPerMeterX;
+  const arcRx = arcRadiusM * pxPerMeterX;
+  const arcRy = arcRadiusM * pxPerMeterY;
 
   const tournamentLabel =
     tournament === 'all'
@@ -234,7 +291,7 @@ export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
             </div>
             {/* Subtitle matching reference: "{X} remates sin penales • a {Y} m del arco en promedio" */}
             <p className="text-xs text-slate-500 mt-0.5 font-medium">
-              {tactics.non_penalty_shots} remates sin penales • a {tactics.avg_distance_m} m del arco en promedio
+              {tactics.non_penalty_shots} remates sin penales • a {formatDistanceOrDash(tactics.avg_distance_m)} del arco en promedio
             </p>
           </div>
         </div>
@@ -388,21 +445,24 @@ export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
             />
 
             {/* Depth Labels (Left Margin) */}
-            {ROW_LABELS.map((row, idx) => (
-              <g key={`pitch-depth-${idx}`}>
-                <text
-                  x={PITCH_LEFT - 8}
-                  y={PITCH_TOP + idx * ROW_HEIGHT + ROW_HEIGHT / 2 + 3}
-                  textAnchor="end"
-                  fontSize="9.5"
-                  fontFamily="monospace"
-                  fontWeight="bold"
-                  fill="#64748b"
-                >
-                  {row.title}
-                </text>
-              </g>
-            ))}
+            {ROW_LABELS.map((row, idx) => {
+              const geom = rowGeometry[idx] ?? rowGeometry[0];
+              return (
+                <g key={`pitch-depth-${idx}`}>
+                  <text
+                    x={PITCH_LEFT - 8}
+                    y={geom.yTop + geom.height / 2 + 3}
+                    textAnchor="end"
+                    fontSize="9.5"
+                    fontFamily="monospace"
+                    fontWeight="bold"
+                    fill="#64748b"
+                  >
+                    {row.title}
+                  </text>
+                </g>
+              );
+            })}
 
             {/* Lane Labels (Top Margin) */}
             {COL_LABELS.map((col, idx) => (
@@ -423,8 +483,10 @@ export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
 
             {/* 30 Discrete Spatial Heatmap Cells */}
             {activeCells.map((cell) => {
+              const rowGeom = rowGeometry[cell.row] ?? rowGeometry[0];
               const xPos = PITCH_LEFT + cell.col * COL_WIDTH;
-              const yPos = PITCH_TOP + cell.row * ROW_HEIGHT;
+              const yPos = rowGeom.yTop;
+              const cellHeight = rowGeom.height;
               const isHovered = hoveredCell?.zone_id === cell.zone_id;
               const cellFill = getCellFillColor(cell);
               const roundedPct = Math.round(cell.pct_of_total);
@@ -462,7 +524,7 @@ export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
                     x={xPos + 1.5}
                     y={yPos + 1.5}
                     width={COL_WIDTH - 3}
-                    height={ROW_HEIGHT - 3}
+                    height={cellHeight - 3}
                     rx="4"
                     fill={cellFill}
                     stroke={isHovered ? '#ffffff' : 'rgba(255, 255, 255, 0.15)'}
@@ -476,8 +538,8 @@ export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
                         x={xPos + COL_WIDTH / 2}
                         y={
                           displayMode === 'pct'
-                            ? yPos + ROW_HEIGHT / 2 + 5.5
-                            : yPos + ROW_HEIGHT / 2 - 3
+                            ? yPos + cellHeight / 2 + 5.5
+                            : yPos + cellHeight / 2 - 3
                         }
                         textAnchor="middle"
                         fontSize={displayMode === 'pct' ? '16' : '13.5'}
@@ -501,7 +563,7 @@ export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
                       {displayMode !== 'pct' && (
                         <text
                           x={xPos + COL_WIDTH / 2}
-                          y={yPos + ROW_HEIGHT / 2 + 13}
+                          y={yPos + cellHeight / 2 + 13}
                           textAnchor="middle"
                           fontSize="9.5"
                           fontFamily="sans-serif"
@@ -536,7 +598,7 @@ export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
                   ) : (
                     <text
                       x={xPos + COL_WIDTH / 2}
-                      y={yPos + ROW_HEIGHT / 2 + 3}
+                      y={yPos + cellHeight / 2 + 3}
                       textAnchor="middle"
                       fontSize="10"
                       fill="rgba(255, 255, 255, 0.2)"
@@ -575,39 +637,39 @@ export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
                 />
               </g>
 
-              {/* 6-Yard Box (Área Chica): centered, ~18.3m width x 6m depth (Row 0) */}
+              {/* 6-Yard Box (Área Chica): 5.5m depth */}
               <rect
                 x={pitchCenterX - 85}
                 y={PITCH_TOP}
                 width="170"
-                height={ROW_HEIGHT}
+                height={sixYardBoxHeight}
                 fill="none"
                 stroke="rgba(255, 255, 255, 0.8)"
                 strokeWidth="2"
               />
 
-              {/* 18-Yard Box (Área Penal): spans Cols 1, 2, 3 (~40.3m wide), depth ~16.5m */}
+              {/* 18-Yard Box (Área Penal): spans Cols 1, 2, 3, exact 16.5m depth */}
               <rect
                 x={PITCH_LEFT + COL_WIDTH}
                 y={PITCH_TOP}
                 width={COL_WIDTH * 3}
-                height={ROW_HEIGHT * 2.35}
+                height={penaltyBoxHeight}
                 fill="none"
                 stroke="rgba(255, 255, 255, 0.9)"
                 strokeWidth="2.2"
               />
 
-              {/* Penalty Spot (11m from goal line, center of pitch) */}
+              {/* Penalty Spot (exact 11m from goal line, center of pitch) */}
               <circle
                 cx={pitchCenterX}
-                cy={PITCH_TOP + ROW_HEIGHT * 1.57}
+                cy={penaltySpotY}
                 r="3.2"
                 fill="#ffffff"
               />
 
-              {/* Penalty Arc (Medialuna D, radius ~9.15m centered at penalty spot) */}
+              {/* Penalty Arc (Medialuna D, radius 9.15m centered at 11m spot) */}
               <path
-                d={`M ${pitchCenterX - 45} ${PITCH_TOP + ROW_HEIGHT * 2.35} A 46 46 0 0 0 ${pitchCenterX + 45} ${PITCH_TOP + ROW_HEIGHT * 2.35}`}
+                d={`M ${pitchCenterX - arcChordHalfWidthPx} ${penaltyBoxBottomY} A ${arcRx} ${arcRy} 0 0 0 ${pitchCenterX + arcChordHalfWidthPx} ${penaltyBoxBottomY}`}
                 fill="none"
                 stroke="rgba(255, 255, 255, 0.85)"
                 strokeWidth="2"
@@ -624,7 +686,9 @@ export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
               fill="#64748b"
               letterSpacing="0.06em"
             >
-              ↑ DIRECCIÓN DE ATAQUE HACIA LA PORTERÍA RIVAL
+              {perspective === 'conceded'
+                ? '↑ DIRECCIÓN DE ATAQUE RIVAL HACIA PORTERÍA PROPIA'
+                : '↑ DIRECCIÓN DE ATAQUE HACIA LA PORTERÍA RIVAL'}
             </text>
           </svg>
 
@@ -692,7 +756,7 @@ export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
             DENTRO DEL ÁREA
           </span>
           <span className="text-xl sm:text-2xl font-mono font-extrabold text-slate-900 block mt-0.5">
-            {tactics.pct_inside_box}%
+            {formatPctOrDash(tactics.pct_inside_box)}
           </span>
           <span className="text-[10px] text-slate-400 block mt-0.5">
             Tiros a ≤ 16.5m de distancia
@@ -705,7 +769,7 @@ export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
             DE PELOTA PARADA
           </span>
           <span className="text-xl sm:text-2xl font-mono font-extrabold text-blue-700 block mt-0.5">
-            {tactics.pct_set_piece}%
+            {formatPctOrDash(tactics.pct_set_piece)}
           </span>
           <span className="text-[10px] text-slate-400 block mt-0.5">
             Córners, faltas y saques
@@ -718,7 +782,7 @@ export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
             DE CONTRAATAQUE
           </span>
           <span className="text-xl sm:text-2xl font-mono font-extrabold text-emerald-700 block mt-0.5">
-            {tactics.pct_fast_break}%
+            {formatPctOrDash(tactics.pct_fast_break)}
           </span>
           <span className="text-[10px] text-slate-400 block mt-0.5">
             Transición ofensiva rápida

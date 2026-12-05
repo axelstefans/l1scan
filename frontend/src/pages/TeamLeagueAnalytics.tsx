@@ -33,11 +33,11 @@ export const TeamLeagueAnalytics: React.FC = () => {
 
   // 1. Scatter Plot Parametric State
   const [xAxisMetric, setXAxisMetric] = useState<Team34MetricKey>('field_tilt');
-  const [yAxisMetric, setYAxisMetric] = useState<Team34MetricKey>('xg');
+  const [yAxisMetric, setYAxisMetric] = useState<Team34MetricKey>('xg_per_match');
   const [referenceLineMode, setReferenceLineMode] = useState<ReferenceLineMode>('median');
 
   // 2. Bar Ranking State
-  const [barMetric, setBarMetric] = useState<Team34MetricKey>('xg');
+  const [barMetric, setBarMetric] = useState<Team34MetricKey>('xg_per_match');
   const [barSortOrder, setBarSortOrder] = useState<SortOrder>('desc');
 
   // 3. Shot Zones State
@@ -54,15 +54,30 @@ export const TeamLeagueAnalytics: React.FC = () => {
     return teams.find((t) => t.team_id === selectedTeamId) || teams[0];
   }, [teams, selectedTeamId]);
 
+  // Joint non-null cohort for Scatter Plot (exclude clubs with null in X or Y)
+  const validScatterTeams = useMemo(() => {
+    if (!teams) return [];
+    return teams.filter((t) => {
+      const xVal = t[xAxisMetric];
+      const yVal = t[yAxisMetric];
+      return (
+        typeof xVal === 'number' &&
+        Number.isFinite(xVal) &&
+        typeof yVal === 'number' &&
+        Number.isFinite(yVal)
+      );
+    });
+  }, [teams, xAxisMetric, yAxisMetric]);
+
   // Statistical cohort calculations for selected X and Y metrics (Scatter)
   const xStats = useMemo(
-    () => computeMetricCohortStats(teams, xAxisMetric, referenceLineMode),
-    [teams, xAxisMetric, referenceLineMode]
+    () => computeMetricCohortStats(validScatterTeams, xAxisMetric, referenceLineMode),
+    [validScatterTeams, xAxisMetric, referenceLineMode]
   );
 
   const yStats = useMemo(
-    () => computeMetricCohortStats(teams, yAxisMetric, referenceLineMode),
-    [teams, yAxisMetric, referenceLineMode]
+    () => computeMetricCohortStats(validScatterTeams, yAxisMetric, referenceLineMode),
+    [validScatterTeams, yAxisMetric, referenceLineMode]
   );
 
   // Statistical cohort calculations for Bar metric
@@ -74,6 +89,20 @@ export const TeamLeagueAnalytics: React.FC = () => {
   const handleSwapAxes = () => {
     setXAxisMetric(yAxisMetric);
     setYAxisMetric(xAxisMetric);
+  };
+
+  const handleSelectXAxis = (nextKey: Team34MetricKey) => {
+    if (nextKey === yAxisMetric) {
+      setYAxisMetric(xAxisMetric);
+    }
+    setXAxisMetric(nextKey);
+  };
+
+  const handleSelectYAxis = (nextKey: Team34MetricKey) => {
+    if (nextKey === xAxisMetric) {
+      setXAxisMetric(yAxisMetric);
+    }
+    setYAxisMetric(nextKey);
   };
 
   const currentXDef = METRIC_CATALOG[xAxisMetric];
@@ -241,7 +270,7 @@ export const TeamLeagueAnalytics: React.FC = () => {
                   <span className="text-xs font-bold uppercase tracking-wider text-slate-400">X:</span>
                   <select
                     value={xAxisMetric}
-                    onChange={(e) => setXAxisMetric(e.target.value as Team34MetricKey)}
+                    onChange={(e) => handleSelectXAxis(e.target.value as Team34MetricKey)}
                     className="px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs sm:text-sm font-medium text-slate-900 focus:outline-none focus:ring-1 focus:ring-navy focus:border-navy cursor-pointer min-w-[260px] sm:min-w-[280px]"
                   >
                     {METRIC_CATEGORIES_ORDER.map((group) => (
@@ -249,7 +278,7 @@ export const TeamLeagueAnalytics: React.FC = () => {
                         {group.keys.map((key) => {
                           const def = METRIC_CATALOG[key];
                           return (
-                            <option key={`x-${key}`} value={key}>
+                            <option key={`x-${key}`} value={key} disabled={key === yAxisMetric}>
                               {def.label}
                             </option>
                           );
@@ -274,7 +303,7 @@ export const TeamLeagueAnalytics: React.FC = () => {
                   <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Y:</span>
                   <select
                     value={yAxisMetric}
-                    onChange={(e) => setYAxisMetric(e.target.value as Team34MetricKey)}
+                    onChange={(e) => handleSelectYAxis(e.target.value as Team34MetricKey)}
                     className="px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-lg text-xs sm:text-sm font-medium text-slate-900 focus:outline-none focus:ring-1 focus:ring-navy focus:border-navy cursor-pointer min-w-[260px] sm:min-w-[280px]"
                   >
                     {METRIC_CATEGORIES_ORDER.map((group) => (
@@ -282,7 +311,7 @@ export const TeamLeagueAnalytics: React.FC = () => {
                         {group.keys.map((key) => {
                           const def = METRIC_CATALOG[key];
                           return (
-                            <option key={`y-${key}`} value={key}>
+                            <option key={`y-${key}`} value={key} disabled={key === xAxisMetric}>
                               {def.label}
                             </option>
                           );
@@ -342,7 +371,7 @@ export const TeamLeagueAnalytics: React.FC = () => {
                   </span>
                   <span className="text-slate-600">•</span>
                   <span className="text-slate-400 text-[11px]">
-                    Línea: {referenceLineMode === 'median' ? 'Mediana' : 'Media'} de Liga (18 clubes)
+                    Línea: {referenceLineMode === 'median' ? 'Mediana' : 'Media'} de Liga ({xStats.count} clubes)
                   </span>
                 </div>
               </div>

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useId } from 'react';
 import { Download, Loader2 } from 'lucide-react';
 import { toPng } from 'html-to-image';
 import { TeamMetricEntry } from '../../services/api';
@@ -9,6 +9,19 @@ import {
   formatAxisLabel,
 } from '../../types/metrics';
 import { getTeamCrestUrl, getTeamThemeColor, getTeamTricode } from '../../utils/teams';
+
+const getNumericMetric = (team: TeamMetricEntry, key: Team34MetricKey): number | null => {
+  const raw = team[key];
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : null;
+};
+
+const formatSignedDelta = (
+  delta: number,
+  formatFn: (value: number | null | undefined) => string
+): string => {
+  const formatted = formatFn(delta);
+  return delta > 0 && !formatted.startsWith('+') ? `+${formatted}` : formatted;
+};
 
 export interface TeamBarRankingProps {
   teams: TeamMetricEntry[];
@@ -27,32 +40,52 @@ export const TeamBarRanking: React.FC<TeamBarRankingProps> = ({
 }) => {
   const cardRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const svgIdPrefix = useId().replace(/:/g, '');
   const [hoveredTeam, setHoveredTeam] = useState<TeamMetricEntry | null>(null);
   const [tooltipPos, setTooltipPos] = useState<{ x: number; y: number } | null>(null);
   const [isExporting, setIsExporting] = useState(false);
 
-  // Metric Definition & Cohort Stats
-  const metricDef = METRIC_CATALOG[metricKey] || METRIC_CATALOG.xg;
+  // Metric Definition & Cohort Stats (automatically excludes null/non-finite clubs)
+  const metricDef = METRIC_CATALOG[metricKey] || METRIC_CATALOG.xg_per_match;
+  const isPositiveBetter = metricDef.isPositiveBetter !== false;
   const stats = useMemo(
     () => computeMetricCohortStats(teams, metricKey, referenceMode),
     [teams, metricKey, referenceMode]
   );
 
-  // Automatically sort the 18 clubs according to selected metric and sort direction
-  const sortedTeams = useMemo(() => {
-    const list = [...teams];
-    list.sort((a, b) => {
-      const valA = (a[metricKey] as number | null) ?? 0;
-      const valB = (b[metricKey] as number | null) ?? 0;
-      if (valA !== valB) {
-        return sortOrder === 'desc' ? valB - valA : valA - valB;
-      }
-      // Secondary tie-breakers: points -> goal_difference -> club name
+  // Sort valid clubs by metric & direction; push clubs with null values to the end without ranking
+  const { sortedTeams, validCount } = useMemo(() => {
+    const compareTieBreakers = (a: TeamMetricEntry, b: TeamMetricEntry) => {
       if (b.points !== a.points) return b.points - a.points;
       if (b.goal_difference !== a.goal_difference) return b.goal_difference - a.goal_difference;
       return a.name.localeCompare(b.name);
+    };
+
+    const valid: TeamMetricEntry[] = [];
+    const missing: TeamMetricEntry[] = [];
+    for (const t of teams) {
+      if (getNumericMetric(t, metricKey) !== null) {
+        valid.push(t);
+      } else {
+        missing.push(t);
+      }
+    }
+
+    valid.sort((a, b) => {
+      const valA = getNumericMetric(a, metricKey)!;
+      const valB = getNumericMetric(b, metricKey)!;
+      if (valA !== valB) {
+        return sortOrder === 'desc' ? valB - valA : valA - valB;
+      }
+      return compareTieBreakers(a, b);
     });
-    return list;
+
+    missing.sort(compareTieBreakers);
+
+    return {
+      sortedTeams: [...valid, ...missing],
+      validCount: valid.length,
+    };
   }, [teams, metricKey, sortOrder]);
 
   // Layout Dimensions
@@ -69,8 +102,8 @@ export const TeamBarRanking: React.FC<TeamBarRankingProps> = ({
 
   // Domain & Scale Math
   const { effMin, effMax, zeroSvgX, mapValToSvgX } = useMemo(() => {
-    const rawMin = stats?.min ?? 0;
-    const rawMax = stats?.max ?? 100;
+    const rawMin = stats ? stats.min : 0;
+    const rawMax = stats ? stats.max : 100;
 
     let computedMin = 0;
     let computedMax = 100;
@@ -209,15 +242,13 @@ export const TeamBarRanking: React.FC<TeamBarRankingProps> = ({
           style={{ maxHeight: '660px' }}
         >
           <defs>
-            {/* Circular Clip Paths for team crests */}
-            {sortedTeams.map((t) => (
-              <clipPath key={`clip-crest-${t.team_id}`} id={`clip-crest-${t.team_id}`}>
-                <circle cx="0" cy="0" r="11" />
-              </clipPath>
-            ))}
+            {/* Circular Clip Path for team crests */}
+            <clipPath id={`${svgIdPrefix}-clip-crest`}>
+              <circle cx="0" cy="0" r="11" />
+            </clipPath>
 
             {/* Subtle Gradient for League Benchmark Pill */}
-            <linearGradient id="benchmark-gradient" x1="0%" y1="0%" x2="100%" y2="0%">
+            <linearGradient id={`${svgIdPrefix}-benchmark-gradient`} x1="0%" y1="0%" x2="100%" y2="0%">
               <stop offset="0%" stopColor="#0f172a" />
               <stop offset="100%" stopColor="#1e293b" />
             </linearGradient>
@@ -298,7 +329,7 @@ export const TeamBarRanking: React.FC<TeamBarRankingProps> = ({
                   width="110"
                   height="20"
                   rx="10"
-                  fill="url(#benchmark-gradient)"
+                  fill={`url(#${svgIdPrefix}-benchmark-gradient)`}
                   filter="drop-shadow(0 1px 2px rgba(0,0,0,0.12))"
                 />
                 <text
@@ -315,35 +346,38 @@ export const TeamBarRanking: React.FC<TeamBarRankingProps> = ({
             </g>
           )}
 
-          {/* 4. 18 Club Horizontal Rows */}
+          {/* 4. Club Horizontal Rows */}
           {sortedTeams.map((team, index) => {
             const rowY = MARGIN_TOP + index * ROW_HEIGHT;
             const centerY = rowY + ROW_HEIGHT / 2;
             const isHovered = hoveredTeam?.team_id === team.team_id;
-            const rawVal = (team[metricKey] as number | null) ?? 0;
-            const valSvgX = mapValToSvgX(rawVal);
+            const rawVal = getNumericMetric(team, metricKey);
+            const hasValue = rawVal !== null;
 
-            // Compute bar starting point and bar width
+            // Compute bar starting point and bar width only when value is present
             let barX = plotLeft;
             let barWidth = 0;
 
-            if (effMin < 0) {
-              if (rawVal >= 0) {
-                barX = zeroSvgX;
-                barWidth = Math.max(valSvgX - zeroSvgX, 2);
+            if (hasValue) {
+              const valSvgX = mapValToSvgX(rawVal);
+              if (effMin < 0) {
+                if (rawVal >= 0) {
+                  barX = zeroSvgX;
+                  barWidth = Math.max(valSvgX - zeroSvgX, 2);
+                } else {
+                  barX = valSvgX;
+                  barWidth = Math.max(zeroSvgX - valSvgX, 2);
+                }
               } else {
-                barX = valSvgX;
-                barWidth = Math.max(zeroSvgX - valSvgX, 2);
+                barX = plotLeft;
+                barWidth = Math.max(valSvgX - plotLeft, 2);
               }
-            } else {
-              barX = plotLeft;
-              barWidth = Math.max(valSvgX - plotLeft, 2);
             }
 
             const themeColor = getTeamThemeColor(team.name, team.primary_color, team.team_id);
             const crestUrl = getTeamCrestUrl(team.team_id, team.logo_url);
             const tricode = getTeamTricode(team.team_id, team.name);
-            const rankNumber = index + 1;
+            const rankNumber = hasValue ? index + 1 : null;
 
             return (
               <g
@@ -384,7 +418,7 @@ export const TeamBarRanking: React.FC<TeamBarRankingProps> = ({
                   fillOpacity={isHovered ? 0.9 : 0.4}
                 />
 
-                {/* Rank Badge (#1 to #18) */}
+                {/* Rank Badge (#1 to #N, or — when null) */}
                 <text
                   x="36"
                   y={centerY + 3.5}
@@ -402,7 +436,7 @@ export const TeamBarRanking: React.FC<TeamBarRankingProps> = ({
                       : '#94a3b8'
                   }
                 >
-                  #{rankNumber}
+                  {rankNumber !== null ? `#${rankNumber}` : '—'}
                 </text>
 
                 {/* Club Crest Disc */}
@@ -415,7 +449,7 @@ export const TeamBarRanking: React.FC<TeamBarRankingProps> = ({
                     stroke={themeColor}
                     strokeWidth={isHovered ? 2 : 1.2}
                   />
-                  <g clipPath={`url(#clip-crest-${team.team_id})`}>
+                  <g clipPath={`url(#${svgIdPrefix}-clip-crest)`}>
                     <image
                       href={crestUrl}
                       x="-10"
@@ -433,39 +467,47 @@ export const TeamBarRanking: React.FC<TeamBarRankingProps> = ({
                   y={centerY + 3.5}
                   fontSize="11.5"
                   fontWeight="bold"
-                  fill="#1e293b"
+                  fill={hasValue ? '#1e293b' : '#94a3b8'}
                   letterSpacing="0.03em"
                 >
                   {tricode}
                 </text>
 
-                {/* Bar Element with Club Color */}
-                <rect
-                  x={barX}
-                  y={centerY - 8}
-                  width={barWidth}
-                  height="16"
-                  rx="3.5"
-                  fill={themeColor}
-                  fillOpacity={isHovered ? 1 : 0.88}
-                  stroke={isHovered ? '#0f172a' : 'none'}
-                  strokeWidth="1"
-                  style={{
-                    transition: 'width 0.4s ease-out, x 0.4s ease-out, fill-opacity 0.2s',
-                  }}
-                />
+                {/* Bar Element with Club Color (omitted when value is null) */}
+                {hasValue && (
+                  <rect
+                    x={barX}
+                    y={centerY - 8}
+                    width={barWidth}
+                    height="16"
+                    rx="3.5"
+                    fill={themeColor}
+                    fillOpacity={isHovered ? 1 : 0.88}
+                    stroke={isHovered ? '#0f172a' : 'none'}
+                    strokeWidth="1"
+                    style={{
+                      transition: 'width 0.4s ease-out, x 0.4s ease-out, fill-opacity 0.2s',
+                    }}
+                  />
+                )}
 
-                {/* Metric Value Label (Right beside bar or at zero right) */}
+                {/* Metric Value Label (Right beside bar, or — when null) */}
                 <text
-                  x={effMin < 0 && rawVal < 0 ? barX - 8 : barX + barWidth + 8}
+                  x={
+                    !hasValue
+                      ? plotLeft + 8
+                      : effMin < 0 && rawVal < 0
+                      ? barX - 8
+                      : barX + barWidth + 8
+                  }
                   y={centerY + 3.5}
-                  textAnchor={effMin < 0 && rawVal < 0 ? 'end' : 'start'}
+                  textAnchor={hasValue && effMin < 0 && rawVal < 0 ? 'end' : 'start'}
                   fontSize="11"
                   fontFamily="monospace"
                   fontWeight="bold"
-                  fill={isHovered ? '#0f172a' : '#334155'}
+                  fill={!hasValue ? '#94a3b8' : isHovered ? '#0f172a' : '#334155'}
                 >
-                  {metricDef.format(rawVal)}
+                  {hasValue ? metricDef.format(rawVal) : '—'}
                 </text>
               </g>
             );
@@ -516,37 +558,56 @@ export const TeamBarRanking: React.FC<TeamBarRankingProps> = ({
               </div>
 
               {/* Metric Value & Rank Context */}
-              <div className="space-y-1.5 text-xs">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-300 truncate pr-2">{metricDef.shortLabel}:</span>
-                  <span className="font-mono font-bold text-white">
-                    {metricDef.format((hoveredTeam[metricKey] as number) ?? 0)}
-                  </span>
-                </div>
+              {(() => {
+                const hoveredVal = getNumericMetric(hoveredTeam, metricKey);
+                const hoveredIndex = sortedTeams.findIndex(
+                  (t) => t.team_id === hoveredTeam.team_id
+                );
+                const delta = stats && hoveredVal !== null ? hoveredVal - refValue : null;
+                const isFavorable =
+                  delta !== null && (isPositiveBetter ? delta >= 0 : delta <= 0);
 
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="text-slate-400">Posición en Liga:</span>
-                  <span className="font-semibold text-amber-400">
-                    #{sortedTeams.findIndex((t) => t.team_id === hoveredTeam.team_id) + 1} de {sortedTeams.length}
-                  </span>
-                </div>
+                return (
+                  <div className="space-y-1.5 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-300 truncate pr-2">{metricDef.shortLabel}:</span>
+                      <span className="font-mono font-bold text-white">
+                        {metricDef.format(hoveredVal)}
+                      </span>
+                    </div>
 
-                {stats && (
-                  <div className="flex items-center justify-between text-[11px] pt-1.5 border-t border-slate-800">
-                    <span className="text-slate-400">Dif. vs {refLabel}:</span>
-                    <span
-                      className={`font-semibold font-mono ${
-                        ((hoveredTeam[metricKey] as number) ?? 0) >= refValue
-                          ? 'text-emerald-400'
-                          : 'text-rose-400'
-                      }`}
-                    >
-                      {((hoveredTeam[metricKey] as number) ?? 0) >= refValue ? '+' : ''}
-                      {metricDef.format(((hoveredTeam[metricKey] as number) ?? 0) - refValue)}
-                    </span>
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-400">Posición en Liga:</span>
+                      <span
+                        className={`font-semibold ${
+                          hoveredVal !== null ? 'text-amber-400' : 'text-slate-400'
+                        }`}
+                      >
+                        {hoveredVal !== null && hoveredIndex >= 0
+                          ? `#${hoveredIndex + 1} de ${validCount}`
+                          : '—'}
+                      </span>
+                    </div>
+
+                    {stats && (
+                      <div className="flex items-center justify-between text-[11px] pt-1.5 border-t border-slate-800">
+                        <span className="text-slate-400">Dif. vs {refLabel}:</span>
+                        <span
+                          className={`font-semibold font-mono ${
+                            delta === null
+                              ? 'text-slate-400'
+                              : isFavorable
+                              ? 'text-emerald-400'
+                              : 'text-rose-400'
+                          }`}
+                        >
+                          {delta !== null ? formatSignedDelta(delta, metricDef.format) : '—'}
+                        </span>
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
+                );
+              })()}
             </div>
           </div>
         )}

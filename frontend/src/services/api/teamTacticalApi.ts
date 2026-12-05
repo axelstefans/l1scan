@@ -19,16 +19,17 @@ export interface ShotZoneCell {
 export interface ShotTacticsSummary {
   total_shots: number;
   non_penalty_shots: number;
-  avg_distance_m: number;
-  pct_inside_box: number;
-  pct_set_piece: number;
-  pct_fast_break: number;
+  avg_distance_m: number | null;
+  pct_inside_box: number | null;
+  pct_set_piece: number | null;
+  pct_fast_break: number | null;
 }
 
 export interface TeamShotZonesResponse {
   team_id: number;
   team_name: string;
   tournament: string | null;
+  include_penalties?: boolean;
   total_shots_taken: number;
   total_xg_taken: number;
   total_shots_conceded: number;
@@ -171,8 +172,20 @@ export interface TeamAttackZonesResponse {
 }
 
 export const teamTacticalApi = {
-  getShotZones: async (teamId: number, tournament?: 'Apertura' | 'Clausura'): Promise<TeamShotZonesResponse> => {
-    const url = tournament ? `/teams/${teamId}/shot-zones?tournament=${tournament}` : `/teams/${teamId}/shot-zones`;
+  getShotZones: async (
+    teamId: number,
+    tournament?: 'Apertura' | 'Clausura',
+    includePenalties?: boolean
+  ): Promise<TeamShotZonesResponse> => {
+    const params = new URLSearchParams();
+    if (tournament) params.append('tournament', tournament);
+    if (includePenalties !== undefined) {
+      params.append('include_penalties', String(includePenalties));
+    }
+    const queryString = params.toString();
+    const url = queryString
+      ? `/teams/${teamId}/shot-zones?${queryString}`
+      : `/teams/${teamId}/shot-zones`;
     const response = await apiClient.get(url);
     return response.data;
   },
