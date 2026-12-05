@@ -18,10 +18,10 @@ export const DefensiveTerritoryLegend: React.FC<DefensiveTerritoryLegendProps> =
       {/* Floating Ivory Boxed Legend (Bottom-Right corner inside pitch) */}
       <g className="select-none pointer-events-none">
         <rect
-          x={690}
-          y={384}
-          width={208}
-          height={82}
+          x={682}
+          y={372}
+          width={216}
+          height={96}
           rx={5}
           fill="#FAF8F5"
           fillOpacity={0.96}
@@ -29,49 +29,53 @@ export const DefensiveTerritoryLegend: React.FC<DefensiveTerritoryLegendProps> =
           strokeWidth={1}
         />
         <text
-          x={700}
-          y={398}
+          x={692}
+          y={386}
           className="text-[8.5px] font-bold fill-[#4A3525] uppercase tracking-wider"
         >
           Acciones Defensivas
         </text>
 
         {/* Col 1 */}
-        <g transform="translate(706, 413)">
+        <g transform="translate(698, 400)">
           <polygon points="0,-3.8 3.8,0 0,3.8 -3.8,0" fill="#93C5FD" stroke="#2563EB" strokeWidth={1.4} />
-          <text x={8} y={3} className="text-[9.5px] font-medium fill-[#4A3525]">Won Tackle</text>
+          <text x={8} y={3} className="text-[9.5px] font-medium fill-[#4A3525]">Entrada Ganada</text>
         </g>
-        <g transform="translate(706, 429)">
+        <g transform="translate(698, 415)">
           <rect x={-3} y={-3} width={6} height={6} fill="#22C55E" stroke="#15803D" strokeWidth={1.4} />
-          <text x={8} y={3} className="text-[9.5px] font-medium fill-[#4A3525]">Interception</text>
+          <text x={8} y={3} className="text-[9.5px] font-medium fill-[#4A3525]">Intercepción</text>
         </g>
-        <g transform="translate(706, 445)">
+        <g transform="translate(698, 430)">
           <polygon points="-3,-2.2 3,-2.2 0,3.2" fill="#F3F4F6" stroke="#6B7280" strokeWidth={1.2} />
-          <text x={8} y={3} className="text-[9.5px] font-medium fill-[#4A3525]">Blocked Pass</text>
+          <text x={8} y={3} className="text-[9.5px] font-medium fill-[#4A3525]">Bloqueo</text>
+        </g>
+        <g transform="translate(698, 445)">
+          <polygon points="0,-3.5 3.4,2.6 -3.4,2.6" fill="#FDA4AF" stroke="#E11D48" strokeWidth={1.2} />
+          <text x={8} y={3} className="text-[9.5px] font-medium fill-[#4A3525]">Falta</text>
         </g>
 
         {/* Col 2 */}
-        <g transform="translate(798, 413)">
+        <g transform="translate(798, 400)">
           <circle r={3} fill="#FB923C" stroke="#EA580C" strokeWidth={1.4} />
-          <text x={8} y={3} className="text-[9.5px] font-medium fill-[#4A3525]">Lost Tackle</text>
+          <text x={8} y={3} className="text-[9.5px] font-medium fill-[#4A3525]">Entrada Perdida</text>
         </g>
-        <g transform="translate(798, 429)">
+        <g transform="translate(798, 415)">
           <rect x={-3} y={-3} width={6} height={6} fill="#D1D5DB" fillOpacity={0.6} stroke="#4B5563" strokeWidth={1.4} />
-          <text x={8} y={3} className="text-[9.5px] font-medium fill-[#4A3525]">Clearance</text>
+          <text x={8} y={3} className="text-[9.5px] font-medium fill-[#4A3525]">Despeje</text>
         </g>
-        <g transform="translate(798, 445)">
+        <g transform="translate(798, 430)">
           <g stroke="#9CA3AF" strokeWidth={1.2} strokeLinecap="round">
             <line x1={-2.8} y1={-2.8} x2={2.8} y2={2.8} />
             <line x1={-2.8} y1={2.8} x2={2.8} y2={-2.8} />
           </g>
-          <text x={8} y={3} className="text-[9.5px] font-medium fill-[#4A3525]">Recovery</text>
+          <text x={8} y={3} className="text-[9.5px] font-medium fill-[#4A3525]">Recuperación</text>
         </g>
 
         {/* Line of Engagement Row */}
-        <g transform="translate(700, 458)">
+        <g transform="translate(692, 460)">
           <line x1={0} y1={0} x2={16} y2={0} stroke="#D4A344" strokeWidth={2.2} />
           <text x={22} y={3} className="text-[9px] font-semibold fill-[#4A3525]">
-            Avg Height (excl. clears)
+            Altura media (sin despejes)
           </text>
         </g>
       </g>
@@ -91,7 +95,7 @@ export const DefensiveTerritoryLegend: React.FC<DefensiveTerritoryLegendProps> =
           textAnchor="middle"
           className="text-xs font-semibold fill-[#4A3525] tracking-wider"
         >
-          Direction of Attack ────►
+          Dirección de Ataque ────►
         </text>
 
         <text

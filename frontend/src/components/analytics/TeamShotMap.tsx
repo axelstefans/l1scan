@@ -72,12 +72,14 @@ export const TeamShotMap: React.FC<TeamShotMapProps> = ({
   };
 
   // Synchronize matches fixture with shared hook
-  const { matches, isLoadingMatches, validMatchId, activeMatch, isMatchValid } = useTeamMatchSync({
+  const { isLoadingMatches, validMatchId, activeMatch, isMatchValid } = useTeamMatchSync({
     teamId: activeTeam?.team_id,
     tournament,
     selectedMatchId,
     onSelectMatch: handleSetSelectedMatchId,
     viewMode,
+    venue,
+    contextFilter,
   });
 
   // Reset player filter when mode or match changes
@@ -116,11 +118,24 @@ export const TeamShotMap: React.FC<TeamShotMapProps> = ({
     return playerShots.filter((s) => s.result === resultFilter);
   }, [playerShots, resultFilter]);
 
-  // Reactive KPI summary
+  // Reactive KPI summary using player appearances from players_summary when filtering by player
   const activeSummary = useMemo(() => {
-    const matchesCount = matches?.length || activeTeam?.matches_played || 1;
-    return computeActiveSummary(playerShots, selectedPlayer, data?.summary, matchesCount);
-  }, [selectedPlayer, playerShots, data?.summary, matches?.length, activeTeam?.matches_played]);
+    const fallbackMatchesCount =
+      data?.summary?.matches_played ?? activeTeam?.matches_played ?? 0;
+    return computeActiveSummary(
+      playerShots,
+      selectedPlayer,
+      data?.summary,
+      data?.players_summary,
+      fallbackMatchesCount
+    );
+  }, [
+    selectedPlayer,
+    playerShots,
+    data?.summary,
+    data?.players_summary,
+    activeTeam?.matches_played,
+  ]);
 
   // Counts for outcome pill badges
   const counts: ShotCounts = useMemo(() => {
@@ -185,7 +200,11 @@ export const TeamShotMap: React.FC<TeamShotMapProps> = ({
                 <Target className="w-4 h-4 text-slate-700" />
                 Mapa de Tiros y Calidad (xG)
               </h3>
-              <ShotEfficiencyBadge xgDifference={activeSummary.xg_difference} mode={mode} />
+              <ShotEfficiencyBadge
+                xgDifference={activeSummary.xg_difference}
+                mode={mode}
+                totalXg={activeSummary.total_xg}
+              />
             </div>
             <p className="text-xs text-slate-500 font-normal mt-0.5">
               {viewMode === 'cumulative'

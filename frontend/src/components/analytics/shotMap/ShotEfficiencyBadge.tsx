@@ -2,21 +2,32 @@ import React from 'react';
 import { ShotMode } from './shotMapGeometry';
 
 export interface ShotEfficiencyBadgeProps {
-  xgDifference: number;
+  xgDifference: number | null;
   mode: ShotMode;
+  totalXg?: number | null;
 }
 
 /**
- * Performance efficiency badge showing over/underperformance vs expected goals (xG).
+ * Performance efficiency badge showing over/underperformance vs expected goals (xG),
+ * scaled by sample xG volume so single-match and full-season thresholds remain statistically coherent.
  */
 export const ShotEfficiencyBadge: React.FC<ShotEfficiencyBadgeProps> = ({
   xgDifference,
   mode,
+  totalXg,
 }) => {
+  if (xgDifference == null || !Number.isFinite(xgDifference)) {
+    return null;
+  }
+
+  const threshold = Math.max(
+    1.0,
+    Math.sqrt(Math.max(totalXg != null && Number.isFinite(totalXg) ? totalXg : 4, 1))
+  );
   const formattedDiff = `${xgDifference > 0 ? '+' : ''}${xgDifference.toFixed(2)}`;
 
   if (mode === 'for') {
-    if (xgDifference >= 2.0) {
+    if (xgDifference >= threshold) {
       return (
         <span
           className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200/80 shadow-2xs whitespace-nowrap"
@@ -26,7 +37,7 @@ export const ShotEfficiencyBadge: React.FC<ShotEfficiencyBadgeProps> = ({
           <span>Sobrerendimiento</span>
         </span>
       );
-    } else if (xgDifference <= -2.0) {
+    } else if (xgDifference <= -threshold) {
       return (
         <span
           className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] font-medium bg-rose-50 text-rose-700 border border-rose-200/80 shadow-2xs whitespace-nowrap"
@@ -50,7 +61,7 @@ export const ShotEfficiencyBadge: React.FC<ShotEfficiencyBadgeProps> = ({
   }
 
   // Defensive 'against' mode
-  if (xgDifference >= 2.0) {
+  if (xgDifference >= threshold) {
     return (
       <span
         className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] font-medium bg-rose-50 text-rose-700 border border-rose-200/80 shadow-2xs whitespace-nowrap"
@@ -60,7 +71,7 @@ export const ShotEfficiencyBadge: React.FC<ShotEfficiencyBadgeProps> = ({
         <span>Vulnerabilidad</span>
       </span>
     );
-  } else if (xgDifference <= -2.0) {
+  } else if (xgDifference <= -threshold) {
     return (
       <span
         className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200/80 shadow-2xs whitespace-nowrap"

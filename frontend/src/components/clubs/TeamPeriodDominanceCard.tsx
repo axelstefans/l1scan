@@ -11,29 +11,43 @@ export const TeamPeriodDominanceCard: React.FC<TeamPeriodDominanceCardProps> = (
   data,
   isLoading = false,
 }) => {
-  const p1T = data?.periods?.['1T'];
-  const p2T = data?.periods?.['2T'];
-  const hasData = Boolean(data && data.matches_analyzed > 0 && p1T && p2T);
+  const p1T = data?.periods?.['1T'] ?? null;
+  const p2T = data?.periods?.['2T'] ?? null;
+  const hasData = Boolean(data && data.matches_analyzed > 0 && (p1T || p2T));
 
-  // Net xG calculations (avg_xg - avg_xg_conceded)
-  const netXg1T = (p1T?.avg_xg ?? 0) - (p1T?.avg_xg_conceded ?? 0);
-  const netXg2T = (p2T?.avg_xg ?? 0) - (p2T?.avg_xg_conceded ?? 0);
+  const isFiniteNum = (v: number | null | undefined): v is number =>
+    v != null && Number.isFinite(v);
 
-  // Comparison metrics: Possession %, Passes Completed, Shots on Target
-  const poss1T = p1T?.avg_possession ?? 0;
-  const poss2T = p2T?.avg_possession ?? 0;
-  const possTotal = poss1T + poss2T > 0 ? poss1T + poss2T : 100;
-  const possRatio1T = (poss1T / possTotal) * 100;
+  // Net xG calculations (avg_xg - avg_xg_conceded) with strict NULL preservation
+  const xg1T = p1T?.avg_xg ?? null;
+  const xga1T = p1T?.avg_xg_conceded ?? null;
+  const netXg1T = isFiniteNum(xg1T) && isFiniteNum(xga1T) ? xg1T - xga1T : null;
 
-  const corners1T = p1T?.avg_corner_kicks ?? 0;
-  const corners2T = p2T?.avg_corner_kicks ?? 0;
-  const totalCorners = corners1T + corners2T;
-  const cornerRatio1T = totalCorners > 0 ? (corners1T / totalCorners) * 100 : 50;
+  const xg2T = p2T?.avg_xg ?? null;
+  const xga2T = p2T?.avg_xg_conceded ?? null;
+  const netXg2T = isFiniteNum(xg2T) && isFiniteNum(xga2T) ? xg2T - xga2T : null;
 
-  const shotsOnTarget1T = p1T?.avg_shots_on_target ?? 0;
-  const shotsOnTarget2T = p2T?.avg_shots_on_target ?? 0;
-  const totalShots = shotsOnTarget1T + shotsOnTarget2T;
-  const shotRatio1T = totalShots > 0 ? (shotsOnTarget1T / totalShots) * 100 : 50;
+  // Comparison metrics: Possession %, Corners, Shots on Target
+  const poss1T = p1T?.avg_possession ?? null;
+  const poss2T = p2T?.avg_possession ?? null;
+
+  const corners1T = p1T?.avg_corner_kicks ?? null;
+  const corners2T = p2T?.avg_corner_kicks ?? null;
+  const hasBothCorners = isFiniteNum(corners1T) && isFiniteNum(corners2T);
+  const totalCorners = hasBothCorners ? corners1T + corners2T : null;
+  const cornerRatio1T =
+    hasBothCorners && totalCorners != null && totalCorners > 0
+      ? (corners1T / totalCorners) * 100
+      : null;
+
+  const shotsOnTarget1T = p1T?.avg_shots_on_target ?? null;
+  const shotsOnTarget2T = p2T?.avg_shots_on_target ?? null;
+  const hasBothShots = isFiniteNum(shotsOnTarget1T) && isFiniteNum(shotsOnTarget2T);
+  const totalShots = hasBothShots ? shotsOnTarget1T + shotsOnTarget2T : null;
+  const shotRatio1T =
+    hasBothShots && totalShots != null && totalShots > 0
+      ? (shotsOnTarget1T / totalShots) * 100
+      : null;
 
   return (
     <div className="flex flex-col justify-between h-full min-h-[425px] bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-xs">
@@ -71,13 +85,21 @@ export const TeamPeriodDominanceCard: React.FC<TeamPeriodDominanceCardProps> = (
               </span>
               <span
                 className={`text-2xl font-bold font-mono tracking-tight tabular-nums block ${
-                  netXg1T >= 0 ? 'text-emerald-600' : 'text-rose-600'
+                  !isFiniteNum(netXg1T)
+                    ? 'text-slate-400'
+                    : netXg1T >= 0
+                    ? 'text-emerald-600'
+                    : 'text-rose-600'
                 }`}
               >
-                {netXg1T >= 0 ? `+${netXg1T.toFixed(2)}` : netXg1T.toFixed(2)}
+                {!isFiniteNum(netXg1T)
+                  ? '—'
+                  : netXg1T >= 0
+                  ? `+${netXg1T.toFixed(2)}`
+                  : netXg1T.toFixed(2)}
               </span>
               <span className="block text-[10px] font-mono text-slate-500 mt-1">
-                {p1T?.avg_xg.toFixed(2)} fav · {p1T?.avg_xg_conceded.toFixed(2)} con
+                {isFiniteNum(xg1T) ? xg1T.toFixed(2) : '—'} fav · {isFiniteNum(xga1T) ? xga1T.toFixed(2) : '—'} con
               </span>
             </div>
 
@@ -88,13 +110,21 @@ export const TeamPeriodDominanceCard: React.FC<TeamPeriodDominanceCardProps> = (
               </span>
               <span
                 className={`text-2xl font-bold font-mono tracking-tight tabular-nums block ${
-                  netXg2T >= 0 ? 'text-emerald-600' : 'text-rose-600'
+                  !isFiniteNum(netXg2T)
+                    ? 'text-slate-400'
+                    : netXg2T >= 0
+                    ? 'text-emerald-600'
+                    : 'text-rose-600'
                 }`}
               >
-                {netXg2T >= 0 ? `+${netXg2T.toFixed(2)}` : netXg2T.toFixed(2)}
+                {!isFiniteNum(netXg2T)
+                  ? '—'
+                  : netXg2T >= 0
+                  ? `+${netXg2T.toFixed(2)}`
+                  : netXg2T.toFixed(2)}
               </span>
               <span className="block text-[10px] font-mono text-slate-500 mt-1">
-                {p2T?.avg_xg.toFixed(2)} fav · {p2T?.avg_xg_conceded.toFixed(2)} con
+                {isFiniteNum(xg2T) ? xg2T.toFixed(2) : '—'} fav · {isFiniteNum(xga2T) ? xga2T.toFixed(2) : '—'} con
               </span>
             </div>
           </div>
@@ -105,26 +135,44 @@ export const TeamPeriodDominanceCard: React.FC<TeamPeriodDominanceCardProps> = (
               Evolución de Dominio
             </span>
 
-            {/* Row A: Posesión % */}
+            {/* Row A: Posesión % (escala absoluta 0–100% en dos pistas finas: 1T arriba, 2T abajo) */}
             <div>
               <div className="flex items-center justify-between text-xs mb-1">
                 <span className="text-xs font-semibold text-slate-600">Posesión de Balón</span>
                 <div className="inline-flex items-center gap-1.5 text-xs font-mono text-slate-600">
-                  <span>1T: <strong className="text-slate-900 font-bold tabular-nums">{poss1T.toFixed(1)}%</strong></span>
+                  <span>
+                    1T:{' '}
+                    <strong className="text-slate-900 font-bold tabular-nums">
+                      {isFiniteNum(poss1T) ? `${poss1T.toFixed(1)}%` : '—'}
+                    </strong>
+                  </span>
                   <span className="text-slate-300">|</span>
-                  <span>2T: <strong className="text-slate-900 font-bold tabular-nums">{poss2T.toFixed(1)}%</strong></span>
+                  <span>
+                    2T:{' '}
+                    <strong className="text-slate-900 font-bold tabular-nums">
+                      {isFiniteNum(poss2T) ? `${poss2T.toFixed(1)}%` : '—'}
+                    </strong>
+                  </span>
                 </div>
               </div>
-              {/* Visual Balance Bar */}
-              <div className="w-full bg-slate-200/80 rounded-full h-1.5 overflow-hidden flex">
-                <div
-                  className="bg-amber-500 h-full rounded-l-full transition-all duration-300"
-                  style={{ width: `${Math.min(100, Math.max(0, possRatio1T))}%` }}
-                />
-                <div
-                  className="bg-slate-300 h-full rounded-r-full transition-all duration-300"
-                  style={{ width: `${Math.min(100, Math.max(0, 100 - possRatio1T))}%` }}
-                />
+              {/* Dual Absolute 0-100% Scale Micro-Bars (1T amber, 2T slate) */}
+              <div className="space-y-0.5">
+                <div className="w-full bg-slate-200/80 rounded-full h-1 overflow-hidden">
+                  <div
+                    className="bg-amber-500 h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${isFiniteNum(poss1T) ? Math.min(100, Math.max(0, poss1T)) : 0}%`,
+                    }}
+                  />
+                </div>
+                <div className="w-full bg-slate-200/80 rounded-full h-1 overflow-hidden">
+                  <div
+                    className="bg-slate-500 h-full rounded-full transition-all duration-300"
+                    style={{
+                      width: `${isFiniteNum(poss2T) ? Math.min(100, Math.max(0, poss2T)) : 0}%`,
+                    }}
+                  />
+                </div>
               </div>
             </div>
 
@@ -133,21 +181,35 @@ export const TeamPeriodDominanceCard: React.FC<TeamPeriodDominanceCardProps> = (
               <div className="flex items-center justify-between text-xs mb-1">
                 <span className="text-xs font-semibold text-slate-600">Córners / Mitad</span>
                 <div className="inline-flex items-center gap-1.5 text-xs font-mono text-slate-600">
-                  <span>1T: <strong className="text-slate-900 font-bold tabular-nums">{corners1T.toFixed(1)}</strong></span>
+                  <span>
+                    1T:{' '}
+                    <strong className="text-slate-900 font-bold tabular-nums">
+                      {isFiniteNum(corners1T) ? corners1T.toFixed(1) : '—'}
+                    </strong>
+                  </span>
                   <span className="text-slate-300">|</span>
-                  <span>2T: <strong className="text-slate-900 font-bold tabular-nums">{corners2T.toFixed(1)}</strong></span>
+                  <span>
+                    2T:{' '}
+                    <strong className="text-slate-900 font-bold tabular-nums">
+                      {isFiniteNum(corners2T) ? corners2T.toFixed(1) : '—'}
+                    </strong>
+                  </span>
                 </div>
               </div>
               {/* Visual Balance Bar */}
               <div className="w-full bg-slate-200/80 rounded-full h-1.5 overflow-hidden flex">
-                <div
-                  className="bg-sky-600 h-full rounded-l-full transition-all duration-300"
-                  style={{ width: `${Math.min(100, Math.max(0, cornerRatio1T))}%` }}
-                />
-                <div
-                  className="bg-slate-300 h-full rounded-r-full transition-all duration-300"
-                  style={{ width: `${Math.min(100, Math.max(0, 100 - cornerRatio1T))}%` }}
-                />
+                {cornerRatio1T != null && (
+                  <>
+                    <div
+                      className="bg-sky-600 h-full rounded-l-full transition-all duration-300"
+                      style={{ width: `${Math.min(100, Math.max(0, cornerRatio1T))}%` }}
+                    />
+                    <div
+                      className="bg-slate-300 h-full rounded-r-full transition-all duration-300"
+                      style={{ width: `${Math.min(100, Math.max(0, 100 - cornerRatio1T))}%` }}
+                    />
+                  </>
+                )}
               </div>
             </div>
 
@@ -156,21 +218,35 @@ export const TeamPeriodDominanceCard: React.FC<TeamPeriodDominanceCardProps> = (
               <div className="flex items-center justify-between text-xs mb-1">
                 <span className="text-xs font-semibold text-slate-600">Tiros a Puerta / Mitad</span>
                 <div className="inline-flex items-center gap-1.5 text-xs font-mono text-slate-600">
-                  <span>1T: <strong className="text-slate-900 font-bold tabular-nums">{shotsOnTarget1T.toFixed(1)}</strong></span>
+                  <span>
+                    1T:{' '}
+                    <strong className="text-slate-900 font-bold tabular-nums">
+                      {isFiniteNum(shotsOnTarget1T) ? shotsOnTarget1T.toFixed(1) : '—'}
+                    </strong>
+                  </span>
                   <span className="text-slate-300">|</span>
-                  <span>2T: <strong className="text-slate-900 font-bold tabular-nums">{shotsOnTarget2T.toFixed(1)}</strong></span>
+                  <span>
+                    2T:{' '}
+                    <strong className="text-slate-900 font-bold tabular-nums">
+                      {isFiniteNum(shotsOnTarget2T) ? shotsOnTarget2T.toFixed(1) : '—'}
+                    </strong>
+                  </span>
                 </div>
               </div>
               {/* Visual Balance Bar */}
               <div className="w-full bg-slate-200/80 rounded-full h-1.5 overflow-hidden flex">
-                <div
-                  className="bg-indigo-600 h-full rounded-l-full transition-all duration-300"
-                  style={{ width: `${Math.min(100, Math.max(0, shotRatio1T))}%` }}
-                />
-                <div
-                  className="bg-slate-300 h-full rounded-r-full transition-all duration-300"
-                  style={{ width: `${Math.min(100, Math.max(0, 100 - shotRatio1T))}%` }}
-                />
+                {shotRatio1T != null && (
+                  <>
+                    <div
+                      className="bg-indigo-600 h-full rounded-l-full transition-all duration-300"
+                      style={{ width: `${Math.min(100, Math.max(0, shotRatio1T))}%` }}
+                    />
+                    <div
+                      className="bg-slate-300 h-full rounded-r-full transition-all duration-300"
+                      style={{ width: `${Math.min(100, Math.max(0, 100 - shotRatio1T))}%` }}
+                    />
+                  </>
+                )}
               </div>
             </div>
           </div>

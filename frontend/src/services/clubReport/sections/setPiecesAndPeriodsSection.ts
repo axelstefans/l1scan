@@ -28,7 +28,7 @@ export function buildSetPiecesSectionLines(data: ClubReportData): string[] {
     `- **Goles a Balón Parado:** ${sp.setPieceGoals} a favor (${sp.setPieceGoalsAvg.toFixed(2)}/pj, ${sp.cornerGoals} de córner) | ${sp.setPieceGoalsConceded} concedidos (${sp.setPieceGoalsConcededAvg.toFixed(2)}/pj, ${sp.cornerGoalsConceded} de córner)`,
     ...(sp.crossesAvailable
       ? [
-          `- **Centros por Partido:** ${(sp.avgCrossesTotal ?? 0).toFixed(1)} / pj (${(sp.avgCrossesCompleted ?? 0).toFixed(1)} compl. — ${(sp.crossAccuracyPct ?? 0).toFixed(1)}% acierto) | Goles de Cabeza: ${sp.headedGoals ?? 0}`,
+          `- **Centros por Partido:** ${formatNullableFixed(sp.avgCrossesTotal, 1)} / pj (${formatNullableFixed(sp.avgCrossesCompleted, 1)} compl. — ${formatNullableFixed(sp.crossAccuracyPct, 1)}% acierto) | Goles de Cabeza: ${sp.headedGoals != null ? sp.headedGoals : '—'}`,
         ]
       : []),
   ];
@@ -61,12 +61,19 @@ export function buildDisciplineSectionLines(data: ClubReportData): string[] {
   const foulsCommittedStr = formatNullableFixed(disc.foulsCommittedAvg, 1);
   const foulsDrawnStr = formatNullableFixed(disc.foulsDrawnAvg, 1);
 
+  const yellowsStr = formatNullableFixed(disc.yellowsAvg, 1);
+  const redsStr = formatNullableFixed(disc.redsAvg, 1);
+  const cardsTotStr = formatNullableFixed(disc.cardsTotalAvg, 1);
+  const redAvgStr = formatNullableFixed(disc.redCardsAvg, 2);
+  const cards2hStr =
+    typeof disc.cards2hPct === 'number' ? `${disc.cards2hPct}%` : `${disc.cards2hPct}`;
+
   return [
     '### 5. DISCIPLINA & FALTAS',
-    `- **Tarjetas / PJ:** ${disc.yellowsAvg.toFixed(1)} amarillas/pj + ${disc.redsAvg.toFixed(1)} rojas/pj (${disc.cardsTotalAvg.toFixed(1)} total/pj)`,
+    `- **Tarjetas / PJ:** ${yellowsStr} amarillas/pj + ${redsStr} rojas/pj (${cardsTotStr} total/pj)`,
     `- **Tarjetas Provocadas:** ${cardsForcedStr} / pj | Total partido: ${cardsMatchTotStr} / pj`,
-    `- **Tarjetas Rojas:** ${disc.redCardsTotal} totales (${disc.redCardsAvg.toFixed(2)} / pj)`,
-    `- **Concentración 2T:** ${disc.cards2hPct}% de las tarjetas recibidas en el segundo tiempo`,
+    `- **Tarjetas Rojas:** ${disc.redCardsTotal} totales (${redAvgStr} / pj)`,
+    `- **Concentración 2T:** ${cards2hStr} de las tarjetas recibidas en el segundo tiempo`,
     `- **Líneas de Tarjetas:** Línea +3.5 (${disc.over35CardsPct}%) | Línea +4.5 (${disc.over45CardsPct}%)`,
     `- **Faltas / PJ:** ${foulsCommittedStr} cometidas vs ${foulsDrawnStr} recibidas (${disc.foulsNetStr})`,
   ];
@@ -108,8 +115,8 @@ export function buildFlashscoreGoalkeeperSectionLines(data: ClubReportData): str
   const gk = data.mostUsedXI.players.find((p) => p.isGK);
   let gkInfoStr = 'Sin guardameta titular asignado';
   if (gk) {
-    if (gk.saves != null && gk.saves > 0) {
-      const p90Str = gk.savesP90 != null ? ` — ${gk.savesP90.toFixed(1)}/pj` : '';
+    if (gk.saves != null) {
+      const p90Str = gk.savesP90 != null ? ` — ${gk.savesP90.toFixed(1)}/90` : '';
       gkInfoStr = `${gk.name} (${gk.saves} atajadas${p90Str})`;
     } else {
       gkInfoStr = gk.name;
@@ -126,10 +133,10 @@ export function buildFlashscoreGoalkeeperSectionLines(data: ClubReportData): str
     const net2TStr = formatSignedFixed(fs.netXg2T, 2);
 
     fsLines.push(
-      `- **Rendimiento Bajo Palos:** ${gpStr} goles prevenidos (${gpmStr} / pj) | xGOT recibido: ${fs.xgotFaced.toFixed(2)} vs ${fs.goalsConceded} GC`,
+      `- **Rendimiento Bajo Palos:** ${gpStr} goles prevenidos (${gpmStr} / pj) | xGOT recibido: ${formatNullableFixed(fs.xgotFaced, 2)} vs ${fs.goalsConceded != null ? fs.goalsConceded : '—'} GC`,
       `- **Diferencial xG Neto:** 1T: ${net1TStr} vs 2T: ${net2TStr}`,
-      `- **Toques en Área Rival:** ${fs.avgTouchesBox.toFixed(1)} / pj (1T: ${fs.touches1T.toFixed(1)} vs 2T: ${fs.touches2T.toFixed(1)})`,
-      `- **Pases al Último Tercio:** ${fs.avgP3.toFixed(1)} / pj (1T: ${fs.p3_1T.toFixed(1)} vs 2T: ${fs.p3_2T.toFixed(1)})`
+      `- **Toques en Área Rival:** ${formatNullableFixed(fs.avgTouchesBox, 1)} / pj (1T: ${formatNullableFixed(fs.touches1T, 1)} vs 2T: ${formatNullableFixed(fs.touches2T, 1)})`,
+      `- **Pases al Último Tercio:** ${formatNullableFixed(fs.avgP3, 1)} / pj (1T: ${formatNullableFixed(fs.p3_1T, 1)} vs 2T: ${formatNullableFixed(fs.p3_2T, 1)})`
     );
   } else {
     fsLines.push(

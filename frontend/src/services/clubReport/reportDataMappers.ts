@@ -100,10 +100,10 @@ export function prepareSetPiecesReport(
     setPieceGoalsConcededAvg: spGoalsConcededAvg,
     cornerGoalsConceded: periodMetricsData?.set_pieces?.corner_goals_conceded ?? 0,
     crossesAvailable: hasFsMatches,
-    avgCrossesTotal: pAll?.avg_crosses_total ?? 0,
-    avgCrossesCompleted: pAll?.avg_crosses_completed ?? 0,
-    crossAccuracyPct: pAll?.cross_accuracy_pct ?? 0,
-    headedGoals: pAll?.total_headed_goals ?? 0,
+    avgCrossesTotal: pAll?.avg_crosses_total ?? null,
+    avgCrossesCompleted: pAll?.avg_crosses_completed ?? null,
+    crossAccuracyPct: pAll?.cross_accuracy_pct ?? null,
+    headedGoals: pAll?.total_headed_goals ?? null,
   };
 }
 
@@ -177,20 +177,28 @@ export function prepareDisciplineReport(
   periodMetricsData?: TeamPeriodMetricsResponse
 ): DisciplineReport {
   const disc = periodMetricsData?.discipline_stats;
-  const cardsTotalAvg = disc ? disc.cards_for_avg : 0;
-  const redsAvg = disc ? disc.red_cards_avg ?? 0 : 0;
+  const cardsTotalAvg = disc?.cards_for_avg ?? null;
+  const redsAvg = disc?.red_cards_avg ?? null;
+  const yellowsAvg =
+    cardsTotalAvg != null && redsAvg != null ? Math.max(0, cardsTotalAvg - redsAvg) : null;
   const o35Cards = disc?.over_3_5_cards;
   const o45Cards = disc?.over_4_5_cards;
+  const foulsCommittedAvg = disc?.fouls_committed_avg ?? null;
+  const foulsDrawnAvg = disc?.fouls_drawn_avg ?? null;
+  const foulsDiff =
+    foulsCommittedAvg != null && foulsDrawnAvg != null
+      ? foulsCommittedAvg - foulsDrawnAvg
+      : null;
 
   return {
-    yellowsAvg: Math.max(0, cardsTotalAvg - redsAvg),
+    yellowsAvg,
     redsAvg,
     cardsTotalAvg,
     cardsForcedAvg: disc?.cards_forced_avg ?? null,
     cardsMatchTotalAvg: disc?.cards_match_total_avg ?? null,
     redCardsTotal: disc?.red_cards_total ?? 0,
-    redCardsAvg: disc?.red_cards_avg ?? 0,
-    cards2hPct: disc?.cards_2h_pct ?? 'N/D',
+    redCardsAvg: redsAvg,
+    cards2hPct: disc?.cards_2h_pct != null ? disc.cards_2h_pct : '—',
     over35CardsPct: calcRoundedPct(o35Cards?.count, o35Cards?.total),
     over35CardsCount: o35Cards?.count ?? 0,
     over35CardsTotal: o35Cards?.total ?? 0,
@@ -204,11 +212,9 @@ export function prepareDisciplineReport(
       o45Cards?.count ??
       0,
     over45CardsTotal: o45Cards?.total ?? matchesPlayed,
-    foulsCommittedAvg: disc?.fouls_committed_avg ?? null,
-    foulsDrawnAvg: disc?.fouls_drawn_avg ?? null,
-    foulsNetStr: formatFoulsNetBalance(
-      (disc?.fouls_committed_avg ?? 0) - (disc?.fouls_drawn_avg ?? 0)
-    ),
+    foulsCommittedAvg,
+    foulsDrawnAvg,
+    foulsNetStr: formatFoulsNetBalance(foulsDiff),
   };
 }
 
@@ -219,8 +225,8 @@ export function prepareMostUsedXIPlayers(
   return (mostUsedXIData?.players || []).map((p) => {
     const slot = p.slot || '-';
     const isGK = slot === 'GK' || slot === 'G' || p.position_group === 'Goalkeeper';
-    const rawYc = p.yellow_cards ?? 0;
-    const rawRc = p.red_cards ?? 0;
+    const rawYc = p.yellow_cards ?? null;
+    const rawRc = p.red_cards ?? null;
     const { isEnCapilla, disciplineStr } = formatPlayerDiscipline(rawYc, rawRc);
     const setPieceRoles = p.set_piece_roles || [];
 
@@ -228,12 +234,12 @@ export function prepareMostUsedXIPlayers(
       slot,
       name: p.name || 'Desconocido',
       minutesSharePct: Math.round(p.minutes_share || p.minutes_pct || 0),
-      age: p.age ?? '-',
-      starts: p.starts ?? p.appearances ?? '-',
+      age: p.age ?? '—',
+      starts: p.starts ?? p.appearances ?? '—',
       ga: isGK ? '—' : p.g_plus_a ?? p.goals + p.assists,
-      xg: isGK ? '—' : (p.xg ?? 0).toFixed(2),
-      shotsP90: isGK ? '—' : (p.shots_p90 ?? 0).toFixed(1),
-      foulsP90: isGK ? '—' : (p.fouls_p90 ?? 0).toFixed(1),
+      xg: isGK ? '—' : formatNullableFixed(p.xg, 2),
+      shotsP90: isGK ? '—' : formatNullableFixed(p.shots_p90, 1),
+      foulsP90: isGK ? '—' : formatNullableFixed(p.fouls_p90, 1),
       yellowCards: rawYc,
       redCards: rawRc,
       isEnCapilla,
@@ -241,8 +247,8 @@ export function prepareMostUsedXIPlayers(
       setPieceRoles,
       setPieceRolesStr: setPieceRoles.length > 0 ? setPieceRoles.join(', ') : '—',
       isGK,
-      saves: p.saves,
-      savesP90: p.saves_p90,
+      saves: p.saves ?? null,
+      savesP90: p.saves_p90 ?? null,
     };
   });
 }
@@ -255,50 +261,56 @@ export function prepareFlashscoreReport(
     return undefined;
   }
 
-  const pAll = flashscoreSummary.periods?.ALL;
-  const p1T = flashscoreSummary.periods?.['1T'];
-  const p2T = flashscoreSummary.periods?.['2T'];
+  const pAll = flashscoreSummary.periods?.ALL ?? null;
+  const p1T = flashscoreSummary.periods?.['1T'] ?? null;
+  const p2T = flashscoreSummary.periods?.['2T'] ?? null;
   const gk = flashscoreSummary.goalkeeper_efficiency;
 
-  const bigScored = pAll?.total_big_chances_scored ?? 0;
-  const bigMissed = pAll?.total_big_chances_missed ?? 0;
-  const bigTotal = pAll?.total_big_chances ?? bigScored + bigMissed;
+  const bigScored = pAll?.total_big_chances_scored ?? null;
+  const bigMissed = pAll?.total_big_chances_missed ?? null;
+  const bigTotal =
+    pAll?.total_big_chances ??
+    (bigScored != null && bigMissed != null ? bigScored + bigMissed : null);
   const bigConvPct =
     pAll?.big_chances_conversion_pct != null
       ? pAll.big_chances_conversion_pct
-      : bigTotal > 0
+      : bigTotal != null && bigTotal > 0 && bigScored != null
       ? (bigScored * 100.0) / bigTotal
-      : 0;
+      : null;
 
-  const avgXgot = pAll?.avg_xgot ?? 0;
-  const avgXg = pAll?.avg_xg ?? 0;
+  const avgXgot = pAll?.avg_xgot ?? null;
+  const avgXg = pAll?.avg_xg ?? null;
+  const xgFav1T = p1T?.avg_xg ?? null;
+  const xgCon1T = p1T?.avg_xg_conceded ?? null;
+  const xgFav2T = p2T?.avg_xg ?? null;
+  const xgCon2T = p2T?.avg_xg_conceded ?? null;
 
   return {
     available: true,
-    avgTouchesBox: pAll?.avg_touches_in_box ?? 0,
-    touches1T: p1T?.avg_touches_in_box ?? 0,
-    touches2T: p2T?.avg_touches_in_box ?? 0,
+    avgTouchesBox: pAll?.avg_touches_in_box ?? null,
+    touches1T: p1T?.avg_touches_in_box ?? null,
+    touches2T: p2T?.avg_touches_in_box ?? null,
     avgXgot,
     avgXg,
-    deltaXgotXg: avgXgot - avgXg,
-    avgP3: pAll?.avg_passes_final_third_completed ?? 0,
-    p3_1T: p1T?.avg_passes_final_third_completed ?? 0,
-    p3_2T: p2T?.avg_passes_final_third_completed ?? 0,
+    deltaXgotXg: avgXgot != null && avgXg != null ? avgXgot - avgXg : null,
+    avgP3: pAll?.avg_passes_final_third_completed ?? null,
+    p3_1T: p1T?.avg_passes_final_third_completed ?? null,
+    p3_2T: p2T?.avg_passes_final_third_completed ?? null,
     bigScored,
     bigMissed,
     bigTotal,
     bigConvPct,
-    goalsPrevented: gk?.goals_prevented ?? 0,
-    preventedPerMatch: gk?.prevented_per_match ?? 0,
-    xgotFaced: gk?.xgot_faced ?? 0,
-    goalsConceded: gk?.goals_conceded ?? 0,
-    netXg1T: (p1T?.avg_xg ?? 0) - (p1T?.avg_xg_conceded ?? 0),
-    xgFav1T: p1T?.avg_xg ?? 0,
-    xgCon1T: p1T?.avg_xg_conceded ?? 0,
-    netXg2T: (p2T?.avg_xg ?? 0) - (p2T?.avg_xg_conceded ?? 0),
-    xgFav2T: p2T?.avg_xg ?? 0,
-    xgCon2T: p2T?.avg_xg_conceded ?? 0,
-    possession1T: p1T?.avg_possession ?? 0,
-    possession2T: p2T?.avg_possession ?? 0,
+    goalsPrevented: gk?.goals_prevented ?? null,
+    preventedPerMatch: gk?.prevented_per_match ?? null,
+    xgotFaced: gk?.xgot_faced ?? null,
+    goalsConceded: gk?.goals_conceded ?? null,
+    netXg1T: xgFav1T != null && xgCon1T != null ? xgFav1T - xgCon1T : null,
+    xgFav1T,
+    xgCon1T,
+    netXg2T: xgFav2T != null && xgCon2T != null ? xgFav2T - xgCon2T : null,
+    xgFav2T,
+    xgCon2T,
+    possession1T: p1T?.avg_possession ?? null,
+    possession2T: p2T?.avg_possession ?? null,
   };
 }

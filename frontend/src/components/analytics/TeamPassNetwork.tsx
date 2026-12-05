@@ -13,7 +13,8 @@ import { getTeamThemeColor } from '../../utils/teams';
 import { SoccerPitchCanvas } from './pitch/SoccerPitchCanvas';
 import {
   DEFAULT_PASS_NETWORK_DIMENSIONS,
-  PASS_THRESHOLD_OPTIONS,
+  PASS_THRESHOLD_CUMULATIVE_OPTIONS,
+  PASS_THRESHOLD_MATCH_OPTIONS,
   PassNetworkGraphOverlay,
   PassNetworkLegend,
   PassNetworkSvgDefs,
@@ -50,7 +51,7 @@ export const TeamPassNetwork: React.FC<TeamPassNetworkProps> = ({
   const [isExporting, setIsExporting] = useState(false);
   const [internalViewMode] = useState<'cumulative' | 'match'>('cumulative');
   const [internalSelectedMatchId, setInternalSelectedMatchId] = useState<number | null>(null);
-  const [minPassThreshold, setMinPassThreshold] = useState<number>(10);
+  const [thresholdIndex, setThresholdIndex] = useState<0 | 1 | 2>(1);
   const [hoveredNode, setHoveredNode] = useState<PassNetworkNode | null>(null);
   const [tooltipPos, setTooltipPos] = useState<{ x: number; y: number } | null>(null);
 
@@ -76,6 +77,8 @@ export const TeamPassNetwork: React.FC<TeamPassNetworkProps> = ({
       }
     },
     viewMode,
+    venue,
+    contextFilter,
   });
 
   const isPassNetworkEnabled = viewMode === 'cumulative' || (viewMode === 'match' && isMatchValid);
@@ -95,21 +98,42 @@ export const TeamPassNetwork: React.FC<TeamPassNetworkProps> = ({
   const nodes = data?.nodes || [];
   const edges = data?.edges || [];
 
+  const usePerMatch =
+    viewMode === 'cumulative' &&
+    data?.matches_count != null &&
+    data.matches_count > 1 &&
+    edges.some((e) => e.passes_per_match != null && Number.isFinite(e.passes_per_match));
+
+  const thresholdOptions = usePerMatch
+    ? PASS_THRESHOLD_CUMULATIVE_OPTIONS
+    : PASS_THRESHOLD_MATCH_OPTIONS;
+  const activeThreshold = thresholdOptions[thresholdIndex];
+
   const nodeMap = useMemo(
     () => buildRelaxedNodeMap(nodes, DEFAULT_PASS_NETWORK_DIMENSIONS),
     [nodes]
   );
 
   const filteredEdges = useMemo(
-    () => edges.filter((e) => e.pass_count >= minPassThreshold),
-    [edges, minPassThreshold]
+    () =>
+      edges.filter((e) => {
+        if (usePerMatch) {
+          return (
+            e.passes_per_match != null &&
+            Number.isFinite(e.passes_per_match) &&
+            e.passes_per_match >= activeThreshold
+          );
+        }
+        return e.pass_count >= activeThreshold;
+      }),
+    [edges, usePerMatch, activeThreshold]
   );
 
   const edgePairSet = useMemo(() => buildEdgeLookupSet(filteredEdges), [filteredEdges]);
 
   const mappedEdges = useMemo(
-    () => computeMappedPassEdges(filteredEdges, nodeMap, edgePairSet),
-    [filteredEdges, nodeMap, edgePairSet]
+    () => computeMappedPassEdges(filteredEdges, nodeMap, edgePairSet, usePerMatch),
+    [filteredEdges, nodeMap, edgePairSet, usePerMatch]
   );
 
   const hoveredPartners = useMemo(
@@ -191,19 +215,24 @@ export const TeamPassNetwork: React.FC<TeamPassNetworkProps> = ({
 
         <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto export-ignore">
           <div className="flex items-center bg-slate-100 p-0.5 rounded-lg border border-slate-200/60 text-xs">
-            {PASS_THRESHOLD_OPTIONS.map((threshold) => (
+            {thresholdOptions.map((threshold, idx) => (
               <button
-                key={threshold}
+                key={`${usePerMatch ? 'ppm' : 'cnt'}-${threshold}`}
                 type="button"
-                onClick={() => setMinPassThreshold(threshold)}
+                onClick={() => setThresholdIndex(idx as 0 | 1 | 2)}
                 className={`px-2 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer ${
-                  minPassThreshold === threshold
+                  thresholdIndex === idx
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-500 hover:text-slate-900'
                 }`}
-                title={`Mostrar conexiones con al menos ${threshold} pases`}
+                title={
+                  usePerMatch
+                    ? `Mostrar conexiones con al menos ${threshold} pases por partido`
+                    : `Mostrar conexiones con al menos ${threshold} pases`
+                }
               >
                 ≥ {threshold}
+                {usePerMatch ? '/pj' : ''}
               </button>
             ))}
           </div>
@@ -267,8 +296,7 @@ export const TeamPassNetwork: React.FC<TeamPassNetworkProps> = ({
               dimensions={DEFAULT_PASS_NETWORK_DIMENSIONS}
               nodeMap={nodeMap}
               mappedEdges={mappedEdges}
-              edges={edges}
-              minPassThreshold={minPassThreshold}
+              filteredEdges={filteredEdges}
               hoveredNode={hoveredNode}
               teamColor={teamColor}
               idPrefix={svgPrefix}
@@ -282,6 +310,8 @@ export const TeamPassNetwork: React.FC<TeamPassNetworkProps> = ({
           hoveredNode={hoveredNode}
           tooltipPos={tooltipPos}
           hoveredPartners={hoveredPartners}
+          edgesMethodology={data?.edges_methodology}
+          usePerMatch={usePerMatch}
         />
       </div>
 

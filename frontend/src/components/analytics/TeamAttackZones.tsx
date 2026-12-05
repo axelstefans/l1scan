@@ -91,6 +91,8 @@ export const TeamAttackZones: React.FC<TeamAttackZonesProps> = ({
     selectedMatchId,
     onSelectMatch: handleSetSelectedMatchId,
     viewMode,
+    venue,
+    contextFilter,
   });
 
   // Clear hover/lock interactions when switching club or tournament
@@ -119,9 +121,9 @@ export const TeamAttackZones: React.FC<TeamAttackZonesProps> = ({
   const summary = data?.summary || {
     total_entries: 0,
     box_entries_total: 0,
-    box_entry_conversion_pct: 0,
-    dominant_channel: 'center',
-    most_dangerous_channel: 'center',
+    box_entry_conversion_pct: null,
+    dominant_channel: null,
+    most_dangerous_channel: null,
   };
 
   const channels = data?.channels || [];
@@ -134,11 +136,23 @@ export const TeamAttackZones: React.FC<TeamAttackZonesProps> = ({
 
   const flankDistribution = useMemo(() => computeFlankDistribution(channels), [channels]);
 
-  const dominantChannelName =
-    CHANNEL_NAME_MAP[summary.dominant_channel] || summary.dominant_channel;
-  const mostDangerousChannelName =
-    CHANNEL_NAME_MAP[summary.most_dangerous_channel] || summary.most_dangerous_channel;
-  const maxThreatXg = (channelDataMap.get(summary.most_dangerous_channel)?.threat_xg ?? 0).toFixed(2);
+  const dominantChannelName = summary.dominant_channel
+    ? CHANNEL_NAME_MAP[summary.dominant_channel] || summary.dominant_channel
+    : '—';
+  const mostDangerousChannelName = summary.most_dangerous_channel
+    ? CHANNEL_NAME_MAP[summary.most_dangerous_channel] || summary.most_dangerous_channel
+    : '—';
+  const rawMaxThreatXg = summary.most_dangerous_channel
+    ? channelDataMap.get(summary.most_dangerous_channel)?.threat_xg ?? null
+    : null;
+  const maxThreatXg =
+    rawMaxThreatXg != null && Number.isFinite(rawMaxThreatXg) ? rawMaxThreatXg.toFixed(2) : null;
+
+  const showInternalModeToggle = propMode === undefined;
+  const showInternalViewToggle = propViewMode === undefined;
+  const showInternalMatchSelect = isMatchMode && propSelectedMatchId === undefined;
+  const hasInternalControls =
+    showInternalModeToggle || showInternalViewToggle || showInternalMatchSelect;
 
   const maxShare = useMemo(() => {
     if (!channels || channels.length === 0) return 1;
@@ -244,93 +258,99 @@ export const TeamAttackZones: React.FC<TeamAttackZonesProps> = ({
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 export-ignore">
-            {/* Perspective Toggle */}
-            <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200/70 text-xs">
-              <button
-                type="button"
-                onClick={() => setMode('for')}
-                className={`px-2.5 py-1 font-semibold rounded-md transition-all cursor-pointer ${
-                  mode === 'for'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                A Favor
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode('against')}
-                className={`px-2.5 py-1 font-semibold rounded-md transition-all cursor-pointer ${
-                  mode === 'against'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                Concedidos
-              </button>
-            </div>
+          {hasInternalControls && (
+            <div className="flex flex-wrap items-center gap-2 export-ignore">
+              {/* Perspective Toggle (only when uncontrolled) */}
+              {showInternalModeToggle && (
+                <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200/70 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setMode('for')}
+                    className={`px-2.5 py-1 font-semibold rounded-md transition-all cursor-pointer ${
+                      mode === 'for'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-500 hover:text-slate-900'
+                    }`}
+                  >
+                    A Favor
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMode('against')}
+                    className={`px-2.5 py-1 font-semibold rounded-md transition-all cursor-pointer ${
+                      mode === 'against'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-500 hover:text-slate-900'
+                    }`}
+                  >
+                    Concedidos
+                  </button>
+                </div>
+              )}
 
-            {/* Scope Toggle */}
-            <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200/70 text-xs">
-              <button
-                type="button"
-                onClick={() => setViewMode('cumulative')}
-                className={`px-2.5 py-1 font-semibold rounded-md transition-all cursor-pointer ${
-                  viewMode === 'cumulative'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                Acumulado
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('match')}
-                className={`px-2.5 py-1 font-semibold rounded-md transition-all cursor-pointer ${
-                  viewMode === 'match'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                Por Partido
-              </button>
-            </div>
+              {/* Scope Toggle (only when uncontrolled) */}
+              {showInternalViewToggle && (
+                <div className="inline-flex rounded-lg bg-slate-100 p-0.5 border border-slate-200/70 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('cumulative')}
+                    className={`px-2.5 py-1 font-semibold rounded-md transition-all cursor-pointer ${
+                      viewMode === 'cumulative'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-500 hover:text-slate-900'
+                    }`}
+                  >
+                    Acumulado
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('match')}
+                    className={`px-2.5 py-1 font-semibold rounded-md transition-all cursor-pointer ${
+                      viewMode === 'match'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-500 hover:text-slate-900'
+                    }`}
+                  >
+                    Por Partido
+                  </button>
+                </div>
+              )}
 
-            {/* Fixture Dropdown */}
-            {isMatchMode && (
-              <div className="relative inline-flex items-center">
-                <select
-                  value={selectedMatchId || ''}
-                  onChange={(e) => handleSetSelectedMatchId(Number(e.target.value))}
-                  disabled={isLoadingMatches || !matches || matches.length === 0}
-                  className="appearance-none pl-2.5 pr-7 py-1 text-xs font-semibold bg-white border border-slate-200 rounded-lg text-slate-800 shadow-xs hover:border-slate-300 focus:outline-none focus:ring-1 focus:ring-slate-400 cursor-pointer min-w-[180px] max-w-[280px] truncate"
-                >
-                  {!matches || matches.length === 0 ? (
-                    <option value="">No hay partidos</option>
-                  ) : (
-                    matches.map((m) => {
-                      const roundPrefix = m.round ? `F${m.round} ` : '';
-                      const venueLabel = m.is_home ? 'Local' : 'Visita';
-                      const score =
-                        m.team_score !== null &&
-                        m.team_score !== undefined &&
-                        m.opponent_score !== null &&
-                        m.opponent_score !== undefined
-                          ? ` · ${m.team_score}-${m.opponent_score}`
-                          : '';
-                      return (
-                        <option key={m.match_id} value={m.match_id}>
-                          {`${roundPrefix}vs ${m.opponent_name} · ${venueLabel}${score}`}
-                        </option>
-                      );
-                    })
-                  )}
-                </select>
-                <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-              </div>
-            )}
-          </div>
+              {/* Fixture Dropdown (only when uncontrolled) */}
+              {showInternalMatchSelect && (
+                <div className="relative inline-flex items-center">
+                  <select
+                    value={selectedMatchId || ''}
+                    onChange={(e) => handleSetSelectedMatchId(Number(e.target.value))}
+                    disabled={isLoadingMatches || !matches || matches.length === 0}
+                    className="appearance-none pl-2.5 pr-7 py-1 text-xs font-semibold bg-white border border-slate-200 rounded-lg text-slate-800 shadow-xs hover:border-slate-300 focus:outline-none focus:ring-1 focus:ring-slate-400 cursor-pointer min-w-[180px] max-w-[280px] truncate"
+                  >
+                    {!matches || matches.length === 0 ? (
+                      <option value="">No hay partidos</option>
+                    ) : (
+                      matches.map((m) => {
+                        const roundPrefix = m.round ? `F${m.round} ` : '';
+                        const venueLabel = m.is_home ? 'Local' : 'Visita';
+                        const score =
+                          m.team_score !== null &&
+                          m.team_score !== undefined &&
+                          m.opponent_score !== null &&
+                          m.opponent_score !== undefined
+                            ? ` · ${m.team_score}-${m.opponent_score}`
+                            : '';
+                        return (
+                          <option key={m.match_id} value={m.match_id}>
+                            {`${roundPrefix}vs ${m.opponent_name} · ${venueLabel}${score}`}
+                          </option>
+                        );
+                      })
+                    )}
+                  </select>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* 2. Top Perspective-Aware KPI Strip */}

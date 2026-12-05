@@ -365,7 +365,14 @@ export const TeamMostUsedXICard: React.FC<TeamMostUsedXICardProps> = ({
               <tbody className="divide-y divide-slate-100 text-xs">
                 {players.map((p) => {
                   const isGK = p.slot === 'GK' || p.slot === 'G' || p.position_group === 'Goalkeeper';
-                  const isEnCapilla = p.yellow_cards === 4 || ((p.yellow_cards ?? 0) > 0 && (p.yellow_cards ?? 0) % 5 === 4);
+                  const hasYellow = p.yellow_cards != null && Number.isFinite(p.yellow_cards) && p.yellow_cards > 0;
+                  const hasRed = p.red_cards != null && Number.isFinite(p.red_cards) && p.red_cards > 0;
+                  const isEnCapilla = hasYellow && p.yellow_cards! % 5 === 4;
+                  const hasXg = p.xg != null && Number.isFinite(p.xg);
+                  const hasShotsP90 = p.shots_p90 != null && Number.isFinite(p.shots_p90);
+                  const hasFoulsP90 = p.fouls_p90 != null && Number.isFinite(p.fouls_p90);
+                  const hasSaves = p.saves != null && Number.isFinite(p.saves);
+                  const hasSavesP90 = p.saves_p90 != null && Number.isFinite(p.saves_p90);
                   return (
                     <tr
                       key={p.slot}
@@ -461,21 +468,23 @@ export const TeamMostUsedXICard: React.FC<TeamMostUsedXICardProps> = ({
                       {/* 5. TIT / PJ */}
                       <td className="py-2 px-1.5 text-center">
                         <span className="font-bold text-slate-900">{p.starts}</span>
-                        <span className="text-slate-400 text-[11px]">/{data?.total_matches ?? p.apps}</span>
+                        <span className="text-slate-400 text-[11px]">/{p.apps}</span>
                       </td>
 
                       {/* 6 & 7. GK Atajadas / Outfield G+A and xG */}
                       {isGK ? (
                         <td colSpan={2} className="py-2 px-1.5 text-center">
-                          {p.saves && p.saves > 0 ? (
+                          {hasSaves ? (
                             <span
                               className="inline-flex items-center gap-1 text-[11px] font-bold text-sky-800 bg-sky-50 border border-sky-200/90 px-2 py-0.5 rounded shadow-2xs whitespace-nowrap"
-                              title={`${p.saves} atajadas registradas en la temporada`}
+                              title={`${p.saves} atajadas registradas en la muestra seleccionada`}
                             >
                               <span className="text-sky-600 font-semibold">Atajadas:</span> {p.saves}
-                              <span className="text-[10px] text-sky-600 font-medium font-mono">
-                                ({p.saves_p90 ? `${p.saves_p90.toFixed(1)}/pj` : `${(p.saves / Math.max(p.apps || 1, 1)).toFixed(1)}/pj`})
-                              </span>
+                              {hasSavesP90 && (
+                                <span className="text-[10px] text-sky-600 font-medium font-mono">
+                                  ({p.saves_p90!.toFixed(1)}/90)
+                                </span>
+                              )}
                             </span>
                           ) : (
                             <span className="text-slate-400 font-mono text-[11px]">Atajadas: —</span>
@@ -497,19 +506,19 @@ export const TeamMostUsedXICard: React.FC<TeamMostUsedXICardProps> = ({
 
                           {/* 7. xG */}
                           <td className="py-2 px-1.5 text-center font-mono font-bold text-slate-800">
-                            {p.xg > 0 ? p.xg.toFixed(2) : '0.00'}
+                            {hasXg ? p.xg.toFixed(2) : '—'}
                           </td>
                         </>
                       )}
 
                       {/* 8. Tiros/90 */}
                       <td className="py-2 px-1.5 text-center font-mono text-xs text-slate-700 whitespace-nowrap">
-                        {isGK ? (
+                        {isGK || !hasShotsP90 ? (
                           <span className="text-slate-300 font-mono text-[11px]">—</span>
                         ) : (
                           <>
                             <span className="font-semibold text-slate-900">
-                              {(p.shots_p90 ?? 0).toFixed(1)}
+                              {p.shots_p90!.toFixed(1)}
                             </span>
                             <span className="text-[10px] text-slate-400 font-sans ml-0.5">/90m</span>
                           </>
@@ -518,12 +527,12 @@ export const TeamMostUsedXICard: React.FC<TeamMostUsedXICardProps> = ({
 
                       {/* 9. Faltas/90 */}
                       <td className="py-2 px-1.5 text-center font-mono text-xs text-slate-700 whitespace-nowrap">
-                        {isGK ? (
+                        {isGK || !hasFoulsP90 ? (
                           <span className="text-slate-300 font-mono text-[11px]">—</span>
                         ) : (
                           <>
                             <span className="font-semibold text-slate-900">
-                              {(p.fouls_p90 ?? 0).toFixed(1)}
+                              {p.fouls_p90!.toFixed(1)}
                             </span>
                             <span className="text-[10px] text-slate-400 font-sans ml-0.5">/90m</span>
                           </>
@@ -533,7 +542,7 @@ export const TeamMostUsedXICard: React.FC<TeamMostUsedXICardProps> = ({
                       {/* 10. Disciplina: Amarillas con alerta "En Capilla" y Rojas */}
                       <td className="py-2 px-1.5 text-center">
                         <div className="flex items-center justify-center gap-1.5">
-                          {/* Yellow Cards / En Capilla */}
+                          {/* Yellow Cards / En Capilla (nunca dispara si yellow_cards es null) */}
                           {isEnCapilla ? (
                             <span
                               className="inline-flex items-center gap-1 font-mono font-extrabold text-amber-950 text-[11px] bg-amber-500/20 border-2 border-amber-500 px-1.5 py-0.5 rounded shadow-xs animate-pulse cursor-help"
@@ -545,7 +554,7 @@ export const TeamMostUsedXICard: React.FC<TeamMostUsedXICardProps> = ({
                                 ⚠️
                               </span>
                             </span>
-                          ) : (p.yellow_cards ?? 0) > 0 ? (
+                          ) : hasYellow ? (
                             <span
                               className="inline-flex items-center gap-1 font-mono font-bold text-amber-800 text-[11px] bg-amber-50 border border-amber-200/90 px-1.5 py-0.5 rounded shadow-2xs"
                               title={`${p.yellow_cards} tarjetas amarillas`}
@@ -556,18 +565,18 @@ export const TeamMostUsedXICard: React.FC<TeamMostUsedXICardProps> = ({
                           ) : null}
 
                           {/* Red Cards */}
-                          {(p.red_cards ?? 0) > 0 && (
+                          {hasRed && (
                             <span
                               className="inline-flex items-center gap-1 font-mono font-bold text-rose-800 text-[11px] bg-rose-50 border border-rose-200 px-1.5 py-0.5 rounded shadow-2xs"
-                              title={`${p.red_cards} tarjeta${(p.red_cards ?? 0) > 1 ? 's' : ''} roja${(p.red_cards ?? 0) > 1 ? 's' : ''}`}
+                              title={`${p.red_cards} tarjeta${p.red_cards! > 1 ? 's' : ''} roja${p.red_cards! > 1 ? 's' : ''}`}
                             >
                               <span className="w-2 h-2.5 bg-rose-600 border border-rose-700 rounded-[1px] inline-block shadow-2xs shrink-0" />
                               {p.red_cards}
                             </span>
                           )}
 
-                          {/* If neither yellow nor red */}
-                          {(p.yellow_cards ?? 0) === 0 && (p.red_cards ?? 0) === 0 && (
+                          {/* If neither yellow nor red (including partial coverage null) */}
+                          {!hasYellow && !hasRed && (
                             <span className="text-slate-300 font-mono text-[11px]">—</span>
                           )}
                         </div>

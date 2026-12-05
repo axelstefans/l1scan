@@ -26,10 +26,11 @@ export const AttackZonesTooltip: React.FC<AttackZonesTooltipProps> = ({
 }) => {
   if (!channelData || !channelConfig || !tooltipCoords) return null;
 
-  const boxEffPct = computeBoxInfiltrationPct(
+  const boxEffVal = computeBoxInfiltrationPct(
     channelData.entries_count,
     channelData.box_infiltrations
-  ).toFixed(1);
+  );
+  const boxEffPct = boxEffVal != null && Number.isFinite(boxEffVal) ? `${boxEffVal.toFixed(1)}%` : '—';
 
   return (
     <div
@@ -59,7 +60,7 @@ export const AttackZonesTooltip: React.FC<AttackZonesTooltipProps> = ({
         </div>
         <div className="flex justify-between">
           <span className="text-slate-400">Efectividad al área:</span>
-          <span className="font-semibold text-amber-400">{boxEffPct}%</span>
+          <span className="font-semibold text-amber-400">{boxEffPct}</span>
         </div>
         <div className="flex justify-between">
           <span className="text-slate-400">

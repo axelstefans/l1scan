@@ -34,10 +34,15 @@ export const useTeamShotZones = (
   });
 };
 
-export const useTeamMatches = (teamId?: number, tournament?: 'Apertura' | 'Clausura' | 'all') => {
+export const useTeamMatches = (
+  teamId?: number,
+  tournament?: 'Apertura' | 'Clausura' | 'all',
+  venue: VenueFilter = 'all',
+  contextFilter: ContextFilter = 'all'
+) => {
   return useQuery<TeamMatchItem[]>({
-    queryKey: ['teams', teamId, 'matches', tournament || 'all'],
-    queryFn: () => teamsApi.getTeamMatches(teamId!, tournament),
+    queryKey: ['teams', teamId, 'matches', tournament || 'all', venue, contextFilter],
+    queryFn: () => teamsApi.getTeamMatches(teamId!, tournament, venue, contextFilter),
     enabled: !!teamId,
     staleTime: 1000 * 60 * 10,
   });

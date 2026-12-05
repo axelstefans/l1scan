@@ -1,6 +1,13 @@
 import React from 'react';
 import { Loader2, AlertCircle, RefreshCw, RotateCcw } from 'lucide-react';
-import { VenueFilter, ContextFilter, TeamMetricEntry, MostUsedXIResponse, MostUsedXIPlayer } from '../../services/api';
+import {
+  VenueFilter,
+  ContextFilter,
+  TeamMetricEntry,
+  MostUsedXIResponse,
+  MostUsedXIPlayer,
+  TeamFlashscoreSummaryResponse,
+} from '../../services/api';
 import { TournamentFilter, ChartId } from './clubAnalyticsTypes';
 import TeamTacticalRadar from '../analytics/TeamTacticalRadar';
 import TeamPassNetwork from '../analytics/TeamPassNetwork';
@@ -34,7 +41,7 @@ export interface ClubGeneralPerformanceGridProps {
   hasFloor2Charts: boolean;
   bothFloor2Active: boolean;
   handleReset: () => void;
-  flashscoreSummary: any;
+  flashscoreSummary?: TeamFlashscoreSummaryResponse;
   isFlashscoreLoading: boolean;
   mostUsedXIData?: MostUsedXIResponse;
 }
@@ -180,6 +187,9 @@ export const ClubGeneralPerformanceGrid: React.FC<ClubGeneralPerformanceGridProp
           isLoading={isFlashscoreLoading}
           goalkeeperName={mostUsedXIData?.players?.find((p: MostUsedXIPlayer) => p.slot === 'GK' || p.position_group === 'Goalkeeper')?.name}
           teamId={activeTeam?.team_id}
+          tournament={selectedTournament}
+          venue={venue}
+          contextFilter={contextFilter}
         />
         <TeamPeriodDominanceCard data={flashscoreSummary} isLoading={isFlashscoreLoading} />
       </div>

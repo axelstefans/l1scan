@@ -165,10 +165,18 @@ export function useClubDetailAnalytics() {
     return { activeTeam: null, leagueRank: null };
   }, [teams, allTeamsList, selectedTeamId]);
 
-  // Fetch matches list for active team and tournament
+  // Fetch matches list for active team and tournament.
+  // Propagate venue/contextFilter strictly in Mode A cumulative view so Mode B (Match Report)
+  // and single-match selector (where venue/context controls are hidden) preserve all tournament fixtures.
+  const matchesVenue: VenueFilter =
+    clubViewMode === 'general' && aggregationMode === 'cumulative' ? venue : 'all';
+  const matchesContext: ContextFilter =
+    clubViewMode === 'general' && aggregationMode === 'cumulative' ? contextFilter : 'all';
   const { data: matches, isLoading: isLoadingMatches } = useTeamMatches(
     activeTeam?.team_id,
-    selectedTournament
+    selectedTournament,
+    matchesVenue,
+    matchesContext
   );
 
   // Auto-select latest match for Match Report mode when club or tournament changes
@@ -261,7 +269,12 @@ export function useClubDetailAnalytics() {
   );
 
   // Fetch Flashscore advanced team summary (Floor 2.5)
-  const { data: flashscoreSummary, isLoading: isFlashscoreLoading } = useTeamFlashscoreSummary(selectedTeamId, selectedTournament);
+  const { data: flashscoreSummary, isLoading: isFlashscoreLoading } = useTeamFlashscoreSummary(
+    activeTeam?.team_id ?? selectedTeamId,
+    selectedTournament,
+    venue,
+    contextFilter
+  );
 
   // Unique players for dropdown
   const availablePlayers = useMemo(() => {

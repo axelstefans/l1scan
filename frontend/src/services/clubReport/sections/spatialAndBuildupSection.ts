@@ -4,7 +4,7 @@ import type {
   TeamPassNetworkResponse,
   TeamShotMapResponse,
 } from '../../api';
-import { formatSignedFixed } from '../reportFormatters';
+import { formatNullableFixed, formatSignedFixed } from '../reportFormatters';
 import type { ClubReportData, ShotMapReport, ShotMapTopShooter } from '../reportTypes';
 
 /** Extracts pass network summary metrics from API response for report state. */
@@ -95,29 +95,33 @@ export function prepareShotMapReport(
     .slice(0, 4);
 
   const hasFsMatches = Boolean(flashscoreSummary && flashscoreSummary.matches_analyzed > 0);
-  const pAll = flashscoreSummary?.periods?.ALL;
+  const pAll = flashscoreSummary?.periods?.ALL ?? null;
 
+  const avgXgot = pAll?.avg_xgot ?? null;
+  const avgXg = pAll?.avg_xg ?? null;
   const postImpact =
-    hasFsMatches && pAll
+    hasFsMatches && pAll && (avgXgot != null || avgXg != null)
       ? {
-          avgXgot: pAll.avg_xgot ?? 0,
-          avgXg: pAll.avg_xg ?? 0,
-          deltaXgotXg: (pAll.avg_xgot ?? 0) - (pAll.avg_xg ?? 0),
+          avgXgot,
+          avgXg,
+          deltaXgotXg: avgXgot != null && avgXg != null ? avgXgot - avgXg : null,
         }
       : undefined;
 
-  const bigScored = pAll?.total_big_chances_scored ?? 0;
-  const bigMissed = pAll?.total_big_chances_missed ?? 0;
-  const bigTotal = pAll?.total_big_chances ?? bigScored + bigMissed;
+  const bigScored = pAll?.total_big_chances_scored ?? null;
+  const bigMissed = pAll?.total_big_chances_missed ?? null;
+  const bigTotal =
+    pAll?.total_big_chances ??
+    (bigScored != null && bigMissed != null ? bigScored + bigMissed : null);
   const bigConvPct =
     pAll?.big_chances_conversion_pct != null
       ? pAll.big_chances_conversion_pct
-      : bigTotal > 0
+      : bigTotal != null && bigTotal > 0 && bigScored != null
       ? (bigScored * 100.0) / bigTotal
-      : 0;
+      : null;
 
   const bigChances =
-    hasFsMatches && pAll
+    hasFsMatches && pAll && (bigScored != null || bigMissed != null || bigTotal != null)
       ? {
           scored: bigScored,
           missed: bigMissed,
@@ -155,11 +159,11 @@ export function buildShotMapSectionLines(data: ClubReportData): string[] {
       : ['  - Sin rematadores registrados en la muestra activa.'];
 
   const postImpactLine = sm.postImpact
-    ? `- **Calidad Post-Impacto:** ${sm.postImpact.avgXgot.toFixed(2)} xGOT vs ${sm.postImpact.avgXg.toFixed(2)} xG (${formatSignedFixed(sm.postImpact.deltaXgotXg, 2)} delta)`
+    ? `- **Calidad Post-Impacto:** ${formatNullableFixed(sm.postImpact.avgXgot, 2)} xGOT vs ${formatNullableFixed(sm.postImpact.avgXg, 2)} xG (${formatSignedFixed(sm.postImpact.deltaXgotXg, 2)} delta)`
     : null;
 
   const bigChancesLine = sm.bigChances
-    ? `- **Grandes Ocasiones:** ${sm.bigChances.scored} convertidas / ${sm.bigChances.missed} falladas (${sm.bigChances.convPct.toFixed(1)}% efectividad)`
+    ? `- **Grandes Ocasiones:** ${sm.bigChances.scored != null ? sm.bigChances.scored : '—'} convertidas / ${sm.bigChances.missed != null ? sm.bigChances.missed : '—'} falladas (${formatNullableFixed(sm.bigChances.convPct, 1)}% efectividad)`
     : null;
 
   return [

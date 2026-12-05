@@ -62,7 +62,11 @@ export const ShotMapTooltip: React.FC<ShotMapTooltipProps> = ({
         <div className="space-y-1 text-slate-300 text-[11px]">
           <div className="flex justify-between items-center">
             <span className="text-slate-400">Probabilidad (xG):</span>
-            <span className="font-semibold text-slate-200">{hoveredShot.xg.toFixed(2)}</span>
+            <span className="font-semibold text-slate-200">
+              {hoveredShot.xg != null && Number.isFinite(hoveredShot.xg)
+                ? hoveredShot.xg.toFixed(2)
+                : '—'}
+            </span>
           </div>
           {hoveredShot.situation && (
             <div className="flex justify-between items-center">

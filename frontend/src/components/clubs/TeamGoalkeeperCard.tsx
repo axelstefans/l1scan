@@ -1,6 +1,7 @@
 import React from 'react';
 import { ShieldCheck, Loader2 } from 'lucide-react';
 import { TeamFlashscoreSummaryResponse } from '../../types/flashscore';
+import { type VenueFilter, type ContextFilter } from '../../services/api';
 import { useTeamMostUsedXI } from '../../hooks/useTeam';
 
 export interface TeamGoalkeeperCardProps {
@@ -8,6 +9,9 @@ export interface TeamGoalkeeperCardProps {
   isLoading?: boolean;
   goalkeeperName?: string;
   teamId?: number;
+  tournament?: 'all' | 'Apertura' | 'Clausura';
+  venue?: VenueFilter;
+  contextFilter?: ContextFilter;
 }
 
 export const TeamGoalkeeperCard: React.FC<TeamGoalkeeperCardProps> = ({
@@ -15,24 +19,37 @@ export const TeamGoalkeeperCard: React.FC<TeamGoalkeeperCardProps> = ({
   isLoading = false,
   goalkeeperName,
   teamId,
+  tournament = 'all',
+  venue = 'all',
+  contextFilter = 'all',
 }) => {
   const gk = data?.goalkeeper_efficiency;
   const hasData = Boolean(data && data.matches_analyzed > 0 && gk);
 
   const effectiveTeamId = teamId ?? data?.team_id;
+  const shouldFetchFallbackXI = goalkeeperName === undefined && Boolean(effectiveTeamId);
   const { data: xiData } = useTeamMostUsedXI(
-    goalkeeperName ? undefined : effectiveTeamId
+    shouldFetchFallbackXI ? effectiveTeamId : undefined,
+    tournament,
+    venue,
+    shouldFetchFallbackXI,
+    contextFilter
   );
   const startingGkName =
     goalkeeperName ||
     xiData?.players?.find((p) => p.slot === 'GK' || p.position_group === 'Goalkeeper')?.name;
 
-  const goalsPrevented = gk?.goals_prevented ?? 0;
-  const preventedPerMatch = gk?.prevented_per_match ?? 0;
-  const xgotFaced = gk?.xgot_faced ?? 0;
-  const goalsConceded = gk?.goals_conceded ?? 0;
+  const isFiniteNum = (v: number | null | undefined): v is number =>
+    v != null && Number.isFinite(v);
 
-  const isPositive = goalsPrevented >= 0;
+  const goalsPrevented = gk?.goals_prevented ?? null;
+  const preventedPerMatch = gk?.prevented_per_match ?? null;
+  const xgotFaced = gk?.xgot_faced ?? null;
+  const goalsConceded = gk?.goals_conceded ?? null;
+
+  const hasGoalsPrevented = isFiniteNum(goalsPrevented);
+  const hasPreventedPerMatch = isFiniteNum(preventedPerMatch);
+  const isPositive = hasGoalsPrevented ? goalsPrevented >= 0 : null;
 
   return (
     <div className="flex flex-col justify-between h-full min-h-[425px] bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-xs">
@@ -77,10 +94,18 @@ export const TeamGoalkeeperCard: React.FC<TeamGoalkeeperCardProps> = ({
               </div>
               <span
                 className={`text-2xl font-bold font-mono tracking-tight tabular-nums ${
-                  isPositive ? 'text-emerald-600' : 'text-rose-600'
+                  isPositive === null
+                    ? 'text-slate-400'
+                    : isPositive
+                    ? 'text-emerald-600'
+                    : 'text-rose-600'
                 }`}
               >
-                {isPositive ? `+${goalsPrevented.toFixed(2)}` : goalsPrevented.toFixed(2)}
+                {!hasGoalsPrevented
+                  ? '—'
+                  : goalsPrevented >= 0
+                  ? `+${goalsPrevented.toFixed(2)}`
+                  : goalsPrevented.toFixed(2)}
               </span>
             </div>
 
@@ -89,12 +114,18 @@ export const TeamGoalkeeperCard: React.FC<TeamGoalkeeperCardProps> = ({
               <span className="text-xs font-semibold text-slate-600">Goles Salvados / PJ</span>
               <span
                 className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-bold font-mono border ${
-                  preventedPerMatch >= 0
+                  !hasPreventedPerMatch
+                    ? 'bg-slate-100 text-slate-500 border-slate-200/60'
+                    : preventedPerMatch >= 0
                     ? 'bg-emerald-50 text-emerald-700 border-emerald-200/60'
                     : 'bg-rose-50 text-rose-700 border-rose-200/60'
                 }`}
               >
-                {preventedPerMatch >= 0 ? `+${preventedPerMatch.toFixed(2)}` : preventedPerMatch.toFixed(2)} / pj
+                {!hasPreventedPerMatch
+                  ? '—'
+                  : preventedPerMatch >= 0
+                  ? `+${preventedPerMatch.toFixed(2)} / pj`
+                  : `${preventedPerMatch.toFixed(2)} / pj`}
               </span>
             </div>
           </div>
@@ -112,7 +143,7 @@ export const TeamGoalkeeperCard: React.FC<TeamGoalkeeperCardProps> = ({
                   xGOT Recibido a Puerta
                 </span>
                 <span className="text-xl font-bold font-mono text-slate-800 tabular-nums">
-                  {xgotFaced.toFixed(2)}
+                  {isFiniteNum(xgotFaced) ? xgotFaced.toFixed(2) : '—'}
                 </span>
                 <span className="block text-[10px] text-slate-500 font-sans mt-0.5">
                   Dificultad de tiros rivales
@@ -124,7 +155,7 @@ export const TeamGoalkeeperCard: React.FC<TeamGoalkeeperCardProps> = ({
                   Goles Concedidos Reales
                 </span>
                 <span className="text-xl font-bold font-mono text-slate-900 tabular-nums">
-                  {goalsConceded}
+                  {isFiniteNum(goalsConceded) ? goalsConceded : '—'}
                 </span>
                 <span className="block text-[10px] text-slate-500 font-sans mt-0.5">
                   Goles recibidos en muestra
@@ -137,12 +168,18 @@ export const TeamGoalkeeperCard: React.FC<TeamGoalkeeperCardProps> = ({
               <span className="text-slate-500 font-medium">Diagnóstico:</span>
               <span
                 className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-medium font-mono whitespace-nowrap border ${
-                  isPositive
+                  isPositive === null
+                    ? 'bg-slate-100 text-slate-500 border-slate-200/60'
+                    : isPositive
                     ? 'bg-emerald-50 text-emerald-700 border-emerald-200/60'
                     : 'bg-rose-50 text-rose-700 border-rose-200/60'
                 }`}
               >
-                {isPositive ? 'Superávit (+)' : 'Sobre lo esperado (-)'}
+                {isPositive === null
+                  ? '—'
+                  : isPositive
+                  ? 'Superávit (+)'
+                  : 'Sobre lo esperado (-)'}
               </span>
             </div>
           </div>

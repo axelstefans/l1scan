@@ -6,7 +6,7 @@ export interface AttackZonesKpiStripProps {
   mode: AttackZoneMode;
   dominantChannelName: string;
   mostDangerousChannelName: string;
-  maxThreatXg: string;
+  maxThreatXg: string | null;
 }
 
 /**
@@ -60,7 +60,9 @@ export const AttackZonesKpiStrip: React.FC<AttackZonesKpiStripProps> = ({
         </span>
         <div className="flex items-baseline gap-1 mt-1">
           <span className="text-xl font-black text-amber-700 tracking-tight">
-            {summary.box_entry_conversion_pct}%
+            {summary.box_entry_conversion_pct != null && Number.isFinite(summary.box_entry_conversion_pct)
+              ? `${summary.box_entry_conversion_pct}%`
+              : '—'}
           </span>
         </div>
         <span className="text-[10px] text-slate-400 mt-0.5 truncate">
@@ -94,7 +96,11 @@ export const AttackZonesKpiStrip: React.FC<AttackZonesKpiStripProps> = ({
           </span>
         </div>
         <span className="text-[10px] text-slate-400 mt-0.5 truncate">
-          {mode === 'for' ? `${maxThreatXg} xG generado` : `${maxThreatXg} xGA recibido`}
+          {maxThreatXg != null
+            ? mode === 'for'
+              ? `${maxThreatXg} xG generado`
+              : `${maxThreatXg} xGA recibido`
+            : '—'}
         </span>
       </div>
     </div>

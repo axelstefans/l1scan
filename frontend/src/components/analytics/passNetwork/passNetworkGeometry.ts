@@ -38,6 +38,7 @@ export interface PassPartnerSummary {
   shortName: string;
   jersey: number | null | undefined;
   count: number;
+  passesPerMatch: number | null;
 }
 
 export interface PassNetworkTacticalMetrics {
@@ -62,6 +63,10 @@ export const DEFAULT_PASS_NETWORK_DIMENSIONS: PassNetworkDimensions = {
 };
 
 export const PASS_THRESHOLD_OPTIONS = [5, 10, 15] as const;
+export const PASS_THRESHOLD_CUMULATIVE_OPTIONS = [2, 3, 5] as const;
+export const PASS_THRESHOLD_MATCH_OPTIONS = [3, 5, 8] as const;
+
+const MAX_RELAX_OFFSET_PX = 22;
 
 /** Computes node radius scaled linearly by total_passes (16px to 23px). */
 export function computeNodeRadius(
@@ -91,28 +96,19 @@ export function buildRelaxedNodeMap(
   const minPasses = Math.min(...passValues);
   const maxPasses = Math.max(...passValues);
 
-  const xs = nodes.map((n) => n.x);
-  const ys = nodes.map((n) => n.y);
-  const minX = Math.min(...xs);
-  const maxX = Math.max(...xs);
-  const minY = Math.min(...ys);
-  const maxY = Math.max(...ys);
-
-  const depthSpan = Math.max(35, maxX - minX);
-  const latSpan = Math.max(30, maxY - minY);
-
   const positions = nodes.map((node) => {
-    const depthT = Math.max(0, Math.min(1, (node.x - minX) / depthSpan));
-    const targetYPct = 0.87 - depthT * (0.87 - 0.17);
-    const initialY = pitchY + targetYPct * pitchHeight;
-
-    // Higher Opta y represents the left flank -> viewer's left (smaller SVG x)
-    const latU = Math.max(0, Math.min(1, (node.y - minY) / latSpan));
-    const targetXPct = 0.86 - latU * (0.86 - 0.14);
-    const initialX = pitchX + targetXPct * pitchWidth;
+    // Map true Opta 0-100 coordinates onto the vertical SVG pitch without min-max stretching:
+    // Opta x: 0 (own goal) -> bottom, 100 (opponent goal) -> top
+    // Opta y: 100 (left flank) -> viewer's left, 0 (right flank) -> viewer's right
+    const clampedX = Math.max(0, Math.min(100, node.x));
+    const clampedY = Math.max(0, Math.min(100, node.y));
+    const initialY = pitchY + ((100 - clampedX) / 100) * pitchHeight;
+    const initialX = pitchX + ((100 - clampedY) / 100) * pitchWidth;
 
     return {
       node,
+      originX: initialX,
+      originY: initialY,
       px: initialX,
       py: initialY,
       radius: computeNodeRadius(node.total_passes, minPasses, maxPasses),
@@ -120,18 +116,8 @@ export function buildRelaxedNodeMap(
     };
   });
 
-  // Detect cluster congestion within 70px to keep dense midfield stacks legible
-  const clusterCounts = positions.map((p1, idx) => {
-    let neighbors = 0;
-    for (let j = 0; j < positions.length; j++) {
-      if (idx !== j && Math.hypot(positions[j].px - p1.px, positions[j].py - p1.py) < 70) {
-        neighbors++;
-      }
-    }
-    return neighbors;
-  });
-
-  for (let iter = 0; iter < 40; iter++) {
+  // Minimal anti-collision relaxation bounded to MAX_RELAX_OFFSET_PX to preserve real pitch geometry
+  for (let iter = 0; iter < 24; iter++) {
     let moved = false;
     for (let i = 0; i < positions.length; i++) {
       const p1 = positions[i];
@@ -141,8 +127,7 @@ export function buildRelaxedNodeMap(
         let dy = p2.py - p1.py;
         let dist = Math.hypot(dx, dy);
 
-        const isClustered = clusterCounts[i] >= 2 || clusterCounts[j] >= 2;
-        const minReqDist = isClustered ? 46.0 : 40.0;
+        const minReqDist = p1.radius + p2.radius + 4;
 
         if (dist < minReqDist) {
           const overlap = minReqDist - dist;
@@ -151,12 +136,24 @@ export function buildRelaxedNodeMap(
             dy = 0.0;
             dist = 1.0;
           }
-          const nx = (dx / dist) * (overlap * 0.5);
-          const ny = (dy / dist) * (overlap * 0.5);
+          const nx = (dx / dist) * (overlap * 0.45);
+          const ny = (dy / dist) * (overlap * 0.45);
           p1.px -= nx;
           p1.py -= ny;
           p2.px += nx;
           p2.py += ny;
+
+          // Keep displacement strictly bounded around true average position
+          for (const pt of [p1, p2]) {
+            const ox = pt.px - pt.originX;
+            const oy = pt.py - pt.originY;
+            const offsetDist = Math.hypot(ox, oy);
+            if (offsetDist > MAX_RELAX_OFFSET_PX) {
+              const scale = MAX_RELAX_OFFSET_PX / offsetDist;
+              pt.px = pt.originX + ox * scale;
+              pt.py = pt.originY + oy * scale;
+            }
+          }
           moved = true;
         }
       }
@@ -203,10 +200,15 @@ export function buildEdgeLookupSet(edges: PassNetworkEdge[]): Set<string> {
 export function computeMappedPassEdges(
   filteredEdges: PassNetworkEdge[],
   nodeMap: Map<number, MappedPassNode>,
-  edgePairSet: Set<string>
+  edgePairSet: Set<string>,
+  usePerMatch = false
 ): MappedPassEdge[] {
   if (filteredEdges.length === 0) return [];
-  const counts = filteredEdges.map((e) => e.pass_count);
+  const getMetric = (e: PassNetworkEdge) =>
+    usePerMatch && e.passes_per_match != null && Number.isFinite(e.passes_per_match)
+      ? e.passes_per_match
+      : e.pass_count;
+  const counts = filteredEdges.map(getMetric);
   const minEdgeCount = Math.min(...counts);
   const maxEdgeCount = Math.max(...counts);
 
@@ -222,10 +224,11 @@ export function computeMappedPassEdges(
     const dist = Math.hypot(dx, dy);
     if (dist < 10) return;
 
+    const edgeVal = getMetric(edge);
     const ratio =
       maxEdgeCount === minEdgeCount
         ? 0.5
-        : Math.max(0, Math.min(1, (edge.pass_count - minEdgeCount) / (maxEdgeCount - minEdgeCount)));
+        : Math.max(0, Math.min(1, (edgeVal - minEdgeCount) / (maxEdgeCount - minEdgeCount)));
 
     const baseStrokeWidth = 1.6 + ratio * 4.2;
     const baseOpacity = 0.3 + ratio * 0.45;
@@ -271,25 +274,35 @@ export function computeTopPassPartners(
   limit = 2
 ): PassPartnerSummary[] {
   if (!hoveredNode) return [];
-  const countsByPartner = new Map<number, number>();
+  const statsByPartner = new Map<number, { count: number; ppmSum: number; hasPpm: boolean }>();
 
   edges.forEach((e) => {
-    if (e.passer_id === hoveredNode.player_id) {
-      countsByPartner.set(e.receiver_id, (countsByPartner.get(e.receiver_id) || 0) + e.pass_count);
-    } else if (e.receiver_id === hoveredNode.player_id) {
-      countsByPartner.set(e.passer_id, (countsByPartner.get(e.passer_id) || 0) + e.pass_count);
+    const partnerId =
+      e.passer_id === hoveredNode.player_id
+        ? e.receiver_id
+        : e.receiver_id === hoveredNode.player_id
+        ? e.passer_id
+        : null;
+    if (partnerId === null) return;
+    const curr = statsByPartner.get(partnerId) || { count: 0, ppmSum: 0, hasPpm: false };
+    curr.count += e.pass_count;
+    if (e.passes_per_match != null && Number.isFinite(e.passes_per_match)) {
+      curr.ppmSum += e.passes_per_match;
+      curr.hasPpm = true;
     }
+    statsByPartner.set(partnerId, curr);
   });
 
-  return Array.from(countsByPartner.entries())
-    .map(([partnerId, count]) => {
+  return Array.from(statsByPartner.entries())
+    .map(([partnerId, stat]) => {
       const partnerInfo = nodeMap.get(partnerId);
       return {
         partnerId,
         name: partnerInfo?.node.name || `Jugador #${partnerId}`,
         shortName: partnerInfo?.optaName || `#${partnerId}`,
         jersey: partnerInfo?.node.jersey,
-        count,
+        count: stat.count,
+        passesPerMatch: stat.hasPpm ? Number(stat.ppmSum.toFixed(1)) : null,
       };
     })
     .sort((a, b) => b.count - a.count)

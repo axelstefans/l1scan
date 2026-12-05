@@ -149,7 +149,8 @@ export function mapOptaToSvg(
   const clampedY = Math.max(0, Math.min(100, y));
 
   const svgX = dimensions.PITCH_X + (clampedX / 100) * dimensions.PITCH_WIDTH;
-  const svgY = dimensions.PITCH_Y + (clampedY / 100) * dimensions.PITCH_HEIGHT;
+  // Opta y = 100 is Left flank (top of horizontal pitch attacking left->right), y = 0 is Right flank (bottom)
+  const svgY = dimensions.PITCH_Y + ((100 - clampedY) / 100) * dimensions.PITCH_HEIGHT;
 
   return {
     px: Math.max(dimensions.PITCH_X + 6, Math.min(dimensions.PITCH_X + dimensions.PITCH_WIDTH - 6, svgX)),

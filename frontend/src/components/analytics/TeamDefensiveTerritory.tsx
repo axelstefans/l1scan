@@ -73,6 +73,8 @@ export const TeamDefensiveTerritory: React.FC<TeamDefensiveTerritoryProps> = ({
     selectedMatchId,
     onSelectMatch: handleSetSelectedMatchId,
     viewMode,
+    venue,
+    contextFilter,
   });
 
   const isMatchMode = viewMode === 'match';
@@ -101,11 +103,18 @@ export const TeamDefensiveTerritory: React.FC<TeamDefensiveTerritoryProps> = ({
     blocked_passes: 0,
     recoveries: 0,
     high_recoveries: 0,
-    tackles_won_pct: 0,
+    tackles_won_pct: null,
   };
-  const blockHeightPct = data?.block_height_pct ?? 0;
-  const blockHeightM = data?.block_height_m ?? 0;
-  const blockClassification = data?.block_classification || 'Bloque Medio';
+  const blockHeightPct =
+    data?.block_height_excl_deep_recoveries_pct ?? data?.block_height_pct ?? null;
+  const blockHeightM =
+    data?.block_height_excl_deep_recoveries_m ?? data?.block_height_m ?? null;
+  const blockClassification = data?.block_classification ?? null;
+  const hasBlockHeight =
+    blockHeightPct != null &&
+    Number.isFinite(blockHeightPct) &&
+    blockHeightM != null &&
+    Number.isFinite(blockHeightM);
 
   // Visual event de-cluttering: omit passive recoveries in deep defensive third (x <= 25)
   const visualEvents = useMemo(() => {
@@ -170,6 +179,7 @@ export const TeamDefensiveTerritory: React.FC<TeamDefensiveTerritoryProps> = ({
 
   // Block Height vertical line X coordinate
   const blockHeightLineX = useMemo(() => {
+    if (blockHeightPct == null || !Number.isFinite(blockHeightPct)) return null;
     return computeBlockHeightLineX(blockHeightPct, DEFENSIVE_PITCH_DIMENSIONS);
   }, [blockHeightPct]);
 
@@ -201,7 +211,13 @@ export const TeamDefensiveTerritory: React.FC<TeamDefensiveTerritoryProps> = ({
     }
   };
 
-  const ppdaVal = activeTeam?.ppda ? activeTeam.ppda.toFixed(1) : '10.4';
+  const ppdaVal =
+    !isMatchMode && activeTeam?.ppda != null && Number.isFinite(activeTeam.ppda)
+      ? activeTeam.ppda.toFixed(1)
+      : '—';
+
+  const showInternalViewToggle = propViewMode === undefined;
+  const showInternalMatchSelect = isMatchMode && propSelectedMatchId === undefined;
 
   return (
     <div
@@ -227,39 +243,43 @@ export const TeamDefensiveTerritory: React.FC<TeamDefensiveTerritoryProps> = ({
                 : tournament === 'all'
                 ? 'Torneo Completo 2026'
                 : `Torneo ${tournament}`}{' '}
-              • Altura de Presión: {blockHeightM}m ({blockHeightPct.toFixed(1)}%) • {blockClassification}
+              • Altura de Presión:{' '}
+              {hasBlockHeight ? `${blockHeightM!.toFixed(1)}m (${blockHeightPct!.toFixed(1)}%)` : '—'} •{' '}
+              {blockClassification ?? '—'}
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 export-ignore self-start sm:self-auto">
-            {/* Mode Switcher */}
-            <div className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg border border-slate-200 text-xs">
-              <button
-                type="button"
-                onClick={() => setViewMode('cumulative')}
-                className={`px-2.5 py-1 font-semibold rounded-md transition-all cursor-pointer ${
-                  viewMode === 'cumulative'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                Acumulado
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode('match')}
-                className={`px-2.5 py-1 font-semibold rounded-md transition-all cursor-pointer ${
-                  viewMode === 'match'
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-500 hover:text-slate-900'
-                }`}
-              >
-                Por Partido
-              </button>
-            </div>
+            {/* Mode Switcher (only when uncontrolled) */}
+            {showInternalViewToggle && (
+              <div className="inline-flex items-center p-0.5 bg-slate-100 rounded-lg border border-slate-200 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('cumulative')}
+                  className={`px-2.5 py-1 font-semibold rounded-md transition-all cursor-pointer ${
+                    viewMode === 'cumulative'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  Acumulado
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('match')}
+                  className={`px-2.5 py-1 font-semibold rounded-md transition-all cursor-pointer ${
+                    viewMode === 'match'
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-500 hover:text-slate-900'
+                  }`}
+                >
+                  Por Partido
+                </button>
+              </div>
+            )}
 
-            {/* Match Dropdown */}
-            {isMatchMode && (
+            {/* Match Dropdown (only when uncontrolled) */}
+            {showInternalMatchSelect && (
               <div className="relative inline-flex items-center">
                 <select
                   value={selectedMatchId || ''}
@@ -351,7 +371,11 @@ export const TeamDefensiveTerritory: React.FC<TeamDefensiveTerritoryProps> = ({
           <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600 font-medium">
             <span className="inline-flex items-center gap-1.5">
               <span className="text-slate-400">Éxito entradas:</span>
-              <span className="font-semibold text-slate-800">{summary.tackles_won_pct}%</span>
+              <span className="font-semibold text-slate-800">
+                {summary.tackles_won_pct != null && Number.isFinite(summary.tackles_won_pct)
+                  ? `${summary.tackles_won_pct}%`
+                  : '—'}
+              </span>
               <span className="text-[11px] text-slate-400">({summary.won_tackles}/{summary.won_tackles + summary.lost_tackles})</span>
             </span>
             <span className="text-slate-200">|</span>
@@ -466,7 +490,7 @@ export const TeamDefensiveTerritory: React.FC<TeamDefensiveTerritoryProps> = ({
               </g>
 
               {/* Line of Engagement (Solid Gold Line crossing top to bottom sideline) */}
-              {blockHeightPct > 0 && (
+              {blockHeightPct != null && Number.isFinite(blockHeightPct) && blockHeightPct > 0 && blockHeightLineX != null && (
                 <g className="transition-all duration-300">
                   <line
                     x1={blockHeightLineX}
@@ -490,7 +514,7 @@ export const TeamDefensiveTerritory: React.FC<TeamDefensiveTerritoryProps> = ({
                     textAnchor="middle"
                     className="text-xs font-semibold fill-[#4A3525] select-none"
                   >
-                    {blockHeightPct.toFixed(1)}% up the pitch
+                    {blockHeightPct.toFixed(1)}% del campo
                   </text>
                 </g>
               )}

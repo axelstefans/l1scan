@@ -13,8 +13,8 @@ import type {
 export interface TacticalRadarAxisReport {
   name: string;
   valueFormatted: string;
-  percentile: number;
-  rank: number;
+  percentile: number | null;
+  rank: number | null;
   cohortSize: number;
 }
 
@@ -40,14 +40,14 @@ export interface ShotMapReport {
   outBoxCount: number;
   topShooters: ShotMapTopShooter[];
   postImpact?: {
-    avgXgot: number;
-    avgXg: number;
-    deltaXgotXg: number;
+    avgXgot: number | null;
+    avgXg: number | null;
+    deltaXgotXg: number | null;
   };
   bigChances?: {
-    scored: number;
-    missed: number;
-    convPct: number;
+    scored: number | null;
+    missed: number | null;
+    convPct: number | null;
   };
 }
 
@@ -80,10 +80,10 @@ export interface SetPiecesReport {
   setPieceGoalsConcededAvg: number;
   cornerGoalsConceded: number;
   crossesAvailable?: boolean;
-  avgCrossesTotal?: number;
-  avgCrossesCompleted?: number;
-  crossAccuracyPct?: number;
-  headedGoals?: number;
+  avgCrossesTotal?: number | null;
+  avgCrossesCompleted?: number | null;
+  crossAccuracyPct?: number | null;
+  headedGoals?: number | null;
 }
 
 export interface PeriodDynamicsReport {
@@ -122,13 +122,13 @@ export interface PeriodDynamicsReport {
 }
 
 export interface DisciplineReport {
-  yellowsAvg: number;
-  redsAvg: number;
-  cardsTotalAvg: number;
+  yellowsAvg: number | null;
+  redsAvg: number | null;
+  cardsTotalAvg: number | null;
   cardsForcedAvg?: number | null;
   cardsMatchTotalAvg?: number | null;
   redCardsTotal: number;
-  redCardsAvg: number;
+  redCardsAvg: number | null;
   cards2hPct: number | string;
   over35CardsPct: number;
   over35CardsCount: number;
@@ -151,44 +151,44 @@ export interface MostUsedXIReportPlayer {
   xg: string;
   shotsP90: string;
   foulsP90: string;
-  yellowCards: number;
-  redCards: number;
+  yellowCards: number | null;
+  redCards: number | null;
   isEnCapilla: boolean;
   disciplineStr: string;
   setPieceRoles: string[];
   setPieceRolesStr: string;
   isGK?: boolean;
-  saves?: number;
-  savesP90?: number;
+  saves?: number | null;
+  savesP90?: number | null;
 }
 
 export interface FlashscoreAdvancedReport {
   available: boolean;
-  avgTouchesBox: number;
-  touches1T: number;
-  touches2T: number;
-  avgXgot: number;
-  avgXg: number;
-  deltaXgotXg: number;
-  avgP3: number;
-  p3_1T: number;
-  p3_2T: number;
-  bigScored: number;
-  bigMissed: number;
-  bigTotal: number;
-  bigConvPct: number;
-  goalsPrevented: number;
-  preventedPerMatch: number;
-  xgotFaced: number;
-  goalsConceded: number;
-  netXg1T: number;
-  xgFav1T: number;
-  xgCon1T: number;
-  netXg2T: number;
-  xgFav2T: number;
-  xgCon2T: number;
-  possession1T: number;
-  possession2T: number;
+  avgTouchesBox: number | null;
+  touches1T: number | null;
+  touches2T: number | null;
+  avgXgot: number | null;
+  avgXg: number | null;
+  deltaXgotXg: number | null;
+  avgP3: number | null;
+  p3_1T: number | null;
+  p3_2T: number | null;
+  bigScored: number | null;
+  bigMissed: number | null;
+  bigTotal: number | null;
+  bigConvPct: number | null;
+  goalsPrevented: number | null;
+  preventedPerMatch: number | null;
+  xgotFaced: number | null;
+  goalsConceded: number | null;
+  netXg1T: number | null;
+  xgFav1T: number | null;
+  xgCon1T: number | null;
+  netXg2T: number | null;
+  xgFav2T: number | null;
+  xgCon2T: number | null;
+  possession1T: number | null;
+  possession2T: number | null;
 }
 
 export interface ClubReportData {
@@ -234,7 +234,7 @@ export interface RadarDimDef {
   key: string;
   name: string;
   shortName: string;
-  extractor: (t: TeamMetricEntry) => number;
+  extractor: (t: TeamMetricEntry) => number | null;
   format: (v: number) => string;
   higherIsBetter: boolean;
 }

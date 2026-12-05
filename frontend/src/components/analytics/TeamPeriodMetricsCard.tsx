@@ -35,20 +35,28 @@ export const TeamPeriodMetricsCard: React.FC<TeamPeriodMetricsCardProps> = ({
   const timeSplits = data?.time_splits;
   const dynamics = data?.match_dynamics;
 
-  const totalMatches = data?.matches_count ?? (activeTeam?.matches_played ?? 0);
+  const isFiniteNum = (v: number | null | undefined): v is number =>
+    v != null && Number.isFinite(v);
 
-  // Tab A (Time Splits)
-  const goals1T = timeSplits?.goals_1t ?? (firstPeriod?.total_goals ?? 0);
-  const goals2T = timeSplits?.goals_2t ?? (secondPeriod?.total_goals ?? 0);
-  const goals1TPM = firstPeriod?.avg_goals ?? (totalMatches > 0 ? goals1T / totalMatches : 0);
-  const goals2TPM = secondPeriod?.avg_goals ?? (totalMatches > 0 ? goals2T / totalMatches : 0);
-  const xg1TPM = firstPeriod?.avg_xg ?? 0;
-  const xg2TPM = secondPeriod?.avg_xg ?? 0;
-  const pctGoals2T = timeSplits?.pct_goals_2t ?? (
-    (goals1T + goals2T) > 0 ? Math.round((goals2T / (goals1T + goals2T)) * 100) : 0
-  );
-  const peakInterval = timeSplits?.peak_scoring_interval ?? (goalDist?.peak_interval ?? '76-90+');
-  const peakGoals = goalDist?.peak_goals ?? 0;
+  const totalMatches = data?.matches_count ?? activeTeam?.matches_played ?? 0;
+
+  // Tab A (Time Splits — strict NULL preservation)
+  const goals1T = timeSplits?.goals_1t ?? firstPeriod?.total_goals ?? null;
+  const goals2T = timeSplits?.goals_2t ?? secondPeriod?.total_goals ?? null;
+  const goals1TPM =
+    firstPeriod?.avg_goals ?? (totalMatches > 0 && goals1T != null ? goals1T / totalMatches : null);
+  const goals2TPM =
+    secondPeriod?.avg_goals ?? (totalMatches > 0 && goals2T != null ? goals2T / totalMatches : null);
+  const xg1TPM = firstPeriod?.avg_xg ?? null;
+  const xg2TPM = secondPeriod?.avg_xg ?? null;
+  const totalSplitGoals =
+    goals1T != null && goals2T != null ? goals1T + goals2T : null;
+  const pctGoals2T =
+    totalSplitGoals != null && totalSplitGoals > 0 && goals2T != null
+      ? timeSplits?.pct_goals_2t ?? Math.round((goals2T / totalSplitGoals) * 100)
+      : null;
+  const peakInterval = timeSplits?.peak_scoring_interval ?? goalDist?.peak_interval ?? null;
+  const peakGoals = goalDist?.peak_goals ?? null;
 
   // Tab B (Dynamics & State)
   const bttsCount = dynamics?.btts?.count ?? 0;
@@ -146,10 +154,10 @@ export const TeamPeriodMetricsCard: React.FC<TeamPeriodMetricsCardProps> = ({
               </span>
               <div>
                 <span className="text-2xl font-bold font-mono text-slate-900 tracking-tight tabular-nums block">
-                  {goals1T}
+                  {goals1T != null ? goals1T : '—'}
                 </span>
                 <span className="text-[11px] font-normal text-slate-500 font-sans mt-0.5 block">
-                  {goals1TPM.toFixed(2)} / pj
+                  {isFiniteNum(goals1TPM) ? `${goals1TPM.toFixed(2)} / pj` : '—'}
                 </span>
               </div>
             </div>
@@ -161,10 +169,10 @@ export const TeamPeriodMetricsCard: React.FC<TeamPeriodMetricsCardProps> = ({
               </span>
               <div>
                 <span className="text-2xl font-bold font-mono text-slate-900 tracking-tight tabular-nums block">
-                  {goals2T}
+                  {goals2T != null ? goals2T : '—'}
                 </span>
                 <span className="text-[11px] font-normal text-slate-500 font-sans mt-0.5 block">
-                  {goals2TPM.toFixed(2)} / pj
+                  {isFiniteNum(goals2TPM) ? `${goals2TPM.toFixed(2)} / pj` : '—'}
                 </span>
               </div>
             </div>
@@ -175,8 +183,10 @@ export const TeamPeriodMetricsCard: React.FC<TeamPeriodMetricsCardProps> = ({
                 {isAgainst ? 'Peligro xGA 1T' : 'Peligro xG 1T'}
               </span>
               <div className="text-xl sm:text-2xl font-bold font-mono text-slate-900 tracking-tight tabular-nums flex items-baseline gap-1">
-                <span>{xg1TPM.toFixed(2)}</span>
-                <span className="text-xs font-normal text-slate-500 font-sans">/ pj</span>
+                <span>{isFiniteNum(xg1TPM) ? xg1TPM.toFixed(2) : '—'}</span>
+                {isFiniteNum(xg1TPM) && (
+                  <span className="text-xs font-normal text-slate-500 font-sans">/ pj</span>
+                )}
               </div>
             </div>
 
@@ -186,8 +196,10 @@ export const TeamPeriodMetricsCard: React.FC<TeamPeriodMetricsCardProps> = ({
                 {isAgainst ? 'Peligro xGA 2T' : 'Peligro xG 2T'}
               </span>
               <div className="text-xl sm:text-2xl font-bold font-mono text-slate-900 tracking-tight tabular-nums flex items-baseline gap-1">
-                <span>{xg2TPM.toFixed(2)}</span>
-                <span className="text-xs font-normal text-slate-500 font-sans">/ pj</span>
+                <span>{isFiniteNum(xg2TPM) ? xg2TPM.toFixed(2) : '—'}</span>
+                {isFiniteNum(xg2TPM) && (
+                  <span className="text-xs font-normal text-slate-500 font-sans">/ pj</span>
+                )}
               </div>
             </div>
           </div>
@@ -199,13 +211,17 @@ export const TeamPeriodMetricsCard: React.FC<TeamPeriodMetricsCardProps> = ({
                 Concentración en 2T
               </span>
               <span className="text-xs font-bold font-mono text-slate-800 truncate">
-                {totalMatches > 0 ? `${pctGoals2T}% de los goles (${goals2T} de ${goals1T + goals2T})` : '—'}
+                {totalMatches > 0 && pctGoals2T != null && totalSplitGoals != null && goals2T != null
+                  ? `${pctGoals2T}% de los goles (${goals2T} de ${totalSplitGoals})`
+                  : '—'}
               </span>
             </div>
             <div className="w-20 sm:w-24 h-1.5 bg-slate-200/80 rounded-full overflow-hidden shrink-0 ml-2">
               <div
                 className="bg-sky-600 h-full rounded-full"
-                style={{ width: `${totalMatches > 0 ? Math.min(100, Math.max(0, pctGoals2T)) : 0}%` }}
+                style={{
+                  width: `${totalMatches > 0 && pctGoals2T != null ? Math.min(100, Math.max(0, pctGoals2T)) : 0}%`,
+                }}
               />
             </div>
           </div>
@@ -216,7 +232,9 @@ export const TeamPeriodMetricsCard: React.FC<TeamPeriodMetricsCardProps> = ({
               {isAgainst ? 'Tramo +goles recibidos' : 'Tramo con más goles'}
             </span>
             <span className="text-xs font-bold font-mono text-slate-800 shrink-0">
-              {totalMatches > 0 ? `Minutos ${peakInterval.replace('+', "'+")} (${peakGoals} ${peakGoals === 1 ? 'gol' : 'goles'})` : '—'}
+              {totalMatches > 0 && peakInterval != null && peakGoals != null && peakGoals > 0
+                ? `Minutos ${peakInterval.replace('+', "'+")} (${peakGoals} ${peakGoals === 1 ? 'gol' : 'goles'})`
+                : '—'}
             </span>
           </div>
         </>
@@ -307,15 +325,21 @@ export const TeamPeriodMetricsCard: React.FC<TeamPeriodMetricsCardProps> = ({
           <div className="mt-2.5 grid grid-cols-2 divide-x divide-slate-200/60 bg-slate-50/50 rounded-lg border border-slate-200/60 py-2 px-1 text-center">
             <div className="flex flex-col items-center justify-center px-1">
               <span className="text-[9.5px] font-bold text-slate-400 uppercase tracking-wider truncate">
-                Valla Invicta
+                {isAgainst ? 'Sin Anotar' : 'Valla Invicta'}
               </span>
               <div className="flex items-baseline gap-1 mt-0.5">
-                <span className="font-mono text-xs sm:text-sm font-bold text-emerald-700">
-                  {totalMatches > 0 ? `${cleanSheetsPct}%` : '—'}
+                <span
+                  className={`font-mono text-xs sm:text-sm font-bold ${
+                    isAgainst ? 'text-rose-700' : 'text-emerald-700'
+                  }`}
+                >
+                  {totalMatches > 0 && cleanSheetsTotal > 0 ? `${cleanSheetsPct}%` : '—'}
                 </span>
-                <span className="text-[10px] font-mono text-slate-400">
-                  ({cleanSheetsCount}/{cleanSheetsTotal})
-                </span>
+                {totalMatches > 0 && cleanSheetsTotal > 0 && (
+                  <span className="text-[10px] font-mono text-slate-400">
+                    ({cleanSheetsCount}/{cleanSheetsTotal})
+                  </span>
+                )}
               </div>
             </div>
 
@@ -325,22 +349,27 @@ export const TeamPeriodMetricsCard: React.FC<TeamPeriodMetricsCardProps> = ({
               </span>
               <div className="flex items-baseline gap-1 mt-0.5">
                 <span className="font-mono text-xs sm:text-sm font-bold text-amber-700">
-                  {totalMatches > 0 ? `${concededEarlyPct}%` : '—'}
+                  {totalMatches > 0 && concededEarlyTotal > 0 ? `${concededEarlyPct}%` : '—'}
                 </span>
-                <span className="text-[10px] font-mono text-slate-400">
-                  ({concededEarlyCount}/{concededEarlyTotal})
-                </span>
+                {totalMatches > 0 && concededEarlyTotal > 0 && (
+                  <span className="text-[10px] font-mono text-slate-400">
+                    ({concededEarlyCount}/{concededEarlyTotal})
+                  </span>
+                )}
               </div>
             </div>
           </div>
 
-          {/* Bottom row: Resumen HT y Sin Anotar */}
+          {/* Bottom row: Resumen HT y Sin Anotar / Valla Invicta */}
           <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
             <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider truncate mr-2">
               HT: <span className="font-mono text-slate-800">{totalMatches > 0 && htTotal > 0 ? `${htWonCount}V · ${htDrawnCount}E · ${htLostCount}D (${htTotal} PJ)` : '—'}</span>
             </span>
             <span className="text-xs font-bold font-mono text-slate-800 shrink-0">
-              Sin Anotar: {totalMatches > 0 && failedToScoreTotal > 0 ? `${failedToScoreCount} de ${failedToScoreTotal} (${failedToScorePct}%)` : '—'}
+              {isAgainst ? 'Valla Invicta:' : 'Sin Anotar:'}{' '}
+              {totalMatches > 0 && failedToScoreTotal > 0
+                ? `${failedToScoreCount} de ${failedToScoreTotal} (${failedToScorePct}%)`
+                : '—'}
             </span>
           </div>
         </>

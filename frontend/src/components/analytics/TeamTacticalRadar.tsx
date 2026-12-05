@@ -15,7 +15,7 @@ interface TacticalDimensionDef {
   name: string;
   shortName: string;
   description: string;
-  extractor: (t: TeamMetricEntry) => number;
+  extractor: (t: TeamMetricEntry) => number | null;
   format: (v: number) => string;
   higherIsBetter: boolean;
 }
@@ -26,7 +26,7 @@ const TACTICAL_DIMENSIONS: TacticalDimensionDef[] = [
     name: 'Posesión Campo Rival',
     shortName: 'Field Tilt',
     description: 'Porcentaje de posesión territorial en el tercio final ofensivo frente al rival.',
-    extractor: (t) => t.field_tilt ?? t.field_tilt_pct ?? 50.0,
+    extractor: (t) => t.field_tilt ?? t.field_tilt_pct ?? null,
     format: (v) => `${v.toFixed(1)}%`,
     higherIsBetter: true,
   },
@@ -35,7 +35,7 @@ const TACTICAL_DIMENSIONS: TacticalDimensionDef[] = [
     name: 'Verticalidad',
     shortName: 'Verticalidad',
     description: 'Porcentaje de pases hacia adelante respecto a los pases totales del equipo.',
-    extractor: (t) => t.verticality_ratio_pct ?? 0,
+    extractor: (t) => t.verticality_ratio_pct ?? null,
     format: (v) => `${v.toFixed(1)}%`,
     higherIsBetter: true,
   },
@@ -44,16 +44,20 @@ const TACTICAL_DIMENSIONS: TacticalDimensionDef[] = [
     name: 'Pases al Último Tercio / Progresivos',
     shortName: 'Pases Últ. 3ro / PJ',
     description: 'Volumen medio de pases completados hacia el último tercio ofensivo por partido.',
-    extractor: (t) => t.final_third_passes_p90 ?? (t.matches_played > 0 ? (t.passes_into_final_third ?? t.progressive_passes) / t.matches_played : 0),
+    extractor: (t) =>
+      t.final_third_passes_p90 ??
+      (t.matches_played > 0 && t.passes_into_final_third != null
+        ? t.passes_into_final_third / t.matches_played
+        : null),
     format: (v) => `${v.toFixed(1)} / pj`,
     higherIsBetter: true,
   },
   {
     key: 'shot_quality',
-    name: 'Calidad de Remate',
-    shortName: 'xG / Tiro',
-    description: 'Peligro medio generado por cada remate sin contar penales (xG por tiro).',
-    extractor: (t) => t.xg_per_shot ?? (t.total_shots > 0 ? t.xg / t.total_shots : 0),
+    name: 'Calidad de Remate (sin penales)',
+    shortName: 'np-xG / Tiro',
+    description: 'Peligro medio generado por cada remate sin contar penales (np-xG por tiro).',
+    extractor: (t) => t.npxg_per_shot ?? null,
     format: (v) => `${v.toFixed(2)} xG`,
     higherIsBetter: true,
   },
@@ -62,7 +66,10 @@ const TACTICAL_DIMENSIONS: TacticalDimensionDef[] = [
     name: 'xG a Balón Parado',
     shortName: 'xG Balón Parado',
     description: 'Peligro esperado generado a balón parado (córners y faltas) por partido disputado.',
-    extractor: (t) => t.set_piece_xg_p90 ?? t.set_piece_xg_per_match ?? (t.matches_played > 0 && t.set_piece_xg ? t.set_piece_xg / t.matches_played : 0),
+    extractor: (t) =>
+      t.set_piece_xg_per_match ??
+      t.set_piece_xg_p90 ??
+      (t.matches_played > 0 && t.set_piece_xg != null ? t.set_piece_xg / t.matches_played : null),
     format: (v) => `${v.toFixed(2)} xG / pj`,
     higherIsBetter: true,
   },
@@ -71,7 +78,9 @@ const TACTICAL_DIMENSIONS: TacticalDimensionDef[] = [
     name: 'Recuperaciones Altas',
     shortName: 'Recup. Altas / PJ',
     description: 'Balones recuperados en el 40% ofensivo del campo por partido disputado.',
-    extractor: (t) => (t.matches_played > 0 ? t.high_recoveries / t.matches_played : 0),
+    extractor: (t) =>
+      t.high_recoveries_per_match ??
+      (t.matches_played > 0 ? t.high_recoveries / t.matches_played : null),
     format: (v) => `${v.toFixed(1)} / pj`,
     higherIsBetter: true,
   },
@@ -79,9 +88,10 @@ const TACTICAL_DIMENSIONS: TacticalDimensionDef[] = [
 
 interface DimensionComputed {
   def: TacticalDimensionDef;
-  rawVal: number;
-  rank: number;
-  percentile: number;
+  rawVal: number | null;
+  rank: number | null;
+  percentile: number | null;
+  cohortSize: number;
   x: number;
   y: number;
   labelX: number;
@@ -118,50 +128,34 @@ export const TeamTacticalRadar: React.FC<TeamTacticalRadarProps> = ({
     if (!teams || teams.length === 0 || !activeTeam) return [];
 
     return TACTICAL_DIMENSIONS.map((dim, i) => {
-      // 1. Extract values for all teams
-      const cohort = teams.map((t) => ({
-        team_id: t.team_id,
-        val: dim.extractor(t),
-      }));
-
-      // 2. Sort cohort: descending if higherIsBetter, ascending if inverted
-      cohort.sort((a, b) => (dim.higherIsBetter ? b.val - a.val : a.val - b.val));
-
-      // 3. Compute rank and percentile for active club with tie support
-      const n = cohort.length;
-      let currentRank = 1;
-      let activeVal = 0;
-      let rank = 1;
-
-      for (let idx = 0; idx < n; idx++) {
-        if (idx > 0 && cohort[idx].val !== cohort[idx - 1].val) {
-          currentRank = idx + 1;
-        }
-        if (cohort[idx].team_id === activeTeam.team_id) {
-          activeVal = cohort[idx].val;
-          rank = currentRank;
-          break;
+      // 1. Extract valid non-null values for active cohort clubs
+      const validCohort: { team_id: number; val: number }[] = [];
+      for (const t of teams) {
+        if (t.matches_played <= 0) continue;
+        const v = dim.extractor(t);
+        if (v != null && Number.isFinite(v)) {
+          validCohort.push({ team_id: t.team_id, val: v });
         }
       }
 
-      // Percentile scale 0 to 100
-      const percentile = n > 1 ? Math.round(((n - rank) / (n - 1)) * 100) : 50;
-
-      // 4. Coordinates layout
-      // Angles start at -90deg (12 o'clock / Top) and rotate clockwise
+      // 2. Coordinates layout (angles start at -90deg / 12 o'clock and rotate clockwise)
       const angleRad = -Math.PI / 2 + (i * 2 * Math.PI) / NUM_VERTICES;
       const angleDeg = (angleRad * 180) / Math.PI;
-
       const labelX = CX + LABEL_RADIUS * Math.cos(angleRad);
       const labelY = CY + LABEL_RADIUS * Math.sin(angleRad);
 
-      // If active team has 0 matches, collapse to minimum radius with fallback values
-      if (activeTeam.matches_played === 0) {
+      const activeRaw = activeTeam.matches_played > 0 ? dim.extractor(activeTeam) : null;
+      const activeVal = activeRaw != null && Number.isFinite(activeRaw) ? activeRaw : null;
+      const n = validCohort.length;
+
+      // If active team has 0 matches or null value, collapse to MIN_RADIUS and preserve null
+      if (activeVal === null || n === 0) {
         return {
           def: dim,
-          rawVal: 0,
-          rank: n,
-          percentile: 0,
+          rawVal: null,
+          rank: null,
+          percentile: null,
+          cohortSize: n,
           x: CX + MIN_RADIUS * Math.cos(angleRad),
           y: CY + MIN_RADIUS * Math.sin(angleRad),
           labelX,
@@ -170,9 +164,23 @@ export const TeamTacticalRadar: React.FC<TeamTacticalRadarProps> = ({
         };
       }
 
+      // 3. Compute competition rank and mid-rank percentile (prevents zero/top ties from getting P100)
+      let betterCount = 0;
+      let equalCount = 0;
+      for (const entry of validCohort) {
+        if (entry.val === activeVal) {
+          equalCount++;
+        } else if (dim.higherIsBetter ? entry.val > activeVal : entry.val < activeVal) {
+          betterCount++;
+        }
+      }
+
+      const rank = betterCount + 1;
+      const midRank = betterCount + (equalCount + 1) / 2;
+      const percentile = n > 1 ? Math.round(((n - midRank) / (n - 1)) * 100) : 50;
+
       // Map percentile (0-100) to radial distance [MIN_RADIUS, MAX_RADIUS]
       const r = MIN_RADIUS + (percentile / 100) * (MAX_RADIUS - MIN_RADIUS);
-
       const x = CX + r * Math.cos(angleRad);
       const y = CY + r * Math.sin(angleRad);
 
@@ -181,6 +189,7 @@ export const TeamTacticalRadar: React.FC<TeamTacticalRadarProps> = ({
         rawVal: activeVal,
         rank,
         percentile,
+        cohortSize: n,
         x,
         y,
         labelX,
@@ -485,7 +494,7 @@ export const TeamTacticalRadar: React.FC<TeamTacticalRadarProps> = ({
                       isHovered ? 'fill-slate-950 font-black' : 'fill-slate-800'
                     }`}
                   >
-                    {dim.def.shortName} • {activeTeam.matches_played === 0 ? 'P—' : `P${dim.percentile}`}
+                    {dim.def.shortName} • {dim.percentile == null ? 'P—' : `P${dim.percentile}`}
                   </tspan>
                   <tspan
                     x={dim.labelX}
@@ -494,7 +503,7 @@ export const TeamTacticalRadar: React.FC<TeamTacticalRadarProps> = ({
                       isHovered ? 'fill-emerald-600 font-bold' : 'fill-slate-500'
                     }`}
                   >
-                    {activeTeam.matches_played === 0 ? '—' : dim.def.format(dim.rawVal)}
+                    {dim.rawVal == null ? '—' : dim.def.format(dim.rawVal)}
                   </tspan>
                 </text>
               </g>
@@ -516,13 +525,13 @@ export const TeamTacticalRadar: React.FC<TeamTacticalRadarProps> = ({
                 {hoveredDim.def.name}
               </span>
               <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-400 text-slate-950">
-                {activeTeam.matches_played === 0 ? 'P—' : `P${hoveredDim.percentile}`}
+                {hoveredDim.percentile == null ? 'P—' : `P${hoveredDim.percentile}`}
               </span>
             </div>
 
             <div className="bg-slate-800/80 rounded px-2 py-1 mb-2 font-mono text-[11px] text-emerald-400 font-semibold border border-slate-700/50">
               {hoveredDim.def.name}:{' '}
-              {activeTeam.matches_played === 0
+              {hoveredDim.rawVal == null || hoveredDim.percentile == null
                 ? '—'
                 : `${hoveredDim.def.format(hoveredDim.rawVal)} (Percentil ${hoveredDim.percentile})`}
             </div>
@@ -534,14 +543,14 @@ export const TeamTacticalRadar: React.FC<TeamTacticalRadarProps> = ({
             <div className="flex items-center justify-between pt-1 border-t border-slate-800/80 text-[11px]">
               <span className="text-slate-400">Valor real:</span>
               <span className="font-mono font-semibold text-emerald-400">
-                {activeTeam.matches_played === 0 ? '—' : hoveredDim.def.format(hoveredDim.rawVal)}
+                {hoveredDim.rawVal == null ? '—' : hoveredDim.def.format(hoveredDim.rawVal)}
               </span>
             </div>
 
             <div className="flex items-center justify-between text-[11px] mt-0.5">
               <span className="text-slate-400">Posición en Liga 1:</span>
               <span className="font-semibold text-slate-200">
-                {activeTeam.matches_played === 0 ? '—' : `#${hoveredDim.rank} de ${teams.length}`}
+                {hoveredDim.rank == null ? '—' : `#${hoveredDim.rank} de ${hoveredDim.cohortSize}`}
               </span>
             </div>
           </div>

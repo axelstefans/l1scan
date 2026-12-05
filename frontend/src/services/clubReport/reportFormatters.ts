@@ -1,14 +1,14 @@
 import type { ContextFilter, VenueFilter } from '../api';
 
 /**
- * Formats a number with fixed decimals when present, or returns fallback (`'N/D'`).
+ * Formats a number with fixed decimals when present, or returns fallback (`'—'`).
  */
 export function formatNullableFixed(
   value: number | null | undefined,
   decimals = 1,
-  fallback = 'N/D'
+  fallback = '—'
 ): string {
-  return value != null ? value.toFixed(decimals) : fallback;
+  return value != null && Number.isFinite(value) ? value.toFixed(decimals) : fallback;
 }
 
 /**
@@ -21,7 +21,8 @@ export function calcRoundedPct(count?: number | null, total?: number | null): nu
 /**
  * Formats signed numeric delta with `+` prefix when `value >= 0` (used for xG/xGOT/goals prevented).
  */
-export function formatSignedFixed(value: number, decimals = 2): string {
+export function formatSignedFixed(value: number | null | undefined, decimals = 2): string {
+  if (value == null || !Number.isFinite(value)) return '—';
   const sign = value >= 0 ? '+' : '';
   return `${sign}${value.toFixed(decimals)}`;
 }
@@ -37,7 +38,10 @@ export function formatGoalDiffSign(value: number): string {
 /**
  * Builds the human-readable net fouls balance descriptor.
  */
-export function formatFoulsNetBalance(foulsNet: number): string {
+export function formatFoulsNetBalance(foulsNet: number | null | undefined): string {
+  if (foulsNet == null || !Number.isFinite(foulsNet)) {
+    return '—';
+  }
   if (foulsNet > 0) {
     return `+${foulsNet.toFixed(1)} cometidas vs recibidas`;
   }
@@ -49,17 +53,20 @@ export function formatFoulsNetBalance(foulsNet: number): string {
 
 /**
  * Formats player yellow/red card discipline summary including Liga 1 suspension risk (`En Capilla`).
+ * Strictly preserves null: never triggers `En Capilla` when yellow cards are null.
  */
 export function formatPlayerDiscipline(
-  rawYc: number,
-  rawRc: number
+  rawYc: number | null | undefined,
+  rawRc: number | null | undefined
 ): { isEnCapilla: boolean; disciplineStr: string } {
-  const isEnCapilla = rawYc === 4 || (rawYc > 0 && rawYc % 5 === 4);
+  const hasYc = rawYc != null && Number.isFinite(rawYc) && rawYc > 0;
+  const hasRc = rawRc != null && Number.isFinite(rawRc) && rawRc > 0;
+  const isEnCapilla = hasYc && rawYc! % 5 === 4;
   const discParts: string[] = [];
-  if (rawYc > 0) {
+  if (hasYc) {
     discParts.push(`${rawYc} 🟨${isEnCapilla ? ' (En Capilla)' : ''}`);
   }
-  if (rawRc > 0) {
+  if (hasRc) {
     discParts.push(`${rawRc} 🟥`);
   }
   return {

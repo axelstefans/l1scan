@@ -115,20 +115,20 @@ export function computeChannelHeatmapOpacity(
 }
 
 /**
- * Returns heatmap intensity color token based on relative share intensity.
+ * Returns strictly monotonic heatmap intensity color token based on relative share intensity.
  */
 export function getHeatmapIntensityColor(sharePct: number, maxShare: number): string {
   const ratio = sharePct / Math.max(maxShare, 1);
   if (ratio >= 0.85) return '#C2410C';
   if (ratio >= 0.55) return '#EA580C';
-  return '#C2410C';
+  return '#FB923C';
 }
 
 /**
- * Computes box infiltration effectiveness (%) for a given channel.
+ * Computes box infiltration effectiveness (%) for a given channel, preserving null when entries === 0.
  */
-export function computeBoxInfiltrationPct(entriesCount: number, boxInfiltrations: number): number {
-  if (!entriesCount || entriesCount <= 0) return 0;
+export function computeBoxInfiltrationPct(entriesCount: number, boxInfiltrations: number): number | null {
+  if (!entriesCount || entriesCount <= 0) return null;
   return Number(((boxInfiltrations / entriesCount) * 100).toFixed(1));
 }
 
@@ -178,8 +178,16 @@ export function buildAttackZonesSummaryText(params: {
   const { activeTeam, mode, viewMode, tournament, activeMatch, summary, channelDataMap } = params;
   const isCumulative = viewMode === 'cumulative';
   const matchesCount = activeTeam.matches_played;
-  const dominantName = CHANNEL_NAME_MAP[summary.dominant_channel] || summary.dominant_channel;
-  const dangerousName = CHANNEL_NAME_MAP[summary.most_dangerous_channel] || summary.most_dangerous_channel;
+  const dominantName = summary.dominant_channel
+    ? CHANNEL_NAME_MAP[summary.dominant_channel] || summary.dominant_channel
+    : '—';
+  const dangerousName = summary.most_dangerous_channel
+    ? CHANNEL_NAME_MAP[summary.most_dangerous_channel] || summary.most_dangerous_channel
+    : '—';
+  const conversionStr =
+    summary.box_entry_conversion_pct != null && Number.isFinite(summary.box_entry_conversion_pct)
+      ? `${summary.box_entry_conversion_pct}% efectividad`
+      : '—';
 
   const channelRows = CHANNEL_CONFIG.map((cfg) => {
     const c = channelDataMap.get(cfg.id) || {
@@ -214,7 +222,7 @@ export function buildAttackZonesSummaryText(params: {
   const lines = [
     `CANALES DE ATAQUE E INFILTRACIÓN | ${mode === 'for' ? `A FAVOR (ataque de ${activeTeam.name})` : `CONCEDIDOS (incursiones rivales contra ${activeTeam.name})`}`,
     scopeHeader,
-    `Volumen Total: ${summary.total_entries} entradas | ${summary.box_entries_total} al área (${summary.box_entry_conversion_pct}% efectividad)`,
+    `Volumen Total: ${summary.total_entries} entradas | ${summary.box_entries_total} al área (${conversionStr})`,
     `Carril Dominante: ${dominantName} | Carril ${dangerousLabel}: ${dangerousName}`,
     `Desglose por Carriles:\n${channelRows}`,
     `Principales Actores por Carril: ${topPlayersSummary}`,

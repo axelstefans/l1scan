@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useTeamMatches } from './useTeam';
-import { TeamMatchItem } from '../services/api';
+import { TeamMatchItem, type VenueFilter, type ContextFilter } from '../services/api';
 
 export type TournamentType = 'all' | 'Apertura' | 'Clausura';
 export type TeamAnalyticsViewMode = 'aggregated' | 'cumulative' | 'match' | string;
@@ -11,6 +11,8 @@ export interface UseTeamMatchSyncProps {
   selectedMatchId?: number | null;
   onSelectMatch?: (matchId: number | null) => void;
   viewMode?: TeamAnalyticsViewMode;
+  venue?: VenueFilter;
+  contextFilter?: ContextFilter;
 }
 
 export interface UseTeamMatchSyncResult {
@@ -33,17 +35,23 @@ export function useTeamMatchSync({
   selectedMatchId = null,
   onSelectMatch,
   viewMode = 'cumulative',
+  venue = 'all',
+  contextFilter = 'all',
 }: UseTeamMatchSyncProps): UseTeamMatchSyncResult {
   const isMatchMode = viewMode === 'match';
   const queryTournament = (tournament as TournamentType) || 'all';
   const onSelectMatchRef = useRef(onSelectMatch);
   onSelectMatchRef.current = onSelectMatch;
 
+  // In single-match mode, venue/context controls are hidden so always expose full tournament fixture list
+  const effectiveVenue: VenueFilter = isMatchMode ? 'all' : venue;
+  const effectiveContext: ContextFilter = isMatchMode ? 'all' : contextFilter;
+
   const {
     data: matches,
     isLoading: isLoadingMatches,
     isError: isErrorMatches,
-  } = useTeamMatches(teamId, queryTournament);
+  } = useTeamMatches(teamId, queryTournament, effectiveVenue, effectiveContext);
 
   // 1. Reset selected match strictly when switching clubs or tournament to avoid stale ID mismatch
   useEffect(() => {

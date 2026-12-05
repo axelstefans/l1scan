@@ -35,35 +35,91 @@ export const TeamSetPiecesCard: React.FC<TeamSetPiecesCardProps> = ({
   const setPieces = data?.set_pieces;
   const cornerStats = data?.corner_stats;
 
-  // 1. Córners A Favor / Concedidos / Total partido
-  const cornersFor = cornerStats?.corners_for_avg ?? (allPeriod?.avg_corner_kicks ?? 0);
-  const cornersAgainst = cornerStats?.corners_against_avg ?? (allPeriod?.avg_corners_against ?? 0);
-  const cornersTotal = cornerStats?.corners_total_avg ?? (cornersFor + cornersAgainst);
+  const isFiniteNum = (v: number | null | undefined): v is number =>
+    v != null && Number.isFinite(v);
 
-  // 2. Líneas Over / Concesión / Totales
-  const totalMatches = cornerStats?.over_8_5_corners?.total ?? (data?.matches_count ?? 0);
-  const over85Count = cornerStats?.over_8_5_corners?.count ?? 0;
-  const concededOver45Count = cornerStats?.corners_conceded_over_4_5?.count ?? cornerStats?.corners_conceded_over_4_5_count ?? 0;
-  const concededOver45Pct = cornerStats?.corners_conceded_over_4_5_pct ?? (totalMatches > 0 ? Math.round((concededOver45Count / totalMatches) * 100) : 0);
+  // 1. Córners A Favor / Concedidos / Total partido (strict NULL preservation)
+  const cornersFor = cornerStats?.corners_for_avg ?? allPeriod?.avg_corner_kicks ?? null;
+  const cornersAgainst = cornerStats?.corners_against_avg ?? allPeriod?.avg_corners_against ?? null;
+  const cornersTotal =
+    cornerStats?.corners_total_avg ??
+    (isFiniteNum(cornersFor) && isFiniteNum(cornersAgainst)
+      ? cornersFor + cornersAgainst
+      : null);
+
+  // 2. Líneas Over / Concesión / Totales (using each line's own denominator)
+  const totalMatches = data?.matches_count ?? 0;
+  const over85Total = cornerStats?.over_8_5_corners?.total ?? totalMatches;
+  const over85Count = cornerStats?.over_8_5_corners?.count ?? null;
+  const over85Pct =
+    over85Total > 0 && over85Count != null ? Math.round((over85Count / over85Total) * 100) : null;
+
+  const concededOver45Total = cornerStats?.corners_conceded_over_4_5?.total ?? totalMatches;
+  const concededOver45Count =
+    cornerStats?.corners_conceded_over_4_5?.count ??
+    cornerStats?.corners_conceded_over_4_5_count ??
+    data?.corners_conceded_over_4_5_count ??
+    null;
+  const concededOver45Pct =
+    concededOver45Total > 0
+      ? cornerStats?.corners_conceded_over_4_5_pct ??
+        data?.corners_conceded_over_4_5_pct ??
+        (concededOver45Count != null
+          ? Math.round((concededOver45Count / concededOver45Total) * 100)
+          : null)
+      : null;
 
   // Líneas a Favor (+4.5 y +5.5)
-  const over45ForCount = cornerStats?.over_4_5_corners_for?.count ?? cornerStats?.over_4_5_corners_for_count ?? (data?.over_4_5_corners_for_count ?? 0);
-  const over45ForPct = cornerStats?.over_4_5_corners_for_pct ?? (data?.over_4_5_corners_for_pct ?? (totalMatches > 0 ? Math.round((over45ForCount / totalMatches) * 100) : 0));
+  const over45ForTotal = cornerStats?.over_4_5_corners_for?.total ?? totalMatches;
+  const over45ForCount =
+    cornerStats?.over_4_5_corners_for?.count ??
+    cornerStats?.over_4_5_corners_for_count ??
+    data?.over_4_5_corners_for_count ??
+    null;
+  const over45ForPct =
+    over45ForTotal > 0
+      ? cornerStats?.over_4_5_corners_for_pct ??
+        data?.over_4_5_corners_for_pct ??
+        (over45ForCount != null ? Math.round((over45ForCount / over45ForTotal) * 100) : null)
+      : null;
 
-  const over55ForCount = cornerStats?.over_5_5_corners_for?.count ?? cornerStats?.over_5_5_corners_for_count ?? (data?.over_5_5_corners_for_count ?? 0);
-  const over55ForPct = cornerStats?.over_5_5_corners_for_pct ?? (data?.over_5_5_corners_for_pct ?? (totalMatches > 0 ? Math.round((over55ForCount / totalMatches) * 100) : 0));
+  const over55ForTotal = cornerStats?.over_5_5_corners_for?.total ?? totalMatches;
+  const over55ForCount =
+    cornerStats?.over_5_5_corners_for?.count ??
+    cornerStats?.over_5_5_corners_for_count ??
+    data?.over_5_5_corners_for_count ??
+    null;
+  const over55ForPct =
+    over55ForTotal > 0
+      ? cornerStats?.over_5_5_corners_for_pct ??
+        data?.over_5_5_corners_for_pct ??
+        (over55ForCount != null ? Math.round((over55ForCount / over55ForTotal) * 100) : null)
+      : null;
 
   // 3. Goles de córner y balón parado
-  const cornerGoals = cornerStats?.corner_goals ?? (setPieces?.corner_goals ?? 0);
-  const setPieceGoals = cornerStats?.set_piece_goals ?? (setPieces?.set_piece_goals ?? 0);
-  const setPieceGoalsConceded = setPieces?.set_piece_goals_conceded ?? 0;
-  const setPieceGoalsScoredAvg = setPieces?.set_piece_goals_per_match ?? (totalMatches > 0 ? setPieceGoals / totalMatches : 0);
-  const setPieceGoalsConcededAvg = setPieces?.set_piece_goals_conceded_per_match ?? (totalMatches > 0 ? setPieceGoalsConceded / totalMatches : 0);
+  const cornerGoals = cornerStats?.corner_goals ?? setPieces?.corner_goals ?? null;
+  const setPieceGoals = cornerStats?.set_piece_goals ?? setPieces?.set_piece_goals ?? null;
+  const setPieceGoalsConceded = setPieces?.set_piece_goals_conceded ?? null;
+  const setPieceGoalsScoredAvg =
+    setPieces?.set_piece_goals_per_match ??
+    (totalMatches > 0 && setPieceGoals != null ? setPieceGoals / totalMatches : null);
+  const setPieceGoalsConcededAvg =
+    setPieces?.set_piece_goals_conceded_per_match ??
+    (totalMatches > 0 && setPieceGoalsConceded != null
+      ? setPieceGoalsConceded / totalMatches
+      : null);
 
   // 4. Penales
-  const penaltiesAwarded = setPieces?.penalties_awarded ?? data?.penalties_awarded ?? 0;
-  const penaltiesScored = setPieces?.penalties_scored ?? data?.penalties_scored ?? 0;
-  const penaltiesConceded = setPieces?.penalties_conceded ?? data?.penalties_conceded ?? 0;
+  const penaltiesAwarded = setPieces?.penalties_awarded ?? data?.penalties_awarded ?? null;
+  const penaltiesScored = setPieces?.penalties_scored ?? data?.penalties_scored ?? null;
+  const penaltiesConceded = setPieces?.penalties_conceded ?? data?.penalties_conceded ?? null;
+
+  // 5. Flashscore aerial & crosses strip
+  const fsAll = flashscoreSummary?.periods?.ALL ?? null;
+  const fsCrossesCompleted = fsAll?.avg_crosses_completed ?? null;
+  const fsCrossesTotal = fsAll?.avg_crosses_total ?? null;
+  const fsCrossAccuracy = fsAll?.cross_accuracy_pct ?? null;
+  const fsHeadedGoals = fsAll?.total_headed_goals ?? null;
 
   return (
     <div className="flex flex-col justify-between h-full min-h-[425px] bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-xs">
@@ -99,8 +155,10 @@ export const TeamSetPiecesCard: React.FC<TeamSetPiecesCardProps> = ({
                 Córners a Favor
               </span>
               <div className="text-xl sm:text-2xl font-bold font-mono text-slate-900 tracking-tight tabular-nums flex items-baseline gap-1">
-                <span>{cornersFor.toFixed(1)}</span>
-                <span className="text-xs font-normal text-slate-500 font-sans">/ pj</span>
+                <span>{isFiniteNum(cornersFor) ? cornersFor.toFixed(1) : '—'}</span>
+                {isFiniteNum(cornersFor) && (
+                  <span className="text-xs font-normal text-slate-500 font-sans">/ pj</span>
+                )}
               </div>
             </div>
 
@@ -110,8 +168,10 @@ export const TeamSetPiecesCard: React.FC<TeamSetPiecesCardProps> = ({
                 Córners Concedidos
               </span>
               <div className="text-xl sm:text-2xl font-bold font-mono text-slate-900 tracking-tight tabular-nums flex items-baseline gap-1">
-                <span>{cornersAgainst.toFixed(1)}</span>
-                <span className="text-xs font-normal text-slate-500 font-sans">/ pj</span>
+                <span>{isFiniteNum(cornersAgainst) ? cornersAgainst.toFixed(1) : '—'}</span>
+                {isFiniteNum(cornersAgainst) && (
+                  <span className="text-xs font-normal text-slate-500 font-sans">/ pj</span>
+                )}
               </div>
             </div>
 
@@ -121,26 +181,44 @@ export const TeamSetPiecesCard: React.FC<TeamSetPiecesCardProps> = ({
                 Total Córners / PJ
               </span>
               <div className="text-xl sm:text-2xl font-bold font-mono text-slate-900 tracking-tight tabular-nums flex items-baseline gap-1">
-                <span>{cornersTotal.toFixed(1)}</span>
-                <span className="text-xs font-normal text-slate-500 font-sans">en partido</span>
+                <span>{isFiniteNum(cornersTotal) ? cornersTotal.toFixed(1) : '—'}</span>
+                {isFiniteNum(cornersTotal) && (
+                  <span className="text-xs font-normal text-slate-500 font-sans">en partido</span>
+                )}
               </div>
             </div>
 
             {/* 4. Goles Balón Parado */}
             <div className="p-3 flex flex-col justify-between">
               <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block mb-0.5 truncate">
-                Goles Balón Parado
+                {isAgainst ? 'Goles BP Concedidos' : 'Goles Balón Parado'}
               </span>
               <div>
                 <span className="text-2xl font-bold font-mono text-slate-900 tracking-tight tabular-nums block mb-1">
-                  {setPieceGoals}
+                  {setPieceGoals != null ? setPieceGoals : '—'}
                 </span>
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="text-[10px] font-medium font-mono text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200/60">
-                    {setPieceGoalsScoredAvg.toFixed(2)}/pj fav
+                  <span
+                    className={`text-[10px] font-medium font-mono px-1.5 py-0.5 rounded border ${
+                      isAgainst
+                        ? 'text-rose-700 bg-rose-50 border-rose-200/60'
+                        : 'text-emerald-700 bg-emerald-50 border-emerald-200/60'
+                    }`}
+                  >
+                    {isFiniteNum(setPieceGoalsScoredAvg)
+                      ? `${setPieceGoalsScoredAvg.toFixed(2)}/pj ${isAgainst ? 'rec' : 'fav'}`
+                      : '—'}
                   </span>
-                  <span className="text-[10px] font-medium font-mono text-rose-700 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200/60">
-                    {setPieceGoalsConceded} rec ({setPieceGoalsConcededAvg.toFixed(2)}/pj)
+                  <span
+                    className={`text-[10px] font-medium font-mono px-1.5 py-0.5 rounded border ${
+                      isAgainst
+                        ? 'text-emerald-700 bg-emerald-50 border-emerald-200/60'
+                        : 'text-rose-700 bg-rose-50 border-rose-200/60'
+                    }`}
+                  >
+                    {setPieceGoalsConceded != null && isFiniteNum(setPieceGoalsConcededAvg)
+                      ? `${setPieceGoalsConceded} ${isAgainst ? 'fav' : 'rec'} (${setPieceGoalsConcededAvg.toFixed(2)}/pj)`
+                      : '—'}
                   </span>
                 </div>
               </div>
@@ -156,11 +234,13 @@ export const TeamSetPiecesCard: React.FC<TeamSetPiecesCardProps> = ({
               </span>
               <div className="flex items-baseline gap-1 mt-0.5">
                 <span className="font-mono text-xs sm:text-sm font-bold text-sky-700 tabular-nums">
-                  {totalMatches > 0 ? `${over45ForPct}%` : '—'}
+                  {over45ForTotal > 0 && over45ForPct != null ? `${over45ForPct}%` : '—'}
                 </span>
-                <span className="text-[9.5px] sm:text-[10px] font-mono text-slate-400 tabular-nums">
-                  ({over45ForCount}/{totalMatches})
-                </span>
+                {over45ForTotal > 0 && over45ForCount != null && (
+                  <span className="text-[9.5px] sm:text-[10px] font-mono text-slate-400 tabular-nums">
+                    ({over45ForCount}/{over45ForTotal})
+                  </span>
+                )}
               </div>
             </div>
 
@@ -171,11 +251,13 @@ export const TeamSetPiecesCard: React.FC<TeamSetPiecesCardProps> = ({
               </span>
               <div className="flex items-baseline gap-1 mt-0.5">
                 <span className="font-mono text-xs sm:text-sm font-bold text-sky-700 tabular-nums">
-                  {totalMatches > 0 ? `${over55ForPct}%` : '—'}
+                  {over55ForTotal > 0 && over55ForPct != null ? `${over55ForPct}%` : '—'}
                 </span>
-                <span className="text-[9.5px] sm:text-[10px] font-mono text-slate-400 tabular-nums">
-                  ({over55ForCount}/{totalMatches})
-                </span>
+                {over55ForTotal > 0 && over55ForCount != null && (
+                  <span className="text-[9.5px] sm:text-[10px] font-mono text-slate-400 tabular-nums">
+                    ({over55ForCount}/{over55ForTotal})
+                  </span>
+                )}
               </div>
             </div>
 
@@ -186,26 +268,30 @@ export const TeamSetPiecesCard: React.FC<TeamSetPiecesCardProps> = ({
               </span>
               <div className="flex items-baseline gap-1 mt-0.5">
                 <span className="font-mono text-xs sm:text-sm font-bold text-sky-700 tabular-nums">
-                  {totalMatches > 0 ? `${Math.round((over85Count / totalMatches) * 100)}%` : '—'}
+                  {over85Total > 0 && over85Pct != null ? `${over85Pct}%` : '—'}
                 </span>
-                <span className="text-[9.5px] sm:text-[10px] font-mono text-slate-400 tabular-nums">
-                  ({over85Count}/{totalMatches})
-                </span>
+                {over85Total > 0 && over85Count != null && (
+                  <span className="text-[9.5px] sm:text-[10px] font-mono text-slate-400 tabular-nums">
+                    ({over85Count}/{over85Total})
+                  </span>
+                )}
               </div>
             </div>
 
-            {/* 4. Concedió +4.5 */}
+            {/* 4. Concedió +4.5 (en mode='against', backend mide córners propios >= 5) */}
             <div className="flex flex-col items-center justify-center px-0.5 min-w-0">
               <span className="text-[9px] sm:text-[9.5px] font-bold text-slate-400 uppercase tracking-wider truncate">
-                Concedió +4.5
+                {isAgainst ? 'Propio +4.5' : 'Concedió +4.5'}
               </span>
               <div className="flex items-baseline gap-1 mt-0.5">
                 <span className="font-mono text-xs sm:text-sm font-bold text-sky-700 tabular-nums">
-                  {totalMatches > 0 ? `${concededOver45Pct}%` : '—'}
+                  {concededOver45Total > 0 && concededOver45Pct != null ? `${concededOver45Pct}%` : '—'}
                 </span>
-                <span className="text-[9.5px] sm:text-[10px] font-mono text-slate-400 tabular-nums">
-                  ({concededOver45Count}/{totalMatches})
-                </span>
+                {concededOver45Total > 0 && concededOver45Count != null && (
+                  <span className="text-[9.5px] sm:text-[10px] font-mono text-slate-400 tabular-nums">
+                    ({concededOver45Count}/{concededOver45Total})
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -217,13 +303,19 @@ export const TeamSetPiecesCard: React.FC<TeamSetPiecesCardProps> = ({
                 {isAgainst ? 'Goles Córner Rec.:' : 'Goles Córner:'}
               </span>
               <span className="font-bold font-mono text-slate-800">
-                {cornerGoals} ({setPieceGoals > 0 ? Math.round((cornerGoals / setPieceGoals) * 100) : 0}% bp)
+                {cornerGoals != null
+                  ? `${cornerGoals} (${setPieceGoals != null && setPieceGoals > 0 ? `${Math.round((cornerGoals / setPieceGoals) * 100)}%` : '—'} bp)`
+                  : '—'}
               </span>
             </div>
             <div className="flex items-center gap-1 shrink-0">
               <span className="font-semibold text-slate-500 uppercase tracking-wider">PENALES:</span>
               <span className="font-bold font-mono text-slate-800">
-                {penaltiesAwarded} fav ({penaltiesScored} conv.) | {penaltiesConceded} rec
+                {penaltiesAwarded != null && penaltiesScored != null && penaltiesConceded != null
+                  ? isAgainst
+                    ? `${penaltiesAwarded} rec (${penaltiesScored} conv.) | ${penaltiesConceded} fav`
+                    : `${penaltiesAwarded} fav (${penaltiesScored} conv.) | ${penaltiesConceded} rec`
+                  : '—'}
               </span>
             </div>
           </div>
@@ -234,14 +326,18 @@ export const TeamSetPiecesCard: React.FC<TeamSetPiecesCardProps> = ({
               <span className="truncate">
                 <span className="font-semibold uppercase tracking-wider text-slate-500">CENTROS:</span>{' '}
                 <strong className="font-bold font-mono text-slate-800">
-                  {(flashscoreSummary.periods.ALL?.avg_crosses_completed ?? 0).toFixed(1)} / {(flashscoreSummary.periods.ALL?.avg_crosses_total ?? 0).toFixed(1)}
+                  {isFiniteNum(fsCrossesCompleted) && isFiniteNum(fsCrossesTotal)
+                    ? `${fsCrossesCompleted.toFixed(1)} / ${fsCrossesTotal.toFixed(1)}`
+                    : '—'}
                 </strong>{' '}
-                <span className="font-mono">({(flashscoreSummary.periods.ALL?.cross_accuracy_pct ?? 0).toFixed(1)}%)</span>
+                <span className="font-mono">
+                  {isFiniteNum(fsCrossAccuracy) ? `(${fsCrossAccuracy.toFixed(1)}%)` : '(—)'}
+                </span>
               </span>
               <span className="shrink-0">
                 <span className="font-semibold uppercase tracking-wider text-slate-500">GOLES CABEZA:</span>{' '}
                 <strong className="font-bold font-mono text-slate-800">
-                  {flashscoreSummary.periods.ALL?.total_headed_goals ?? 0}
+                  {fsHeadedGoals != null ? fsHeadedGoals : '—'}
                 </strong>
               </span>
             </div>

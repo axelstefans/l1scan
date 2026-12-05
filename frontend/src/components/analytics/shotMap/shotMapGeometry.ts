@@ -1,4 +1,4 @@
-import { ShotItem } from '../../../services/api';
+import { ShotItem, ShotMapPlayerSummary } from '../../../services/api';
 
 export type ShotMode = 'for' | 'against';
 export type ResultFilterType = 'all' | 'goal' | 'saved' | 'blocked' | 'miss';
@@ -23,12 +23,13 @@ export interface ShotSummaryStats {
   total_shots: number;
   goals: number;
   total_xg: number;
-  xg_per_shot: number;
+  xg_per_shot: number | null;
   shots_on_target: number;
-  on_target_pct: number;
+  on_target_pct: number | null;
   xg_difference: number;
-  shots_per_match?: number;
-  xg_per_match?: number;
+  matches_played?: number;
+  shots_per_match?: number | null;
+  xg_per_match?: number | null;
 }
 
 export interface ShotCounts {
@@ -105,15 +106,23 @@ export const RESULT_CONFIG: Record<
 
 export const SITUATION_LABELS: Record<string, string> = {
   open_play: 'Jugada abierta',
+  'open-play': 'Jugada abierta',
+  regular: 'Jugada abierta',
   set_piece: 'Balón parado',
+  'set-piece': 'Balón parado',
+  'free-kick': 'Tiro libre',
+  'throw-in-set-piece': 'Saque lateral',
   corner: 'Tiro de esquina',
   penalty: 'Penal',
   fast_break: 'Contraataque',
+  'fast-break': 'Contraataque',
 };
 
 export const BODY_PART_LABELS: Record<string, string> = {
   right_foot: 'Pie derecho',
+  'right-foot': 'Pie derecho',
   left_foot: 'Pie izquierdo',
+  'left-foot': 'Pie izquierdo',
   head: 'Cabeza',
   other: 'Otro',
 };
@@ -153,7 +162,7 @@ export function mapShotCoordinates(
   isCumulative: boolean,
   dimensions = SHOT_PITCH_DIMENSIONS
 ): MappedShotItem {
-  const clampedX = Math.max(48, Math.min(100, shot.x));
+  const clampedX = Math.max(50, Math.min(100, shot.x));
   const clampedY = Math.max(0, Math.min(100, shot.y));
 
   const svgX = dimensions.PITCH_X + (clampedY / 100) * dimensions.PITCH_WIDTH;
@@ -168,13 +177,53 @@ export function mapShotCoordinates(
   };
 }
 
-/**
- * Applies anti-collision jitter to overlapping goal markers so both emerald halos remain visible.
- */
-export function applyGoalJitter(mappedList: MappedShotItem[]): MappedShotItem[] {
-  const list = [...mappedList];
-  const goalIndices: number[] = [];
+const GOLDEN_ANGLE_RAD = 2.399963229728653;
 
+/**
+ * Applies deterministic anti-collision jitter (strictly index/shot_id-based, zero randomness):
+ * 1) Separates identical/stacked shot coordinates (e.g. multiple penalties at the spot) in a tight golden-angle spiral.
+ * 2) Separates overlapping goal markers so emerald halos remain individually legible.
+ */
+export function applyGoalJitter(
+  mappedList: MappedShotItem[],
+  dimensions = SHOT_PITCH_DIMENSIONS
+): MappedShotItem[] {
+  const list = [...mappedList];
+
+  // 1. Deterministic spiral offset for shots stacked at virtually identical coordinates (e.g. penalties)
+  const buckets = new Map<string, number[]>();
+  for (let i = 0; i < list.length; i++) {
+    const key = `${Math.round(list[i].px * 2)}:${Math.round(list[i].py * 2)}`;
+    const arr = buckets.get(key);
+    if (arr) {
+      arr.push(i);
+    } else {
+      buckets.set(key, [i]);
+    }
+  }
+
+  for (const indices of buckets.values()) {
+    if (indices.length <= 1) continue;
+    indices.sort((a, b) => list[a].shot.shot_id - list[b].shot.shot_id);
+    for (let k = 1; k < indices.length; k++) {
+      const idx = indices[k];
+      const item = list[idx];
+      const angle = k * GOLDEN_ANGLE_RAD;
+      const dist = Math.min(8.5, 2.4 * Math.sqrt(k));
+      const nextPx = Math.max(
+        dimensions.PITCH_X + item.radius,
+        Math.min(dimensions.PITCH_X + dimensions.PITCH_WIDTH - item.radius, item.px + Math.cos(angle) * dist)
+      );
+      const nextPy = Math.max(
+        dimensions.PITCH_Y + item.radius,
+        Math.min(dimensions.PITCH_Y + dimensions.PITCH_HEIGHT - item.radius, item.py + Math.sin(angle) * dist)
+      );
+      list[idx] = { ...item, px: nextPx, py: nextPy };
+    }
+  }
+
+  // 2. Deterministic perpendicular separation for nearby goal markers
+  const goalIndices: number[] = [];
   for (let i = 0; i < list.length; i++) {
     if (list[i].shot.result === 'goal') {
       goalIndices.push(i);
@@ -214,7 +263,7 @@ export function applyGoalJitter(mappedList: MappedShotItem[]): MappedShotItem[] 
 }
 
 /**
- * Maps all shots, applies jitter, and returns transformed list.
+ * Maps all shots, applies deterministic jitter, and returns transformed list.
  */
 export function mapAndJitterShots(
   shots: ShotItem[],
@@ -222,7 +271,7 @@ export function mapAndJitterShots(
   dimensions = SHOT_PITCH_DIMENSIONS
 ): MappedShotItem[] {
   const mapped = shots.map((s) => mapShotCoordinates(s, isCumulative, dimensions));
-  return applyGoalJitter(mapped);
+  return applyGoalJitter(mapped, dimensions);
 }
 
 /**
@@ -240,13 +289,15 @@ export function sortShotsByPriority(
 }
 
 /**
- * Computes reactive KPI summary when filtered by player or scope.
+ * Computes reactive KPI summary when filtered by player or scope,
+ * strictly preserving null denominators and using player appearances from `playersSummary`.
  */
 export function computeActiveSummary(
   playerShots: ShotItem[],
   selectedPlayer: string,
   fallbackSummary: ShotSummaryStats | undefined,
-  matchesCount: number = 1
+  playersSummary?: ShotMapPlayerSummary[],
+  fallbackMatchesCount: number = 0
 ): ShotSummaryStats {
   if (selectedPlayer === 'all') {
     return (
@@ -254,12 +305,13 @@ export function computeActiveSummary(
         total_shots: 0,
         goals: 0,
         total_xg: 0,
-        xg_per_shot: 0,
+        xg_per_shot: null,
         shots_on_target: 0,
-        on_target_pct: 0,
+        on_target_pct: null,
         xg_difference: 0,
-        shots_per_match: 0,
-        xg_per_match: 0,
+        matches_played: 0,
+        shots_per_match: null,
+        xg_per_match: null,
       }
     );
   }
@@ -267,13 +319,33 @@ export function computeActiveSummary(
   const total_shots = playerShots.length;
   const goals = playerShots.filter((s) => s.result === 'goal').length;
   const total_xg = roundDecimals(playerShots.reduce((acc, s) => acc + s.xg, 0), 2);
-  const xg_per_shot = total_shots > 0 ? roundDecimals(total_xg / total_shots, 2) : 0;
+  const xg_per_shot = total_shots > 0 ? roundDecimals(total_xg / total_shots, 2) : null;
   const shots_on_target = playerShots.filter((s) => s.result === 'goal' || s.result === 'saved').length;
-  const on_target_pct = total_shots > 0 ? roundDecimals((shots_on_target / total_shots) * 100, 1) : 0;
+  const on_target_pct = total_shots > 0 ? roundDecimals((shots_on_target / total_shots) * 100, 1) : null;
   const xg_difference = roundDecimals(goals - total_xg, 2);
 
-  const shots_per_match = roundDecimals(total_shots / matchesCount, 1);
-  const xg_per_match = roundDecimals(total_xg / matchesCount, 2);
+  const playerId = playerShots[0]?.player_id ?? null;
+  const matchedPlayer = playersSummary?.find(
+    (p) => (playerId != null && p.player_id === playerId) || p.player_name === selectedPlayer
+  );
+  const effectiveMatches =
+    matchedPlayer && matchedPlayer.matches_played > 0
+      ? matchedPlayer.matches_played
+      : fallbackMatchesCount;
+
+  const shots_per_match =
+    matchedPlayer?.shots_per_match !== undefined
+      ? matchedPlayer.shots_per_match
+      : effectiveMatches > 0
+      ? roundDecimals(total_shots / effectiveMatches, 1)
+      : null;
+
+  const xg_per_match =
+    matchedPlayer?.xg_per_match !== undefined
+      ? matchedPlayer.xg_per_match
+      : effectiveMatches > 0
+      ? roundDecimals(total_xg / effectiveMatches, 2)
+      : null;
 
   return {
     total_shots,
@@ -283,6 +355,7 @@ export function computeActiveSummary(
     shots_on_target,
     on_target_pct,
     xg_difference,
+    matches_played: effectiveMatches,
     shots_per_match,
     xg_per_match,
   };

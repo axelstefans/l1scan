@@ -49,8 +49,7 @@ export interface PassNetworkGraphOverlayProps {
   dimensions: PassNetworkDimensions;
   nodeMap: Map<number, MappedPassNode>;
   mappedEdges: MappedPassEdge[];
-  edges: PassNetworkEdge[];
-  minPassThreshold: number;
+  filteredEdges: PassNetworkEdge[];
   hoveredNode: PassNetworkNode | null;
   teamColor: string;
   idPrefix: string;
@@ -63,8 +62,7 @@ export const PassNetworkGraphOverlay: React.FC<PassNetworkGraphOverlayProps> = (
   dimensions,
   nodeMap,
   mappedEdges,
-  edges,
-  minPassThreshold,
+  filteredEdges,
   hoveredNode,
   teamColor,
   idPrefix,
@@ -127,11 +125,10 @@ export const PassNetworkGraphOverlay: React.FC<PassNetworkGraphOverlayProps> = (
           const isHovered = hoveredNode?.player_id === node.player_id;
           const isConnectedToHovered =
             hoveredNode !== null &&
-            edges.some(
+            filteredEdges.some(
               (e) =>
-                e.pass_count >= minPassThreshold &&
-                ((e.passer_id === hoveredNode.player_id && e.receiver_id === node.player_id) ||
-                  (e.receiver_id === hoveredNode.player_id && e.passer_id === node.player_id))
+                (e.passer_id === hoveredNode.player_id && e.receiver_id === node.player_id) ||
+                (e.receiver_id === hoveredNode.player_id && e.passer_id === node.player_id)
             );
 
           const isDimmed = hoveredNode !== null && !isHovered && !isConnectedToHovered;

@@ -15,6 +15,13 @@ export const ShotMapKpiStrip: React.FC<ShotMapKpiStripProps> = ({
   mode,
   viewMode,
 }) => {
+  const hasShotsPerMatch =
+    summary.shots_per_match != null && Number.isFinite(summary.shots_per_match);
+  const hasTotalXg = summary.total_xg != null && Number.isFinite(summary.total_xg);
+  const hasXgPerMatch = summary.xg_per_match != null && Number.isFinite(summary.xg_per_match);
+  const hasXgPerShot = summary.xg_per_shot != null && Number.isFinite(summary.xg_per_shot);
+  const hasOnTargetPct = summary.on_target_pct != null && Number.isFinite(summary.on_target_pct);
+
   return (
     <div className="grid grid-cols-5 divide-x divide-slate-200/60 py-1.5 px-1 bg-slate-50/70 rounded-lg border border-slate-200/60 text-center">
       {/* 1. Remates */}
@@ -26,9 +33,9 @@ export const ShotMapKpiStrip: React.FC<ShotMapKpiStripProps> = ({
           <span className="font-mono text-xs sm:text-sm font-bold text-slate-900">
             {summary.total_shots}
           </span>
-          {viewMode === 'cumulative' && summary.shots_per_match !== undefined && (
+          {viewMode === 'cumulative' && (
             <span className="text-[10px] font-mono text-slate-400">
-              {summary.shots_per_match.toFixed(1)}/pj
+              {hasShotsPerMatch ? `${summary.shots_per_match!.toFixed(1)}/pj` : '—'}
             </span>
           )}
         </div>
@@ -51,11 +58,11 @@ export const ShotMapKpiStrip: React.FC<ShotMapKpiStripProps> = ({
         </span>
         <div className="flex items-baseline gap-1 mt-0.5">
           <span className="font-mono text-xs sm:text-sm font-bold text-slate-900">
-            {summary.total_xg.toFixed(2)}
+            {hasTotalXg ? summary.total_xg.toFixed(2) : '—'}
           </span>
-          {viewMode === 'cumulative' && summary.xg_per_match !== undefined && (
+          {viewMode === 'cumulative' && (
             <span className="text-[10px] font-mono text-slate-400">
-              {summary.xg_per_match.toFixed(2)}/pj
+              {hasXgPerMatch ? `${summary.xg_per_match!.toFixed(2)}/pj` : '—'}
             </span>
           )}
         </div>
@@ -67,7 +74,7 @@ export const ShotMapKpiStrip: React.FC<ShotMapKpiStripProps> = ({
           xG / Tiro
         </span>
         <span className="font-mono text-xs sm:text-sm font-semibold text-slate-800 mt-0.5">
-          {summary.xg_per_shot.toFixed(2)}
+          {hasXgPerShot ? summary.xg_per_shot!.toFixed(2) : '—'}
         </span>
       </div>
 
@@ -77,7 +84,7 @@ export const ShotMapKpiStrip: React.FC<ShotMapKpiStripProps> = ({
           % a Puerta
         </span>
         <span className="font-mono text-xs sm:text-sm font-semibold text-slate-800 mt-0.5">
-          {summary.on_target_pct}%
+          {hasOnTargetPct ? `${summary.on_target_pct}%` : '—'}
         </span>
       </div>
     </div>

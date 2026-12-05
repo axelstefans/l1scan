@@ -1,6 +1,17 @@
 import { apiClient } from './apiClient';
 import type { TeamBase, TeamNextMatch } from './playersApi';
 import { teamTacticalApi } from './teamTacticalApi';
+import type {
+  FlashscorePeriodStats,
+  FlashscoreGoalkeeperEfficiency,
+  TeamFlashscoreSummaryResponse,
+} from '../../types/flashscore';
+
+export type {
+  FlashscorePeriodStats,
+  FlashscoreGoalkeeperEfficiency,
+  TeamFlashscoreSummaryResponse,
+};
 
 export type VenueFilter = 'all' | 'home' | 'away';
 export type ContextFilter = 'all' | 'vs_elite' | 'vs_rest' | 'altitude' | 'sea_level';
@@ -100,15 +111,15 @@ export interface TeamMetricEntry {
 
 export interface TeamMatchItem {
   match_id: number;
-  round: number;
+  round: number | null;
   tournament: string;
   date: string;
   opponent_id: number;
   opponent_name: string;
   opponent_tricode: string;
   is_home: boolean;
-  team_score: number;
-  opponent_score: number;
+  team_score: number | null;
+  opponent_score: number | null;
   label: string;
 }
 
@@ -128,30 +139,34 @@ export interface MostUsedXIPlayer {
   goals: number;
   assists: number;
   xg: number;
-  shots_p90?: number;
+  shots_p90?: number | null;
   total_shots?: number;
-  yellow_cards?: number;
-  red_cards?: number;
-  fouls?: number;
-  fouls_p90?: number;
+  yellow_cards?: number | null;
+  red_cards?: number | null;
+  fouls?: number | null;
+  fouls_p90?: number | null;
   set_piece_roles?: string[];
-  saves?: number;
-  saves_p90?: number;
+  saves?: number | null;
+  saves_p90?: number | null;
   g_plus_a: number;
   goal_contributions: number;
   pitch_x: number;
   pitch_y: number;
-  avg_x: number;
-  avg_y: number;
+  avg_x: number | null;
+  avg_y: number | null;
 }
 
 export interface MostUsedXIResponse {
   team_id: number;
   tournament: string;
   venue: string;
+  context_filter?: string;
   formation: string;
   total_matches: number;
   max_minutes: number;
+  cards_source?: string | null;
+  cards_matches_covered?: number | null;
+  cards_coverage_pct?: number | null;
   players: MostUsedXIPlayer[];
 }
 
@@ -185,22 +200,22 @@ export interface GoalContributionsResponse {
 
 export interface TeamPeriodStatsItem {
   matches_count: number;
-  avg_corner_kicks: number;
-  avg_fouls: number;
-  avg_possession: number;
+  avg_corner_kicks: number | null;
+  avg_fouls: number | null;
+  avg_possession: number | null;
   total_goals: number;
-  avg_goals: number;
+  avg_goals: number | null;
   total_yellow_cards: number;
-  avg_yellow_cards: number;
+  avg_yellow_cards: number | null;
   total_red_cards: number;
-  avg_red_cards: number;
+  avg_red_cards: number | null;
   goals_conceded: number;
-  avg_goals_conceded: number;
-  avg_corners_against?: number;
-  avg_fouls_received?: number;
-  avg_corners_home?: number;
-  avg_corners_away?: number;
-  avg_xg?: number;
+  avg_goals_conceded: number | null;
+  avg_corners_against?: number | null;
+  avg_fouls_received?: number | null;
+  avg_corners_home?: number | null;
+  avg_corners_away?: number | null;
+  avg_xg?: number | null;
 }
 
 export interface TeamSetPieceDetail {
@@ -254,20 +269,20 @@ export interface FrequencyCount {
 }
 
 export interface CornerStats {
-  corners_for_avg: number;
-  corners_against_avg: number;
-  corners_total_avg: number;
-  corners_1t_avg?: number;
-  corners_2t_avg?: number;
+  corners_for_avg: number | null;
+  corners_against_avg: number | null;
+  corners_total_avg: number | null;
+  corners_1t_avg?: number | null;
+  corners_2t_avg?: number | null;
   over_8_5_corners: FrequencyCount;
   over_9_5_corners: FrequencyCount;
-  over_4_5_corners_for?: FrequencyCount;
+  over_4_5_corners_for?: FrequencyCount | null;
   over_4_5_corners_for_count?: number;
   over_4_5_corners_for_pct?: number;
-  over_5_5_corners_for?: FrequencyCount;
+  over_5_5_corners_for?: FrequencyCount | null;
   over_5_5_corners_for_count?: number;
   over_5_5_corners_for_pct?: number;
-  corners_conceded_over_4_5?: FrequencyCount;
+  corners_conceded_over_4_5?: FrequencyCount | null;
   corners_conceded_over_4_5_count?: number;
   corners_conceded_over_4_5_pct?: number;
   set_piece_goals: number;
@@ -279,8 +294,8 @@ export interface TimeSplits {
   goals_2t: number;
   pct_goals_2t: number;
   peak_scoring_interval: string;
-  corners_1t_avg?: number;
-  corners_2t_avg?: number;
+  corners_1t_avg?: number | null;
+  corners_2t_avg?: number | null;
 }
 
 export interface RecordBreakdown {
@@ -312,18 +327,18 @@ export interface MatchDynamics {
 }
 
 export interface DisciplineStats {
-  fouls_committed_avg: number;
-  fouls_drawn_avg: number;
-  cards_for_avg: number;
-  cards_forced_avg: number;
-  cards_match_total_avg: number;
+  fouls_committed_avg: number | null;
+  fouls_drawn_avg: number | null;
+  cards_for_avg: number | null;
+  cards_forced_avg: number | null;
+  cards_match_total_avg: number | null;
   red_cards_total?: number;
-  red_cards_avg?: number;
+  red_cards_avg?: number | null;
   over_3_5_cards: FrequencyCount;
-  over_4_5_cards?: FrequencyCount;
-  over_4_5_cards_count?: number;
-  over_4_5_cards_pct?: number;
-  cards_2h_pct?: number;
+  over_4_5_cards?: FrequencyCount | null;
+  over_4_5_cards_count?: number | null;
+  over_4_5_cards_pct?: number | null;
+  cards_2h_pct?: number | null;
 }
 
 export interface TeamPeriodMetricsResponse {
@@ -332,91 +347,49 @@ export interface TeamPeriodMetricsResponse {
   venue?: string;
   mode?: string;
   matches_count: number;
+  xg_half_source?: string | null;
+  fouls_source?: string | null;
   periods: {
     '1ST': TeamPeriodStatsItem;
     '2ND': TeamPeriodStatsItem;
     'ALL': TeamPeriodStatsItem;
   };
-  clean_sheets_count?: number;
-  clean_sheets_pct?: number;
-  failed_to_score_count?: number;
-  failed_to_score_pct?: number;
-  conceded_early_0_20_count?: number;
-  conceded_early_0_20_pct?: number;
-  red_cards_total?: number;
-  red_cards_avg?: number;
-  penalties_awarded?: number;
-  penalties_scored?: number;
-  penalties_conceded?: number;
-  corners_conceded_over_4_5_count?: number;
-  corners_conceded_over_4_5_pct?: number;
-  over_4_5_corners_for_count?: number;
-  over_4_5_corners_for_pct?: number;
-  over_5_5_corners_for_count?: number;
-  over_5_5_corners_for_pct?: number;
-  over_4_5_cards_count?: number;
-  over_4_5_cards_pct?: number;
-  corners_1t_avg?: number;
-  corners_2t_avg?: number;
+  clean_sheets_count?: number | null;
+  clean_sheets_pct?: number | null;
+  failed_to_score_count?: number | null;
+  failed_to_score_pct?: number | null;
+  conceded_early_0_20_count?: number | null;
+  conceded_early_0_20_pct?: number | null;
+  red_cards_total?: number | null;
+  red_cards_avg?: number | null;
+  penalties_awarded?: number | null;
+  penalties_scored?: number | null;
+  penalties_conceded?: number | null;
+  corners_conceded_over_4_5_count?: number | null;
+  corners_conceded_over_4_5_pct?: number | null;
+  over_4_5_corners_for_count?: number | null;
+  over_4_5_corners_for_pct?: number | null;
+  over_5_5_corners_for_count?: number | null;
+  over_5_5_corners_for_pct?: number | null;
+  over_4_5_cards_count?: number | null;
+  over_4_5_cards_pct?: number | null;
+  corners_1t_avg?: number | null;
+  corners_2t_avg?: number | null;
   ht_won?: number;
   ht_drawn?: number;
   ht_lost?: number;
-  ht_outcomes?: HTOutcomes;
+  ht_outcomes?: HTOutcomes | null;
   scored_first_count?: number;
   scored_first_record?: string;
   conceded_first_count?: number;
   conceded_first_record?: string;
-  first_goal?: FirstGoalRecord;
+  first_goal?: FirstGoalRecord | null;
   set_pieces: TeamSetPieceDetail;
   goal_distribution: GoalDistributionDetail;
-  corner_stats?: CornerStats;
-  time_splits?: TimeSplits;
-  match_dynamics?: MatchDynamics;
-  discipline_stats?: DisciplineStats;
-}
-
-export interface FlashscorePeriodStats {
-  avg_xg: number;
-  avg_xg_conceded: number;
-  avg_shots_total: number;
-  avg_shots_on_target: number;
-  avg_corner_kicks?: number;
-  avg_xgot: number;
-  avg_possession: number;
-  avg_passes_completed: number;
-  avg_passes_final_third_completed: number;
-  avg_touches_in_box: number;
-  xgot_faced: number;
-  goals_conceded: number;
-  goals_prevented: number;
-  avg_crosses_total?: number;
-  avg_crosses_completed?: number;
-  cross_accuracy_pct?: number;
-  total_headed_goals?: number;
-  total_big_chances?: number;
-  total_big_chances_scored?: number;
-  total_big_chances_missed?: number;
-  big_chances_conversion_pct?: number;
-}
-
-export interface FlashscoreGoalkeeperEfficiency {
-  xgot_faced: number;
-  goals_conceded: number;
-  goals_prevented: number;
-  prevented_per_match: number;
-}
-
-export interface TeamFlashscoreSummaryResponse {
-  team_id: number;
-  team_name: string;
-  tournament?: string;
-  matches_analyzed: number;
-  periods: {
-    '1T': FlashscorePeriodStats;
-    '2T': FlashscorePeriodStats;
-    'ALL': FlashscorePeriodStats;
-  };
-  goalkeeper_efficiency: FlashscoreGoalkeeperEfficiency;
+  corner_stats?: CornerStats | null;
+  time_splits?: TimeSplits | null;
+  match_dynamics?: MatchDynamics | null;
+  discipline_stats?: DisciplineStats | null;
 }
 
 export const teamsApi = {
@@ -446,9 +419,25 @@ export const teamsApi = {
     const response = await apiClient.get(url);
     return response.data;
   },
-  getTeamMatches: async (teamId: number, tournament?: 'Apertura' | 'Clausura' | 'all'): Promise<TeamMatchItem[]> => {
-    const url = tournament && tournament !== 'all'
-      ? `/teams/${teamId}/matches?tournament=${tournament}`
+  getTeamMatches: async (
+    teamId: number,
+    tournament?: 'Apertura' | 'Clausura' | 'all',
+    venue?: VenueFilter,
+    contextFilter?: ContextFilter
+  ): Promise<TeamMatchItem[]> => {
+    const params = new URLSearchParams();
+    if (tournament && tournament !== 'all') {
+      params.append('tournament', tournament);
+    }
+    if (venue && venue !== 'all') {
+      params.append('venue', venue);
+    }
+    if (contextFilter && contextFilter !== 'all') {
+      params.append('context_filter', contextFilter);
+    }
+    const queryString = params.toString();
+    const url = queryString
+      ? `/teams/${teamId}/matches?${queryString}`
       : `/teams/${teamId}/matches`;
     const response = await apiClient.get(url);
     return response.data;
@@ -541,10 +530,21 @@ export const teamsApi = {
     const response = await apiClient.get(url);
     return response.data;
   },
-  getTeamFlashscoreSummary: async (teamId: number, tournament?: string): Promise<TeamFlashscoreSummaryResponse> => {
+  getTeamFlashscoreSummary: async (
+    teamId: number,
+    tournament?: string,
+    venue?: VenueFilter,
+    contextFilter?: ContextFilter
+  ): Promise<TeamFlashscoreSummaryResponse> => {
     const params = new URLSearchParams();
     if (tournament && tournament !== 'all') {
       params.append('tournament', tournament);
+    }
+    if (venue && venue !== 'all') {
+      params.append('venue', venue);
+    }
+    if (contextFilter && contextFilter !== 'all') {
+      params.append('context_filter', contextFilter);
     }
     const queryString = params.toString();
     const url = queryString
