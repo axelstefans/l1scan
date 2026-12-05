@@ -12,7 +12,7 @@ export const GOAL_FILL = '#e11d48';
 export const GOAL_FILL_OPACITY = 0.96;
 export const GOAL_STROKE = '#ffffff';
 export const GOAL_HALO_STROKE_WIDTH = 0.35;
-export const GOAL_RADIUS_MULTIPLIER = 1.14;
+export const GOAL_RADIUS_MULTIPLIER = 1.0;
 
 export const SHOTS_FACED_SCALE = { rMin: 0.65, rMax: 1.85 } as const;
 export const GOAL_MOUTH_BG_SCALE = { rMin: 0.8, rMax: 1.8 } as const;

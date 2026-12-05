@@ -172,16 +172,18 @@ export const ScatterPlotCard: React.FC<ScatterPlotCardProps> = ({
   // Canonical mapping functions: X in [60, 610] (width 550), Y in [490, 30] (height 460)
   // Inverted axes flip so better (lower) values sit to the right (X) or higher up (Y).
   const mapSvgX = (xVal: number) => {
-    const norm = invertedX
+    const rawNorm = invertedX
       ? (effMaxX - xVal) / (effMaxX - effMinX || 1)
       : (xVal - effMinX) / (effMaxX - effMinX || 1);
+    const norm = Math.max(0, Math.min(1, rawNorm));
     return SCATTER_X_MIN + norm * SCATTER_X_WIDTH;
   };
 
   const mapSvgY = (yVal: number) => {
-    const norm = invertedY
+    const rawNorm = invertedY
       ? (effMaxY - yVal) / (effMaxY - effMinY || 1)
       : (yVal - effMinY) / (effMaxY - effMinY || 1);
+    const norm = Math.max(0, Math.min(1, rawNorm));
     return SCATTER_Y_BOTTOM - norm * SCATTER_Y_HEIGHT;
   };
 
@@ -459,7 +461,7 @@ export const ScatterPlotCard: React.FC<ScatterPlotCardProps> = ({
                 {(() => {
                   const rawPos =
                     hoveredPoint.position === 'D'
-                      ? 'Full Back'
+                      ? hoveredPoint.position_group || 'Defender'
                       : hoveredPoint.position ||
                         hoveredPoint.position_group ||
                         t?.floor3?.playerFallback ||
@@ -485,17 +487,17 @@ export const ScatterPlotCard: React.FC<ScatterPlotCardProps> = ({
                 <div className="text-[11px] font-medium text-zinc-300 flex justify-between gap-3">
                   <span>{metricXLabel}:</span>
                   <span className="font-mono font-bold text-white">
-                    {hoveredPoint.x !== null && hoveredPoint.x !== undefined && !Number.isNaN(hoveredPoint.x)
+                    {hoveredPoint.x !== null && hoveredPoint.x !== undefined && Number.isFinite(hoveredPoint.x)
                       ? hoveredPoint.x.toFixed(metricXLabel.includes('xT') ? 3 : 1)
-                      : 'N/A'}
+                      : '—'}
                   </span>
                 </div>
                 <div className="text-[11px] font-medium text-zinc-300 flex justify-between gap-3">
                   <span>{metricYLabel}:</span>
                   <span className="font-mono font-bold text-white">
-                    {hoveredPoint.y !== null && hoveredPoint.y !== undefined && !Number.isNaN(hoveredPoint.y)
+                    {hoveredPoint.y !== null && hoveredPoint.y !== undefined && Number.isFinite(hoveredPoint.y)
                       ? hoveredPoint.y.toFixed(metricYLabel.includes('xT') ? 3 : 1)
-                      : 'N/A'}
+                      : '—'}
                   </span>
                 </div>
               </div>

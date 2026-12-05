@@ -59,10 +59,10 @@ export const DefendingPitchCard: React.FC<DefendingPitchCardProps> = memo(({
       }
     }
     let opacity = 0.18;
-    if (count > 30) opacity = 0.95;
-    else if (count > 20) opacity = 0.75;
-    else if (count > 10) opacity = 0.50;
-    else if (count > 4) opacity = 0.32;
+    if (count >= 1.2) opacity = 0.95;
+    else if (count >= 0.8) opacity = 0.75;
+    else if (count >= 0.45) opacity = 0.50;
+    else if (count >= 0.2) opacity = 0.32;
     return { fill: clubThemeColor || '#10b981', opacity };
   };
 
@@ -240,7 +240,7 @@ export const DefendingPitchCard: React.FC<DefendingPitchCardProps> = memo(({
                     x={cellCenterX}
                     y={cellCenterY}
                     dy="0.35em"
-                    fontSize="3.2"
+                    fontSize="2.8"
                     fontWeight="bold"
                     textAnchor="middle"
                     fill={isHighDensity ? 'white' : '#1a1d1c'}
@@ -251,7 +251,7 @@ export const DefendingPitchCard: React.FC<DefendingPitchCardProps> = memo(({
                       stroke: isHighDensity ? 'rgb(26, 29, 28)' : 'rgb(245, 247, 244)',
                     }}
                   >
-                    {count}
+                    {count.toFixed(2)}
                   </text>
                 );
               })

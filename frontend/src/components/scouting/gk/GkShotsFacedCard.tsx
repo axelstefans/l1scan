@@ -6,7 +6,6 @@ import {
   GOAL_FILL,
   GOAL_FILL_OPACITY,
   GOAL_HALO_STROKE_WIDTH,
-  GOAL_RADIUS_MULTIPLIER,
   GOAL_STROKE,
   GkShotLegend,
   SAVED_FILL,
@@ -75,8 +74,9 @@ export const GkShotsFacedCard: React.FC<GkShotsFacedCardProps> = ({
   const renderShotCircle = (shot: GoalkeeperShotFaced, idx: number, isGoal: boolean) => {
     const rawX = shot.coord_x ?? 0;
     const rawY = shot.coord_y ?? 50;
-    const xSvg = Math.max(2.0, Math.min(66.0, (rawY / 100) * 68));
-    const ySvg = Math.max(2.0, Math.min(50.0, (rawX / 50) * 52.5));
+    // Align 18-yard box at 16.5m (15.714% of 105m pitch length), matching backend EIGHTEEN_YARD_MAX_X
+    const xSvg = Math.max(1.2, Math.min(66.8, (rawY / 100) * 68));
+    const ySvg = Math.max(0.8, Math.min(52.0, (rawX / 100) * 105));
 
     const metricVal = getShotMetricValue(shot);
     const r = computeShotRadius(metricVal, SHOTS_FACED_SCALE.rMin, SHOTS_FACED_SCALE.rMax);
@@ -96,7 +96,7 @@ export const GkShotsFacedCard: React.FC<GkShotsFacedCardProps> = ({
           key={`gk-sot-goal-${shot.match_id}-${idx}`}
           cx={xSvg}
           cy={ySvg}
-          r={Number((r * GOAL_RADIUS_MULTIPLIER).toFixed(3))}
+          r={r}
           fill={GOAL_FILL}
           fillOpacity={GOAL_FILL_OPACITY}
           stroke={GOAL_STROKE}

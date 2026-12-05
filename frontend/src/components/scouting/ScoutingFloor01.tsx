@@ -108,7 +108,7 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
     return activeMetrics
       .map((metric, idx) => {
         const rawPct = seasonStats ? (seasonStats[metric.pctKey] as number | undefined | null) : null;
-        const hasPct = typeof rawPct === 'number' && !isNaN(rawPct);
+        const hasPct = typeof rawPct === 'number' && Number.isFinite(rawPct);
         const pct = hasPct ? Math.round(rawPct) : null;
         return { metric, idx, pct };
       })
@@ -348,7 +348,7 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
                           className="w-[26px] h-[17px] inline-flex items-center justify-center rounded-[3px] text-[10.5px] font-bold text-white tabular-nums shrink-0"
                           style={{ backgroundColor: badgeColor }}
                         >
-                          {pct !== null ? pct : 'N/A'}
+                          {pct !== null ? pct : '—'}
                         </span>
                       </div>
                     </div>
@@ -471,7 +471,7 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
               <g pointerEvents="none">
                 {radarGeometry.map(({ metric, badgeX, badgeY, formattedValue, hasData }) => {
                   const isHovered = hoveredMetric === metric.key;
-                  const isMissing = hasData === false || formattedValue === 'N/A';
+                  const isMissing = hasData === false || formattedValue === 'N/A' || formattedValue === '—';
                   const badgeW = formattedValue.length >= 6 ? 48 : 44;
                   const badgeFill = isMissing ? '#94a3b8' : isHovered ? '#0F172A' : clubThemeColor;
                   return (
@@ -566,8 +566,10 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
           <div className="flex-[1_1_0px] max-w-[240px] shrink-0 bg-[#fafafa] border border-[#e0e0e0] rounded-[6px] p-[14px_16px] text-[13px] self-start">
             <div className="font-semibold text-[12px] text-[#222222] mb-1.5 leading-snug">
               {(() => {
-                const activeMetric = radarMetrics.find((m) => m.key === currentLeaderboardStat);
-                const metricKey = currentLeaderboardStat || activeHoveredMetricDef?.key || 'accurate_passes_percentage';
+                const activeMetric = radarMetrics.find(
+                  (m) => m.key === currentLeaderboardStat || m.rankingStatKey === currentLeaderboardStat
+                );
+                const metricKey = activeMetric?.key || currentLeaderboardStat || activeHoveredMetricDef?.key || 'accurate_passes_percentage';
                 const label =
                   t.metrics[metricKey]?.short ||
                   (activeMetric
@@ -595,10 +597,10 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
                   const isCurrentPlayer = player.player_id === playerId;
                   const formattedValue =
                     player.value === null || player.value === undefined
-                      ? 'N/A'
+                      ? '—'
                       : typeof player.value === 'number'
-                        ? Number.isNaN(player.value)
-                          ? 'N/A'
+                        ? !Number.isFinite(player.value)
+                          ? '—'
                           : player.value % 1 !== 0
                             ? player.value.toFixed(2)
                             : player.value

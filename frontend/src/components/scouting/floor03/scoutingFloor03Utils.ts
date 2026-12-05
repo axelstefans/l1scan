@@ -10,7 +10,7 @@ export interface BeeswarmPoint {
   svgX: number;
   svgY: number;
   isTarget: boolean;
-  percentile?: number;
+  percentile?: number | null;
 }
 
 export interface BeeswarmTick {
@@ -30,7 +30,7 @@ export interface BeeswarmStripData {
   p25Val: number;
   p75Val: number;
   targetVal: number | null;
-  percentile: number;
+  percentile: number | null;
   points: BeeswarmPoint[];
   targetPoint: BeeswarmPoint | null;
   ticks?: BeeswarmTick[];
@@ -52,7 +52,7 @@ export interface BeeswarmHoverState {
   svgX: number;
   svgY: number;
   isTarget: boolean;
-  percentile?: number;
+  percentile?: number | null;
 }
 
 export interface ScatterPoint {

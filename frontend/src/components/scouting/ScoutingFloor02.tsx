@@ -63,7 +63,7 @@ export interface ScoutingFloor02Props {
 // Component Implementation
 
 const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
-  playerId,
+  playerId: _playerId,
   playerName,
   positionLabel,
   isGoalkeeper = false,
@@ -103,34 +103,13 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
   }, [shots, seasonStats]);
 
   // 2. Chances Created calculations
-  const chancesCount = seasonStats?.key_passes ?? 20;
-  const assistsCount = seasonStats?.assists ?? 3;
-  const bigChancesCount = seasonStats?.big_chances_created ?? 4;
+  const chancesCount = seasonStats?.key_passes ?? 0;
+  const assistsCount = seasonStats?.assists ?? 0;
+  const bigChancesCount = seasonStats?.big_chances_created ?? 0;
 
   const chancesList = useMemo<ChanceEvent[]>(() => {
-    if (!passesData || passesData.length === 0) {
-      return [
-        { id: 'c-1', x_start: 77.6, y_start: 84.8, x_end: 96.7, y_end: 45.4, type: 'Cross', isAssist: true, xa: 0.35, recipient: 'Goal' },
-        { id: 'c-2', x_start: 90.7, y_start: 84.2, x_end: 95.0, y_end: 43.7, type: 'Cross', isAssist: true, xa: 0.28, recipient: 'Goal' },
-        { id: 'c-3', x_start: 78.6, y_start: 73.6, x_end: 92.5, y_end: 46.7, type: 'Open Play', isAssist: assistsCount >= 3, xa: 0.22, recipient: assistsCount >= 3 ? 'Goal' : 'Shot on Target' },
-        { id: 'c-4', x_start: 80.1, y_start: 15.6, x_end: 91.3, y_end: 48.7, type: 'Cross', isAssist: false, xa: 0.14, recipient: 'Shot on Target' },
-        { id: 'c-5', x_start: 85.1, y_start: 76.3, x_end: 92.4, y_end: 48.3, type: 'Cross', isAssist: false, xa: 0.12, recipient: 'Key Pass' },
-        { id: 'c-6', x_start: 65.4, y_start: 60.9, x_end: 88.1, y_end: 39.5, type: 'Open Play', isAssist: false, xa: 0.09, recipient: 'Through Ball' },
-        { id: 'c-7', x_start: 63.0, y_start: 61.4, x_end: 89.7, y_end: 67.9, type: 'Open Play', isAssist: false, xa: 0.08, recipient: 'Pass' },
-        { id: 'c-8', x_start: 89.9, y_start: 91.4, x_end: 91.5, y_end: 47.7, type: 'Cross', isAssist: false, xa: 0.15, recipient: 'Cross' },
-        { id: 'c-9', x_start: 70.1, y_start: 78.5, x_end: 89.7, y_end: 64.6, type: 'Open Play', isAssist: false, xa: 0.07, recipient: 'Pass' },
-        { id: 'c-10', x_start: 91.5, y_start: 82.2, x_end: 92.0, y_end: 46.8, type: 'Cross', isAssist: false, xa: 0.11, recipient: 'Cutback' },
-        { id: 'c-11', x_start: 95.0, y_start: 95.0, x_end: 92.0, y_end: 52.0, type: 'Set Play', isAssist: false, xa: 0.10, recipient: 'Corner' },
-        { id: 'c-12', x_start: 88.9, y_start: 93.0, x_end: 90.7, y_end: 47.9, type: 'Cross', isAssist: false, xa: 0.13, recipient: 'Cross' },
-        { id: 'c-13', x_start: 87.1, y_start: 84.4, x_end: 90.8, y_end: 44.8, type: 'Cross', isAssist: false, xa: 0.11, recipient: 'Cross' },
-        { id: 'c-14', x_start: 86.0, y_start: 8.0, x_end: 89.5, y_end: 42.1, type: 'Cross', isAssist: false, xa: 0.09, recipient: 'Cross' },
-        { id: 'c-15', x_start: 87.4, y_start: 82.9, x_end: 89.8, y_end: 58.2, type: 'Cross', isAssist: false, xa: 0.08, recipient: 'Pass' },
-        { id: 'c-16', x_start: 94.0, y_start: 66.0, x_end: 92.7, y_end: 39.7, type: 'Open Play', isAssist: false, xa: 0.12, recipient: 'Shot on Target' },
-        { id: 'c-17', x_start: 83.1, y_start: 78.7, x_end: 89.6, y_end: 37.7, type: 'Cross', isAssist: false, xa: 0.10, recipient: 'Pass' },
-        { id: 'c-18', x_start: 70.0, y_start: 77.0, x_end: 88.3, y_end: 70.8, type: 'Cross', isAssist: false, xa: 0.08, recipient: 'Pass' },
-        { id: 'c-19', x_start: 84.6, y_start: 75.4, x_end: 84.6, y_end: 56.3, type: 'Cross', isAssist: false, xa: 0.07, recipient: 'Pass' },
-        { id: 'c-20', x_start: 62.6, y_start: 78.4, x_end: 84.2, y_end: 76.9, type: 'Open Play', isAssist: false, xa: 0.06, recipient: 'Pass' },
-      ];
+    if (!passesData || passesData.length === 0 || chancesCount <= 0) {
+      return [];
     }
 
     const validPasses = passesData.filter(
@@ -140,12 +119,12 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
     const scoredPasses = validPasses
       .filter((p) => (p.x_end ?? 0) >= 68)
       .map((p, idx) => {
-        const xs = p.x_start ?? 50;
-        const ys = p.y_start ?? 50;
-        const xe = p.x_end ?? 80;
-        const ye = p.y_end ?? 50;
+        const xs = p.x_start as number;
+        const ys = p.y_start as number;
+        const xe = p.x_end as number;
+        const ye = p.y_end as number;
 
-        const inBox = xe >= 83.5 && ye >= 21.1 && ye <= 78.9 ? 1 : 0;
+        const inBox = xe >= 84.286 && ye >= 21.1 && ye <= 78.9 ? 1 : 0;
         const inSix = xe >= 94.5 && ye >= 36.8 && ye <= 63.2 ? 1 : 0;
         const prog = Math.max(0, xe - xs);
         const distToGoal = Math.sqrt(Math.pow(100 - xe, 2) + Math.pow(50 - ye, 2));
@@ -161,15 +140,6 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
           type = 'Cross';
         }
 
-        let xa = 0.04;
-        if (inSix) {
-          xa = 0.28 + (idx % 4) * 0.03;
-        } else if (inBox) {
-          xa = 0.12 + (idx % 5) * 0.02;
-        } else {
-          xa = 0.05 + (idx % 3) * 0.02;
-        }
-
         return {
           id: p.id || `chance-${idx}`,
           x_start: xs,
@@ -177,12 +147,11 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
           x_end: xe,
           y_end: ye,
           type,
-          xa,
           score,
         };
       })
       .sort((a, b) => b.score - a.score)
-      .slice(0, Math.max(chancesCount, 20));
+      .slice(0, chancesCount);
 
     return scoredPasses.map((p, idx) => ({
       id: p.id,
@@ -192,7 +161,6 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
       y_end: p.y_end,
       type: p.type,
       isAssist: idx < assistsCount,
-      xa: idx < assistsCount ? Math.max(p.xa, 0.22) : p.xa,
       recipient: idx < assistsCount ? 'Goal' : 'Shot on Target',
     }));
   }, [passesData, chancesCount, assistsCount]);
@@ -200,44 +168,23 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
   // 3. Take-ons / Dribbles calculations
   const dribblesList = defendingData?.dribbles ?? [];
   const takeOnsList = useMemo<PlayerDribble[]>(() => {
-    if (dribblesList && dribblesList.length > 0) {
-      return dribblesList;
-    }
-    return [
-      { id: 1, match_id: 1, player_id: playerId, x: 75.0, y: 88.0, is_successful: true, created_at: '' },
-      { id: 2, match_id: 1, player_id: playerId, x: 82.0, y: 84.0, is_successful: true, created_at: '' },
-      { id: 3, match_id: 1, player_id: playerId, x: 68.0, y: 76.0, is_successful: true, created_at: '' },
-      { id: 4, match_id: 1, player_id: playerId, x: 88.0, y: 86.0, is_successful: true, created_at: '' },
-      { id: 5, match_id: 1, player_id: playerId, x: 62.0, y: 82.0, is_successful: true, created_at: '' },
-      { id: 6, match_id: 1, player_id: playerId, x: 79.0, y: 72.0, is_successful: true, created_at: '' },
-      { id: 7, match_id: 1, player_id: playerId, x: 84.0, y: 80.0, is_successful: true, created_at: '' },
-      { id: 8, match_id: 1, player_id: playerId, x: 71.0, y: 89.0, is_successful: true, created_at: '' },
-      { id: 9, match_id: 1, player_id: playerId, x: 66.0, y: 65.0, is_successful: true, created_at: '' },
-      { id: 10, match_id: 1, player_id: playerId, x: 77.0, y: 9.6, is_successful: false, created_at: '' },
-      { id: 11, match_id: 1, player_id: playerId, x: 54.8, y: 6.4, is_successful: false, created_at: '' },
-      { id: 12, match_id: 1, player_id: playerId, x: 54.3, y: 88.6, is_successful: false, created_at: '' },
-      { id: 13, match_id: 1, player_id: playerId, x: 83.6, y: 81.6, is_successful: false, created_at: '' },
-      { id: 14, match_id: 1, player_id: playerId, x: 70.0, y: 92.0, is_successful: false, created_at: '' },
-      { id: 15, match_id: 1, player_id: playerId, x: 64.0, y: 85.0, is_successful: false, created_at: '' },
-      { id: 16, match_id: 1, player_id: playerId, x: 80.0, y: 78.0, is_successful: false, created_at: '' },
-      { id: 17, match_id: 1, player_id: playerId, x: 76.0, y: 84.0, is_successful: false, created_at: '' },
-      { id: 18, match_id: 1, player_id: playerId, x: 58.0, y: 70.0, is_successful: false, created_at: '' },
-      { id: 19, match_id: 1, player_id: playerId, x: 85.0, y: 89.0, is_successful: false, created_at: '' },
-      { id: 20, match_id: 1, player_id: playerId, x: 73.0, y: 80.0, is_successful: false, created_at: '' },
-    ];
-  }, [dribblesList, playerId]);
+    return dribblesList.filter((d) => d.x != null && d.y != null);
+  }, [dribblesList]);
 
   const successfulCount =
     takeOnsList.length > 0
       ? takeOnsList.filter((d) => d.is_successful).length
-      : seasonStats?.successful_dribbles ?? 9;
-  const totalTakeOns = takeOnsList.length > 0 ? takeOnsList.length : 25;
-  const successPct =
+      : seasonStats?.successful_dribbles ?? 0;
+  const totalTakeOns = takeOnsList.length;
+  const rawDribbleSuccessRate = (
+    seasonStats as (PlayerSeasonStats & { successful_dribbles_percentage?: number | null }) | null | undefined
+  )?.successful_dribbles_percentage;
+  const successPct: number | null =
     totalTakeOns > 0
       ? Math.round((successfulCount / totalTakeOns) * 100)
-      : seasonStats?.successful_dribbles_pct
-        ? Math.round(seasonStats.successful_dribbles_pct)
-        : 36;
+      : typeof rawDribbleSuccessRate === 'number' && Number.isFinite(rawDribbleSuccessRate)
+        ? Math.round(rawDribbleSuccessRate)
+        : null;
 
   // 4 & 5. Pass Starts & Endings Grid Setup (5 cols x 6 rows)
   const numPassCols = 5;
@@ -258,21 +205,8 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
       });
     }
 
-    if (validPassesCount === 0) {
-      const fallbackGrid = [
-        [29, 9, 1, 4, 11],
-        [116, 35, 4, 7, 27],
-        [93, 49, 8, 11, 27],
-        [95, 47, 4, 9, 26],
-        [54, 40, 5, 11, 21],
-        [24, 6, 0, 0, 3],
-      ];
-      const fallbackCount = seasonStats?.accurate_passes ?? 626;
-      return { passStartsGrid: fallbackGrid, totalOpenPlayPasses: fallbackCount };
-    }
-
     return { passStartsGrid: grid, totalOpenPlayPasses: validPassesCount };
-  }, [passesData, seasonStats]);
+  }, [passesData]);
 
   const getPassZonalCellFill = useCallback(
     (pct: number) => {
@@ -306,37 +240,18 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
       });
     }
 
-    if (count === 0) {
-      const fallbackGrid = [
-        [15, 21, 38, 13, 9],
-        [60, 51, 25, 12, 22],
-        [52, 95, 19, 20, 21],
-        [35, 72, 21, 24, 5],
-        [19, 38, 23, 18, 5],
-        [13, 19, 3, 6, 0],
-      ];
-      const fallbackCount = seasonStats?.accurate_passes ?? 626;
-      return { passEndsGrid: fallbackGrid, totalPassEndsCount: fallbackCount };
-    }
-
     return { passEndsGrid: grid, totalPassEndsCount: count };
-  }, [passesData, seasonStats]);
+  }, [passesData]);
 
   // 6. Heatmap Points & Total Actions
   const totalActionsCount = useMemo(() => {
-    if (!heatmapData || heatmapData.length === 0) return 1350;
+    if (!heatmapData || heatmapData.length === 0) return 0;
     return heatmapData.reduce((acc, pt) => acc + (pt.count || 1), 0);
   }, [heatmapData]);
 
   const sampleHeatmapPoints = useMemo(() => {
     if (!heatmapData || heatmapData.length === 0) {
-      const fallback: HeatmapPoint[] = [];
-      for (let i = 0; i < 180; i++) {
-        const x = 25 + Math.random() * 65;
-        const y = 60 + Math.random() * 38;
-        fallback.push({ x, y, count: Math.floor(Math.random() * 3) + 1 });
-      }
-      return fallback;
+      return [] as HeatmapPoint[];
     }
     if (heatmapData.length <= 240) return heatmapData;
     const step = Math.ceil(heatmapData.length / 240);

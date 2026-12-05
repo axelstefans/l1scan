@@ -47,7 +47,9 @@ export const ROLE_RADAR_KEYS: Record<string, string[]> = {
 export const AVAILABLE_METRICS = [
   { key: 'goals', label: 'Goals', category: 'Attacking' },
   { key: 'expected_goals', label: 'Expected Goals (xG)', category: 'Attacking' },
+  { key: 'total_shots', label: 'Total Shots', category: 'Attacking' },
   { key: 'shots_on_target', label: 'Shots On Target', category: 'Attacking' },
+  { key: 'goal_conversion_percentage', label: 'Goal Conversion %', category: 'Attacking' },
   { key: 'big_chances_missed', label: 'Big Chances Missed', category: 'Attacking' },
   { key: 'key_passes', label: 'Key Passes', category: 'Passing' },
   { key: 'big_chances_created', label: 'Big Chances Created', category: 'Passing' },
@@ -69,15 +71,15 @@ export const AVAILABLE_METRICS = [
 
 export const ROLE_METRIC_PRESETS: Record<string, RoleMetricPreset> = {
   'Striker': {
-    xAxis: 'expected_goals',
-    yAxis: 'goals',
+    xAxis: 'total_shots',
+    yAxis: 'goal_conversion_percentage',
     beeswarm1: 'shots_on_target',
     beeswarm2: 'big_chances_missed',
     beeswarm3: 'aerial_duels_won',
   },
   'Attacking Mid': {
-    xAxis: 'key_passes',
-    yAxis: 'assists',
+    xAxis: 'accurate_passes_percentage',
+    yAxis: 'key_passes',
     beeswarm1: 'accurate_final_third_passes',
     beeswarm2: 'expected_goals',
     beeswarm3: 'successful_dribbles',
@@ -98,7 +100,7 @@ export const ROLE_METRIC_PRESETS: Record<string, RoleMetricPreset> = {
   },
   'Defensive Mid': {
     xAxis: 'tackles',
-    yAxis: 'interceptions',
+    yAxis: 'accurate_passes_percentage',
     beeswarm1: 'ground_duels_won_percentage',
     beeswarm2: 'accurate_passes_percentage',
     beeswarm3: 'aerial_duels_won',
@@ -112,7 +114,7 @@ export const ROLE_METRIC_PRESETS: Record<string, RoleMetricPreset> = {
   },
   'Centre Back': {
     xAxis: 'clearances',
-    yAxis: 'interceptions',
+    yAxis: 'xt_pass_pos_p90',
     beeswarm1: 'aerial_duels_won',
     beeswarm2: 'tackles',
     beeswarm3: 'accurate_passes_percentage',

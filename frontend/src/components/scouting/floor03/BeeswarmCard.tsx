@@ -429,7 +429,7 @@ export const BeeswarmCard: React.FC<BeeswarmCardProps> = ({
               {(() => {
                 const rawPos =
                   hoveredPoint.position === 'D'
-                    ? 'Full Back'
+                    ? hoveredPoint.position_group || 'Defender'
                     : hoveredPoint.position ||
                       hoveredPoint.position_group ||
                       t?.floor3?.playerFallback ||
@@ -454,9 +454,9 @@ export const BeeswarmCard: React.FC<BeeswarmCardProps> = ({
             <div className="text-[11px] font-medium text-zinc-300 flex justify-between gap-3">
               <span>{hoveredPoint.metricLabel}:</span>
               <span className="font-mono font-bold text-white">
-                {hoveredPoint.val !== null && hoveredPoint.val !== undefined && !Number.isNaN(hoveredPoint.val)
+                {hoveredPoint.val !== null && hoveredPoint.val !== undefined && Number.isFinite(hoveredPoint.val)
                   ? hoveredPoint.val.toFixed(hoveredPoint.metricLabel.includes('xT') ? 3 : 1)
-                  : 'N/A'}
+                  : '—'}
               </span>
             </div>
           </div>

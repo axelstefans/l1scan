@@ -29,7 +29,7 @@ export const GK_RADAR_METRICS: RadarMetricDef[] = [
     hoverColor: '#F87171',
     isPercentage: true,
     decimals: 1,
-    rankingStatKey: null,
+    rankingStatKey: 'save_pct',
   },
   {
     key: 'goals_conceded_p90',
@@ -42,7 +42,7 @@ export const GK_RADAR_METRICS: RadarMetricDef[] = [
     isAlreadyPer90: true,
     decimals: 2,
     isInverted: true,
-    rankingStatKey: null,
+    rankingStatKey: 'goals_conceded_p90',
   },
   {
     key: 'clean_sheets_rate',
@@ -54,7 +54,7 @@ export const GK_RADAR_METRICS: RadarMetricDef[] = [
     hoverColor: '#FB7185',
     isPercentage: true,
     decimals: 1,
-    rankingStatKey: 'clean_sheets',
+    rankingStatKey: 'clean_sheets_rate',
   },
 
   // Sweeping & Aerial / Área y Juego Aéreo (Emerald / Teal palette)
@@ -67,7 +67,7 @@ export const GK_RADAR_METRICS: RadarMetricDef[] = [
     color: '#059669',
     hoverColor: '#10B981',
     decimals: 2,
-    rankingStatKey: null,
+    rankingStatKey: 'high_claims',
   },
   {
     key: 'successful_runs_out',
@@ -78,7 +78,7 @@ export const GK_RADAR_METRICS: RadarMetricDef[] = [
     color: '#10B981',
     hoverColor: '#34D399',
     decimals: 2,
-    rankingStatKey: null,
+    rankingStatKey: 'successful_runs_out',
   },
   {
     key: 'punches',
@@ -89,7 +89,7 @@ export const GK_RADAR_METRICS: RadarMetricDef[] = [
     color: '#0F766E',
     hoverColor: '#0D9488',
     decimals: 2,
-    rankingStatKey: null,
+    rankingStatKey: 'punches',
   },
 
   // Distribution / Juego con los Pies (Deep Sky Blue palette)
@@ -268,8 +268,8 @@ export function formatRadarMetricValue(
   options?: { signed?: boolean; fallbackZeroForOutfield?: boolean }
 ): string {
   const numVal = computeMetricNumericValue(metric, seasonStats);
-  if (numVal === null) {
-    return 'N/A';
+  if (numVal === null || !Number.isFinite(numVal)) {
+    return '—';
   }
 
   const signPrefix = options?.signed && !metric.isInverted && numVal > 0 ? '+' : '';

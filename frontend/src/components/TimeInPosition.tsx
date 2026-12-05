@@ -39,26 +39,33 @@ const VERTICAL_POSITION_COORDS: Record<string, { x: number; y: number }> = {
   LWB: { x: 36, y: 168 },
   RWB: { x: 164, y: 168 },
   LDM: { x: 68, y: 205 },
+  LCDM: { x: 68, y: 205 },
   CDM: { x: 100, y: 205 },
   RDM: { x: 132, y: 205 },
+  RCDM: { x: 132, y: 205 },
   DM: { x: 100, y: 205 },
 
   // Central Midfielders & Wide Midfielders
   LM: { x: 36, y: 115 },
+  LWM: { x: 36, y: 90 },
   LCM: { x: 68, y: 155 },
   CM: { x: 100, y: 155 },
   M: { x: 100, y: 155 },
   RCM: { x: 132, y: 155 },
   RM: { x: 164, y: 115 },
+  RWM: { x: 164, y: 90 },
 
   // Attacking Midfielders
   LAM: { x: 68, y: 105 },
+  LCAM: { x: 68, y: 105 },
   CAM: { x: 100, y: 105 },
   RAM: { x: 132, y: 105 },
+  RCAM: { x: 132, y: 105 },
   AM: { x: 100, y: 105 },
 
-  // Forwards & Wingers (attacking at top: Y = 50 - 60)
+  // Forwards & Wingers (attacking at top: Y = 50 - 78)
   LW: { x: 36, y: 60 },
+  SS: { x: 100, y: 78 },
   LS: { x: 68, y: 55 },
   CF: { x: 100, y: 50 },
   ST: { x: 100, y: 50 },

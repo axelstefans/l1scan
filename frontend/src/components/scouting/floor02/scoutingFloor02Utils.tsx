@@ -8,7 +8,6 @@ export interface ChanceEvent {
   y_end: number;
   type: 'Open Play' | 'Cross' | 'Set Play';
   isAssist?: boolean;
-  xa: number;
   recipient?: string;
 }
 

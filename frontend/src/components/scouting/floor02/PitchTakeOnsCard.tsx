@@ -8,7 +8,7 @@ export interface PitchTakeOnsCardProps {
   takeOnsList: PlayerDribble[];
   successfulCount: number;
   totalTakeOns: number;
-  successPct: number;
+  successPct: number | null;
   t: ScoutingTranslations;
 }
 
@@ -29,7 +29,9 @@ export const PitchTakeOnsCard: React.FC<PitchTakeOnsCardProps> = ({
           {playerName} — {t.floor2.takeOnsTitle}
         </div>
         <p className="text-[10.5px] font-medium text-slate-500 font-sans mt-0.5">
-          {t.floor2.takeOnsSubtitle(successfulCount, totalTakeOns, successPct)}
+          {successPct !== null
+            ? t.floor2.takeOnsSubtitle(successfulCount, totalTakeOns, successPct)
+            : t.floor2.takeOnsSubtitle(successfulCount, totalTakeOns, 0).replace(/0%$/, '—')}
         </p>
         <div className="flex items-center justify-center gap-4 mt-1 text-[10px] text-slate-600 font-medium">
           <span>
@@ -63,10 +65,11 @@ export const PitchTakeOnsCard: React.FC<PitchTakeOnsCardProps> = ({
 
           {/* Take-on Vectors */}
           {[...takeOnsList]
+            .filter((d) => d.x != null && d.y != null && Number.isFinite(d.x) && Number.isFinite(d.y))
             .sort((a, b) => (a.is_successful === b.is_successful ? 0 : a.is_successful ? 1 : -1))
             .map((d, idx) => {
-              const rawX = d.x ?? 50;
-              const rawY = d.y ?? 50;
+              const rawX = d.x as number;
+              const rawY = d.y as number;
 
               const rawXStart = (1.0 - rawY / 100) * 68;
               const rawYStart = (1.0 - rawX / 100) * 105;

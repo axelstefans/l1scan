@@ -11,6 +11,32 @@ export interface PitchShotsCardProps {
   t: ScoutingTranslations;
 }
 
+const computeUniformShotRadius = (xgVal: number | null | undefined): number => {
+  const xg =
+    typeof xgVal === 'number' && Number.isFinite(xgVal)
+      ? Math.max(0, Math.min(1, xgVal))
+      : 0;
+  return 0.8 + Math.sqrt(xg) * 2.2;
+};
+
+const projectShotToHalfPitch = (shot: PlayerShot): { xSvg: number; ySvg: number } | null => {
+  const rawY = (shot as any).coord_y ?? shot.y;
+  const rawX = (shot as any).coord_x ?? shot.x;
+  if (
+    typeof rawX !== 'number' ||
+    !Number.isFinite(rawX) ||
+    typeof rawY !== 'number' ||
+    !Number.isFinite(rawY)
+  ) {
+    return null;
+  }
+  return {
+    xSvg: Math.max(2.0, Math.min(66.0, (rawY / 100) * 68)),
+    // Perpendicular depth from goal line (coord_x on 0..100 scale mapped to 105m pitch length)
+    ySvg: Math.min(Math.max((rawX / 100) * 105, 1.2), 51.0),
+  };
+};
+
 export const PitchShotsCard: React.FC<PitchShotsCardProps> = ({
   playerName,
   shots,
@@ -54,19 +80,15 @@ export const PitchShotsCard: React.FC<PitchShotsCardProps> = ({
               return aIsGoal ? 1 : -1;
             })
             .map((shot, idx) => {
-              const rawY = (shot as any).coord_y ?? shot.y ?? 50;
-              const rawX = (shot as any).coord_x ?? shot.x ?? 0;
-              const xSvg = Math.max(2.0, Math.min(66.0, (rawY / 100) * 68));
-              const ySvg = shot.distance_m
-                ? Math.min(Math.max(shot.distance_m, 2), 50)
-                : Math.min(Math.max((rawX / 50) * 52.5, 2), 50);
+              const projected = projectShotToHalfPitch(shot);
+              if (!projected) return null;
+              const { xSvg, ySvg } = projected;
 
-              const xg = shot.calculated_xg || 0.02;
+              const r = computeUniformShotRadius(shot.calculated_xg);
               const isGoal = (shot.shot_type || '').toLowerCase() === 'goal';
               const isHovered = (hoveredShot && hoveredShot.shot_id === shot.shot_id) || hoveredShot === shot;
 
               if (isGoal) {
-                const r = Math.min(1.4 + xg * 4, 3.2);
                 return (
                   <circle
                     key={`shot-${shot.shot_id || idx}`}
@@ -84,7 +106,6 @@ export const PitchShotsCard: React.FC<PitchShotsCardProps> = ({
                 );
               }
 
-              const r = Math.min(1.1 + xg * 3, 2.2);
               return (
                 <circle
                   key={`shot-${shot.shot_id || idx}`}
@@ -105,12 +126,9 @@ export const PitchShotsCard: React.FC<PitchShotsCardProps> = ({
 
         {/* Hover Tooltip */}
         {hoveredShot && (() => {
-          const rawY = (hoveredShot as any).coord_y ?? hoveredShot.y ?? 50;
-          const rawX = (hoveredShot as any).coord_x ?? hoveredShot.x ?? 0;
-          const hx = Math.max(2.0, Math.min(66.0, (rawY / 100) * 68));
-          const hy = hoveredShot.distance_m
-            ? Math.min(Math.max(hoveredShot.distance_m, 2), 50)
-            : Math.min(Math.max((rawX / 50) * 52.5, 2), 50);
+          const projected = projectShotToHalfPitch(hoveredShot);
+          if (!projected) return null;
+          const { xSvg: hx, ySvg: hy } = projected;
 
           const leftPct = Math.min(Math.max((hx / 68) * 100, 18), 82);
           const topPct =
@@ -118,8 +136,14 @@ export const PitchShotsCard: React.FC<PitchShotsCardProps> = ({
 
           const isGoal = hoveredShot.shot_type?.toLowerCase() === 'goal';
           const outcomeText = isGoal ? t.floor2.goal : t.floor2.noGoal;
-          const xgVal = (hoveredShot.calculated_xg || 0).toFixed(2);
-          const distVal = hoveredShot.distance_m ? `${hoveredShot.distance_m.toFixed(1)}m` : 'N/A';
+          const xgVal =
+            typeof hoveredShot.calculated_xg === 'number' && Number.isFinite(hoveredShot.calculated_xg)
+              ? hoveredShot.calculated_xg.toFixed(2)
+              : '—';
+          const distVal =
+            typeof hoveredShot.distance_m === 'number' && Number.isFinite(hoveredShot.distance_m)
+              ? `${hoveredShot.distance_m.toFixed(1)}m`
+              : '—';
           const bodyPart = hoveredShot.body_part ? hoveredShot.body_part.replace(/_/g, ' ') : null;
 
           return (

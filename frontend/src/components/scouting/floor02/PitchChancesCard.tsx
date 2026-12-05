@@ -207,8 +207,6 @@ export const PitchChancesCard: React.FC<PitchChancesCardProps> = ({
                   hoveredChance.recipient ||
                   'Pass'}
               </span>
-              <span className="text-slate-500">·</span>
-              <span className="font-mono text-slate-300">xA: {(hoveredChance.xa || 0.05).toFixed(2)}</span>
             </div>
           );
         })()}

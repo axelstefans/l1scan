@@ -19,13 +19,12 @@ import {
   ALTITUDE_CLUBS,
   PHOTO_PEERS_COUNT,
 } from '../scoutingConstants';
-import { METRIC_PCT_KEY_OVERRIDES } from '../gkRadarMetrics';
 import {
   GK_FLOOR03_MIN_MINUTES,
   GK_VOLUME_STAT_KEYS,
-  findFloor03MetricOption,
-  isGkFloor03Active,
   isInvertedFloor03Metric,
+  resolveFloor03CohortScope,
+  resolveFloor03MetricLabel,
 } from '../gk/gkFloor03Config';
 import {
   calculateAge,
@@ -49,6 +48,12 @@ export interface DefendingGridResult {
   aerialCount: number;
 }
 
+const toFiniteNumber = (val: unknown): number | null => {
+  if (val === null || val === undefined || val === '') return null;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : null;
+};
+
 export function computeDefendingGrid(
   defendingData?: PlayerDefendingStats | null,
   seasonStats?: PlayerSeasonStats | null
@@ -58,12 +63,10 @@ export function computeDefendingGrid(
 
   const numDefCols = 5;
   const numDefRows = 6;
-  const grid = Array.from({ length: numDefRows }, () => Array(numDefCols).fill(0));
-  let validCount = 0;
+  const rawGrid = Array.from({ length: numDefRows }, () => Array(numDefCols).fill(0));
 
   defensiveActionsList.forEach((action) => {
     if (action.x != null && action.y != null) {
-      validCount++;
       // Invert lateral coordinate: raw_y = 100 is left flank -> column 0
       const col = Math.min(
         numDefCols - 1,
@@ -74,10 +77,15 @@ export function computeDefendingGrid(
         numDefRows - 1,
         Math.max(0, Math.floor(((100 - action.x) / 100) * numDefRows))
       );
-      grid[row][col]++;
+      rawGrid[row][col]++;
     }
   });
-  void validCount;
+
+  const minutes = seasonStats?.minutes_played ?? 0;
+  const grid =
+    minutes > 0
+      ? rawGrid.map((row) => row.map((count) => (count > 0 ? (count / minutes) * 90 : 0)))
+      : Array.from({ length: numDefRows }, () => Array(numDefCols).fill(0));
 
   const totalDefendingActions = defensiveActionsList.length;
   const tacklesCount = defensiveActionsList.filter((a) => a.action_type === 'tackle').length;
@@ -93,15 +101,14 @@ export function computeDefendingGrid(
   };
 }
 
-export function getDefendingCellFillColor(count: number, clubThemeColor: string): string {
-  if (count <= 0) return 'transparent';
+export function getDefendingCellFillColor(per90: number, clubThemeColor: string): string {
+  if (per90 <= 0) return 'transparent';
   const { r, g, b } = hexToRgb(clubThemeColor);
-  let alpha = 0.16;
-  if (count > 30) alpha = 0.95;
-  else if (count > 20) alpha = 0.75;
-  else if (count > 10) alpha = 0.5;
-  else if (count > 4) alpha = 0.32;
-  else alpha = 0.18;
+  let alpha = 0.18;
+  if (per90 >= 1.2) alpha = 0.95;
+  else if (per90 >= 0.8) alpha = 0.75;
+  else if (per90 >= 0.45) alpha = 0.5;
+  else if (per90 >= 0.2) alpha = 0.32;
 
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
@@ -133,6 +140,7 @@ export interface BuildScatterPlotDataParams extends Floor03CohortFilterContext {
 
 export interface ScatterPlotProcessedResult {
   rawScatterPoints: Omit<ScatterPoint, 'svgX' | 'svgY'>[];
+  cohortCount: number;
   points: ScatterPoint[];
   peerPoints: ScatterPoint[];
   targetPoint: ScatterPoint | null;
@@ -181,11 +189,15 @@ export function buildScatterPlotData(
     t,
   } = params;
 
-  const metricXDef = findFloor03MetricOption(scatterMetricX);
-  const metricYDef = findFloor03MetricOption(scatterMetricY);
-  const metricXLabel = t.metrics[scatterMetricX]?.long || metricXDef?.label || scatterMetricX;
-  const metricYLabel = t.metrics[scatterMetricY]?.long || metricYDef?.label || scatterMetricY;
-  const isGkMode = isGkFloor03Active(playerPositionGroup === 'Goalkeeper', selectedPositionGroup);
+  const metricXLabel = resolveFloor03MetricLabel(scatterMetricX, t);
+  const metricYLabel = resolveFloor03MetricLabel(scatterMetricY, t);
+  const cohortScope = resolveFloor03CohortScope({
+    isGoalkeeper: playerPositionGroup === 'Goalkeeper',
+    playerPositionGroup,
+    targetRoleGroup,
+    selectedPositionGroup,
+  });
+  const isGkMode = cohortScope.mode === 'gk';
   const minMinutesThreshold = params.minMinutesThreshold ?? (isGkMode ? GK_FLOOR03_MIN_MINUTES : 300);
   const invertedX = isInvertedFloor03Metric(scatterMetricX);
   const invertedY = isInvertedFloor03Metric(scatterMetricY);
@@ -193,22 +205,21 @@ export function buildScatterPlotData(
   const yMap = new Map<number, { val: number; entry: PlayerRankingEntry }>();
   if (yRankings) {
     yRankings.forEach((item) => {
-      if (item.value === null || item.value === undefined) return;
-      const num = Number(item.value);
-      if (!isNaN(num)) {
+      const num = toFiniteNumber(item.value);
+      if (num !== null) {
         yMap.set(item.player_id, { val: num, entry: item });
       }
     });
   }
 
-  const rawScatterPoints: Omit<ScatterPoint, 'svgX' | 'svgY'>[] = [];
+  const cohortScatterPoints: Omit<ScatterPoint, 'svgX' | 'svgY'>[] = [];
+  let injectedTargetScatter: Omit<ScatterPoint, 'svgX' | 'svgY'> | null = null;
 
   if (xRankings && yRankings) {
     xRankings.forEach((itemX) => {
-      if (itemX.value === null || itemX.value === undefined) return;
-      const xVal = Number(itemX.value);
+      const xVal = toFiniteNumber(itemX.value);
       const yObj = yMap.get(itemX.player_id);
-      if (isNaN(xVal) || !yObj) return;
+      if (xVal === null || !yObj) return;
 
       const yVal = yObj.val;
       const minutes = itemX.minutes_played ?? yObj.entry.minutes_played ?? 0;
@@ -217,20 +228,12 @@ export function buildScatterPlotData(
       const posGroup = itemX.position_group || yObj.entry.position_group;
       const itemRole = itemX.role_group ?? yObj.entry.role_group ?? null;
 
-      if (isGkMode) {
-        if (posGroup && posGroup !== 'Goalkeeper') {
-          return;
-        }
-      } else if (targetRoleGroup) {
-        if (itemRole !== targetRoleGroup) {
-          return;
-        }
-      } else {
-        const activePosGroup =
-          selectedPositionGroup && selectedPositionGroup !== 'All Positions'
-            ? selectedPositionGroup
-            : playerPositionGroup;
-        if (activePosGroup && posGroup && posGroup !== activePosGroup) {
+      if (cohortScope.mode === 'gk') {
+        if (posGroup && posGroup !== 'Goalkeeper') return;
+      } else if (cohortScope.mode === 'role') {
+        if (itemRole !== cohortScope.rankingRoleGroupParam) return;
+      } else if (cohortScope.mode === 'position_group') {
+        if (cohortScope.rankingPosGroupParam && posGroup && posGroup !== cohortScope.rankingPosGroupParam) {
           return;
         }
       }
@@ -259,7 +262,7 @@ export function buildScatterPlotData(
         }
       }
 
-      rawScatterPoints.push({
+      cohortScatterPoints.push({
         player_id: itemX.player_id,
         name: itemX.name,
         team_name: itemX.team_name,
@@ -273,37 +276,38 @@ export function buildScatterPlotData(
       });
     });
 
-    const targetInList = rawScatterPoints.some((p) => p.player_id === playerId);
+    const targetInList = cohortScatterPoints.some((p) => p.player_id === playerId);
     if (!targetInList && profile && seasonStats && profile.player_id === playerId && seasonStats.player_id === playerId) {
-      const rawValX = (seasonStats as any)[scatterMetricX];
-      const rawValY = (seasonStats as any)[scatterMetricY];
+      let rawX = toFiniteNumber((seasonStats as any)[scatterMetricX]);
+      let rawY = toFiniteNumber((seasonStats as any)[scatterMetricY]);
       const min = seasonStats.minutes_played || 0;
-      if (min > 0 && rawValX !== null && rawValX !== undefined && rawValY !== null && rawValY !== undefined) {
-        let rawX = Number(rawValX);
-        let rawY = Number(rawValY);
-        if (!isNaN(rawX) && !isNaN(rawY)) {
-          if (VOLUME_STAT_KEYS.has(scatterMetricX) || GK_VOLUME_STAT_KEYS.has(scatterMetricX)) {
-            rawX = Number(((rawX / min) * 90).toFixed(2));
-          }
-          if (VOLUME_STAT_KEYS.has(scatterMetricY) || GK_VOLUME_STAT_KEYS.has(scatterMetricY)) {
-            rawY = Number(((rawY / min) * 90).toFixed(2));
-          }
-          rawScatterPoints.push({
-            player_id: playerId,
-            name: profile.name,
-            team_name: profile.team?.name || '-',
-            position: profile.position,
-            position_group: profile.position_group,
-            minutes_played: min,
-            x: rawX,
-            y: rawY,
-            isTarget: true,
-            age: calculateAge(profile.date_of_birth),
-          });
+      if (min > 0 && rawX !== null && rawY !== null) {
+        if (VOLUME_STAT_KEYS.has(scatterMetricX) || GK_VOLUME_STAT_KEYS.has(scatterMetricX)) {
+          rawX = Number(((rawX / min) * 90).toFixed(2));
         }
+        if (VOLUME_STAT_KEYS.has(scatterMetricY) || GK_VOLUME_STAT_KEYS.has(scatterMetricY)) {
+          rawY = Number(((rawY / min) * 90).toFixed(2));
+        }
+        injectedTargetScatter = {
+          player_id: playerId,
+          name: profile.name,
+          team_name: profile.team?.name || '-',
+          position: profile.position,
+          position_group: profile.position_group,
+          minutes_played: min,
+          x: rawX,
+          y: rawY,
+          isTarget: true,
+          age: calculateAge(profile.date_of_birth),
+        };
       }
     }
   }
+
+  const rawScatterPoints = injectedTargetScatter
+    ? [...cohortScatterPoints, injectedTargetScatter]
+    : cohortScatterPoints;
+  const statsSourcePoints = cohortScatterPoints.length > 0 ? cohortScatterPoints : rawScatterPoints;
 
   let points: ScatterPoint[] = [];
   let peerPoints: ScatterPoint[] = [];
@@ -318,9 +322,9 @@ export function buildScatterPlotData(
   let medSvgX = 190;
   let medSvgY = 125;
 
-  if (rawScatterPoints.length > 0) {
-    const xVals = rawScatterPoints.map((p) => p.x).sort((a, b) => a - b);
-    const yVals = rawScatterPoints.map((p) => p.y).sort((a, b) => a - b);
+  if (statsSourcePoints.length > 0) {
+    const xVals = statsSourcePoints.map((p) => p.x).sort((a, b) => a - b);
+    const yVals = statsSourcePoints.map((p) => p.y).sort((a, b) => a - b);
 
     const getMedian = (sorted: number[]) => {
       const mid = Math.floor(sorted.length / 2);
@@ -426,6 +430,7 @@ export function buildScatterPlotData(
 
   return {
     rawScatterPoints,
+    cohortCount: cohortScatterPoints.length,
     points,
     peerPoints,
     targetPoint,
@@ -475,19 +480,15 @@ export function computeBeeswarmStrip(
 
   const isCalibrated = opts?.calibrated ?? false;
   const isInverted = isInvertedFloor03Metric(metricKey);
-  const isGkMode = isGkFloor03Active(playerPositionGroup === 'Goalkeeper', selectedPositionGroup);
+  const cohortScope = resolveFloor03CohortScope({
+    isGoalkeeper: playerPositionGroup === 'Goalkeeper',
+    playerPositionGroup,
+    targetRoleGroup,
+    selectedPositionGroup,
+  });
+  const isGkMode = cohortScope.mode === 'gk';
   const minMinutesThreshold = ctx.minMinutesThreshold ?? (isGkMode ? GK_FLOOR03_MIN_MINUTES : 300);
-  const metricLabels: Record<string, string> = {
-    key_passes: 'Key Passes',
-    accurate_final_third_passes: 'Final 3rd Passes',
-    successful_dribbles: 'Completed Dribbles',
-  };
-  const metricDef = findFloor03MetricOption(metricKey);
-  const label =
-    t.metrics[metricKey]?.long ||
-    metricLabels[metricKey] ||
-    metricDef?.label ||
-    metricKey.replace(/_/g, ' ');
+  const label = resolveFloor03MetricLabel(metricKey, t);
 
   if (!rankings || rankings.length === 0) {
     return {
@@ -499,7 +500,7 @@ export function computeBeeswarmStrip(
       p25Val: 25,
       p75Val: 75,
       targetVal: null,
-      percentile: 50,
+      percentile: null,
       points: [],
       targetPoint: null,
       calibrated: isCalibrated,
@@ -507,7 +508,7 @@ export function computeBeeswarmStrip(
     };
   }
 
-  const rawPoints: {
+  type RawBeeswarmEntry = {
     player_id: number;
     name: string;
     team_name: string;
@@ -517,12 +518,14 @@ export function computeBeeswarmStrip(
     age?: number | null;
     val: number;
     isTarget: boolean;
-  }[] = [];
+  };
+
+  const cohortPoints: RawBeeswarmEntry[] = [];
+  let injectedTargetPoint: RawBeeswarmEntry | null = null;
 
   rankings.forEach((item) => {
-    if (item.value === null || item.value === undefined) return;
-    const val = Number(item.value);
-    if (isNaN(val)) return;
+    const val = toFiniteNumber(item.value);
+    if (val === null) return;
     const minutes = item.minutes_played ?? 0;
     if (minutes < minMinutesThreshold) return;
 
@@ -533,20 +536,12 @@ export function computeBeeswarmStrip(
         ? calculateAge(profile.date_of_birth)
         : resolvePlayerAge(item) ?? resolvePlayerAge(simMatch);
 
-    if (isGkMode) {
-      if (item.position_group && item.position_group !== 'Goalkeeper') {
-        return;
-      }
-    } else if (targetRoleGroup) {
-      if ((item.role_group ?? null) !== targetRoleGroup) {
-        return;
-      }
-    } else {
-      const activePosGroup =
-        selectedPositionGroup && selectedPositionGroup !== 'All Positions'
-          ? selectedPositionGroup
-          : playerPositionGroup;
-      if (activePosGroup && item.position_group && item.position_group !== activePosGroup) {
+    if (cohortScope.mode === 'gk') {
+      if (item.position_group && item.position_group !== 'Goalkeeper') return;
+    } else if (cohortScope.mode === 'role') {
+      if ((item.role_group ?? null) !== cohortScope.rankingRoleGroupParam) return;
+    } else if (cohortScope.mode === 'position_group') {
+      if (cohortScope.rankingPosGroupParam && item.position_group && item.position_group !== cohortScope.rankingPosGroupParam) {
         return;
       }
     }
@@ -569,7 +564,7 @@ export function computeBeeswarmStrip(
       }
     }
 
-    rawPoints.push({
+    cohortPoints.push({
       player_id: item.player_id,
       name: item.name,
       team_name: item.team_name,
@@ -582,35 +577,34 @@ export function computeBeeswarmStrip(
     });
   });
 
-  const targetInList = rawPoints.some((p) => p.player_id === playerId);
+  const targetInList = cohortPoints.some((p) => p.player_id === playerId);
   let targetVal: number | null = targetInList
-    ? rawPoints.find((p) => p.player_id === playerId)!.val
+    ? cohortPoints.find((p) => p.player_id === playerId)!.val
     : null;
 
   if (!targetInList && profile && seasonStats && profile.player_id === playerId && seasonStats.player_id === playerId) {
-    const rawFieldVal = (seasonStats as any)[metricKey];
+    let rawTarget = toFiniteNumber((seasonStats as any)[metricKey]);
     const min = seasonStats.minutes_played || 0;
-    if (min > 0 && rawFieldVal !== null && rawFieldVal !== undefined) {
-      let rawTarget = Number(rawFieldVal);
-      if (!isNaN(rawTarget)) {
-        if (VOLUME_STAT_KEYS.has(metricKey) || GK_VOLUME_STAT_KEYS.has(metricKey)) {
-          rawTarget = Number(((rawTarget / min) * 90).toFixed(2));
-        }
-        targetVal = rawTarget;
-        rawPoints.push({
-          player_id: playerId,
-          name: profile.name,
-          team_name: profile.team?.name || '-',
-          position: profile.position || profile.position_group,
-          position_group: profile.position_group,
-          minutes_played: min,
-          age: calculateAge(profile.date_of_birth),
-          val: rawTarget,
-          isTarget: true,
-        });
+    if (min > 0 && rawTarget !== null) {
+      if (VOLUME_STAT_KEYS.has(metricKey) || GK_VOLUME_STAT_KEYS.has(metricKey)) {
+        rawTarget = Number(((rawTarget / min) * 90).toFixed(2));
       }
+      targetVal = rawTarget;
+      injectedTargetPoint = {
+        player_id: playerId,
+        name: profile.name,
+        team_name: profile.team?.name || '-',
+        position: profile.position || profile.position_group,
+        position_group: profile.position_group,
+        minutes_played: min,
+        age: calculateAge(profile.date_of_birth),
+        val: rawTarget,
+        isTarget: true,
+      };
     }
   }
+
+  const rawPoints = injectedTargetPoint ? [...cohortPoints, injectedTargetPoint] : cohortPoints;
 
   if (rawPoints.length === 0) {
     return {
@@ -622,14 +616,16 @@ export function computeBeeswarmStrip(
       p25Val: 25,
       p75Val: 75,
       targetVal,
-      percentile: 50,
+      percentile: null,
       points: [],
       targetPoint: null,
       calibrated: isCalibrated,
+      inverted: isInverted,
     };
   }
 
-  const sortedVals = rawPoints.map((p) => p.val).sort((a, b) => a - b);
+  const statsSource = cohortPoints.length > 0 ? cohortPoints : rawPoints;
+  const sortedVals = statsSource.map((p) => p.val).sort((a, b) => a - b);
   let minVal = sortedVals[0];
   let maxVal = sortedVals[sortedVals.length - 1];
 
@@ -652,23 +648,17 @@ export function computeBeeswarmStrip(
   const medianVal = getPctVal(0.5);
   const p75Val = getPctVal(0.75);
 
-  const getPercentile = (val: number) => {
-    if (sortedVals.length === 0) return 50;
+  const getPercentile = (val: number): number | null => {
+    if (sortedVals.length === 0) return null;
     const betterCount = isInverted
       ? sortedVals.filter((v) => v >= val).length
       : sortedVals.filter((v) => v <= val).length;
     return Math.max(1, Math.min(99, Math.round((betterCount / sortedVals.length) * 100)));
   };
 
-  let percentile = 50;
-  if (targetVal !== null && sortedVals.length > 0) {
-    percentile = getPercentile(targetVal);
-  }
-  const pctKey = METRIC_PCT_KEY_OVERRIDES[metricKey] ?? `${metricKey}_pct`;
-  const pctFromSeason = seasonStats ? Number((seasonStats as any)[pctKey]) : null;
-  if (!isNaN(Number(pctFromSeason)) && pctFromSeason !== null && pctFromSeason > 0) {
-    percentile = Math.round(Number(pctFromSeason));
-  }
+  // Compute percentile strictly against the active filtered cohort (never overwrite with global seasonStats pct)
+  const percentile: number | null =
+    targetVal !== null && sortedVals.length > 0 ? getPercentile(targetVal) : null;
 
   const SWARM_LEFT = 18;
   const SWARM_WIDTH = 284;

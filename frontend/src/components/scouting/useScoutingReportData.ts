@@ -44,6 +44,7 @@ import {
 import {
   isGkFloor03Active,
   resolveAvailableFloor03Metrics,
+  resolveFloor03CohortScope,
   resolveFloor03Preset,
 } from './gk/gkFloor03Config';
 import {
@@ -317,9 +318,21 @@ export function useScoutingReportData() {
   const scatterMetricX = xAxisMetric;
   const scatterMetricY = yAxisMetric;
   const rankingMinMinutesParam = tournamentMinMinutes;
-  const rankingPosGroupParam = isGkFloor03 ? 'Goalkeeper' : (targetRoleGroup ? undefined : (playerPositionGroup ?? undefined));
-  const rankingRoleGroupParam = isGkFloor03 ? undefined : (targetRoleGroup ?? undefined);
-  const cohortQueriesEnabled = !isPlayerLoading && Boolean(isGkFloor03 || targetRoleGroup || playerPositionGroup);
+  const floor03Scope = useMemo(
+    () =>
+      resolveFloor03CohortScope({
+        isGoalkeeper,
+        playerPositionGroup,
+        targetRoleGroup,
+        selectedPositionGroup,
+      }),
+    [isGoalkeeper, playerPositionGroup, targetRoleGroup, selectedPositionGroup]
+  );
+  const rankingPosGroupParam = floor03Scope.rankingPosGroupParam;
+  const rankingRoleGroupParam = floor03Scope.rankingRoleGroupParam;
+  const cohortQueriesEnabled =
+    !isPlayerLoading &&
+    (floor03Scope.mode === 'all' || Boolean(rankingPosGroupParam || rankingRoleGroupParam));
 
   const { data: xRankings } = useQuery<PlayerRankingEntry[]>({
     queryKey: ['scatter-rankings-x', scatterMetricX, rankingRoleGroupParam, rankingPosGroupParam, rankingMinMinutesParam, tournament],
@@ -549,14 +562,14 @@ export function useScoutingReportData() {
 
   const cohortCount = useMemo(() => {
     if (isPlayerLoading) return null;
-    if (scatterResult.rawScatterPoints && scatterResult.rawScatterPoints.length > 0) {
-      return scatterResult.rawScatterPoints.length;
+    if (scatterResult.cohortCount > 0) {
+      return scatterResult.cohortCount;
     }
     if (xRankings && xRankings.length > 0) {
       return xRankings.length;
     }
     return null;
-  }, [isPlayerLoading, scatterResult.rawScatterPoints, xRankings]);
+  }, [isPlayerLoading, scatterResult.cohortCount, xRankings]);
 
   const cohortHeaderLabel = useMemo(() => {
     if (isPlayerLoading) return '';

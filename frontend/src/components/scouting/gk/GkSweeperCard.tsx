@@ -59,14 +59,15 @@ export const GkSweeperCard: React.FC<GkSweeperCardProps> = ({
   const totalFiltered = summary?.total_filtered ?? 0;
   const outsideBoxSweeper = summary?.outside_box_sweeper ?? 0;
   const sweeperP90Str =
-    summary?.sweeper_p90 !== undefined && summary?.sweeper_p90 !== null && !Number.isNaN(summary.sweeper_p90)
+    summary?.sweeper_p90 !== undefined && summary?.sweeper_p90 !== null && Number.isFinite(summary.sweeper_p90)
       ? summary.sweeper_p90.toFixed(2)
-      : 'N/A';
+      : '—';
 
   const hasEvents = boxControlEvents.length + sweeperEvents.length > 0;
 
   // True 180° rotation placing own goal at top (y_svg = 0), matching Shots Faced
   // and Goal Mouth (shooter's view: GK right flank -> left of canvas, GK left flank -> right).
+  // 18-yard box line sits at y_svg = 16.5m (ev.x = 15.714% of 105m), matching backend EIGHTEEN_YARD_MAX_X.
   const projectGoalTopHalfPoint = (ev: GoalkeeperSweeperEvent) => ({
     cx: Math.max(1.2, Math.min(66.8, (ev.y / 100) * 68)),
     cy: Math.max(0.8, Math.min(52.0, (ev.x / 100) * 105)),

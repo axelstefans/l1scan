@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Search, ChevronDown, ChevronUp, Check } from 'lucide-react';
 import { TeamBase, PlayerProfile, PlayerSearchResult } from '../../services/api';
 import { ScoutingTranslations } from '../../i18n/scoutingReport';
+import { resolveFloor03MetricLabel } from './gk/gkFloor03Config';
 
 export interface AvailableMetricOption {
   key: string;
@@ -497,7 +498,7 @@ const ScoutingConfigPanel: React.FC<ScoutingConfigPanelProps> = ({
             >
               {availableMetrics.map((m) => (
                 <option key={m.key} value={m.key}>
-                  {t.metrics[m.key]?.long || m.label}
+                  {resolveFloor03MetricLabel(m.key, t, m.label)}
                 </option>
               ))}
             </select>
@@ -512,7 +513,7 @@ const ScoutingConfigPanel: React.FC<ScoutingConfigPanelProps> = ({
             >
               {availableMetrics.map((m) => (
                 <option key={m.key} value={m.key}>
-                  {t.metrics[m.key]?.long || m.label}
+                  {resolveFloor03MetricLabel(m.key, t, m.label)}
                 </option>
               ))}
             </select>
@@ -529,7 +530,7 @@ const ScoutingConfigPanel: React.FC<ScoutingConfigPanelProps> = ({
             >
               {availableMetrics.map((m) => (
                 <option key={m.key} value={m.key}>
-                  {t.metrics[m.key]?.long || m.label}
+                  {resolveFloor03MetricLabel(m.key, t, m.label)}
                 </option>
               ))}
             </select>
@@ -546,7 +547,7 @@ const ScoutingConfigPanel: React.FC<ScoutingConfigPanelProps> = ({
             >
               {availableMetrics.map((m) => (
                 <option key={m.key} value={m.key}>
-                  {t.metrics[m.key]?.long || m.label}
+                  {resolveFloor03MetricLabel(m.key, t, m.label)}
                 </option>
               ))}
             </select>
@@ -563,7 +564,7 @@ const ScoutingConfigPanel: React.FC<ScoutingConfigPanelProps> = ({
             >
               {availableMetrics.map((m) => (
                 <option key={m.key} value={m.key}>
-                  {t.metrics[m.key]?.long || m.label}
+                  {resolveFloor03MetricLabel(m.key, t, m.label)}
                 </option>
               ))}
             </select>

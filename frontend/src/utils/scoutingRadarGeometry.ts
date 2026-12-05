@@ -67,7 +67,7 @@ export function computeRadarGeometry(
       rawPct = seasonStats?.expected_goals_pct ?? null;
     }
     const hasPct = typeof rawPct === 'number' && !Number.isNaN(rawPct) && Number.isFinite(rawPct);
-    const pct = hasPct ? Math.max(8, Math.min(100, rawPct as number)) : null;
+    const pct = hasPct ? Math.max(0, Math.min(100, rawPct as number)) : null;
 
     // Full background wedge to rMax (252px)
     const bgX1 = cx + rMax * Math.cos(thetaStart);
@@ -76,21 +76,22 @@ export function computeRadarGeometry(
     const bgY2 = cy + rMax * Math.sin(thetaEnd);
     const bgPathData = `M ${cx} ${cy} L ${bgX1} ${bgY1} A ${rMax} ${rMax} 0 0 1 ${bgX2} ${bgY2} Z`;
 
-    // Player wedge proportional to percentile; omit filled slice when percentile is null
+    // Player wedge proportional to percentile from 0; omit filled slice when percentile is null or 0
     const rOuter = pct !== null ? (pct / 100) * rMax : 0;
     const x1 = cx + rOuter * Math.cos(thetaStart);
     const y1 = cy + rOuter * Math.sin(thetaStart);
     const x2 = cx + rOuter * Math.cos(thetaEnd);
     const y2 = cy + rOuter * Math.sin(thetaEnd);
     const pathData =
-      pct !== null
+      pct !== null && rOuter > 0
         ? `M ${cx} ${cy} L ${x1} ${y1} A ${rOuter} ${rOuter} 0 0 1 ${x2} ${y2} Z`
         : '';
 
-    const formattedValue = pct !== null ? formatRadarMetricValue(metric, seasonStats) : 'N/A';
+    const formattedValue = pct !== null ? formatRadarMetricValue(metric, seasonStats) : '—';
 
-    // Value badge anchor position directly at the edge of the player's wedge (or neutral inner ring if N/A)
-    const rBadge = pct !== null ? rOuter : rMax * 0.38;
+    // Value badge anchor position at wedge edge, with a minimum readable clearance from center for 0-7% slices
+    const MIN_BADGE_RADIUS = 42;
+    const rBadge = pct !== null ? Math.max(rOuter, MIN_BADGE_RADIUS) : rMax * 0.38;
     const badgeX = cx + rBadge * Math.cos(thetaMid);
     const badgeY = cy + rBadge * Math.sin(thetaMid);
 

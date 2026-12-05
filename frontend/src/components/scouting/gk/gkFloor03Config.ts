@@ -1,3 +1,4 @@
+import type { ScoutingTranslations } from '../../../i18n/scoutingReport';
 import type { RoleMetricPreset } from '../scoutingTypes';
 import { AVAILABLE_METRICS, DEFAULT_METRIC_PRESET, ROLE_METRIC_PRESETS } from '../scoutingConstants';
 
@@ -36,12 +37,32 @@ export const GK_AVAILABLE_METRICS: Floor03MetricOption[] = [
 ];
 
 export const GK_METRIC_PRESET: RoleMetricPreset = {
-  xAxis: 'saves',
-  yAxis: 'save_pct',
+  xAxis: 'xgot_faced_p90',
+  yAxis: 'goals_prevented_p90',
   beeswarm1: 'goals_prevented_p90',
   beeswarm2: 'high_claims',
   beeswarm3: 'accurate_long_balls_percentage',
 };
+
+const EXTRA_FLOOR03_METRIC_LABELS: Record<string, { es: string; en: string }> = {
+  total_shots: { es: 'Tiros Totales', en: 'Total Shots' },
+  goal_conversion_percentage: { es: 'Conversión de Gol %', en: 'Goal Conversion %' },
+};
+
+export function resolveFloor03MetricLabel(
+  metricKey: string,
+  t?: ScoutingTranslations,
+  fallbackLabel?: string
+): string {
+  const translated = t?.metrics?.[metricKey]?.long;
+  if (translated) return translated;
+  const extra = EXTRA_FLOOR03_METRIC_LABELS[metricKey];
+  if (extra) {
+    const isEn = t?.floor3?.ageLabel === 'Age';
+    return isEn ? extra.en : extra.es;
+  }
+  return fallbackLabel || findFloor03MetricOption(metricKey)?.label || metricKey.replace(/_/g, ' ');
+}
 
 export const GK_METRIC_KEYS = new Set<string>(GK_AVAILABLE_METRICS.map((m) => m.key));
 export const OUTFIELD_METRIC_KEYS = new Set<string>(AVAILABLE_METRICS.map((m) => m.key));
@@ -75,4 +96,33 @@ export function isGkFloor03Active(
   if (selectedPositionGroup === 'Goalkeeper') return true;
   if (isGoalkeeper && selectedPositionGroup === 'All Positions') return true;
   return false;
+}
+
+export interface Floor03CohortScope {
+  mode: 'gk' | 'role' | 'position_group' | 'all';
+  rankingPosGroupParam: string | undefined;
+  rankingRoleGroupParam: string | undefined;
+}
+
+export function resolveFloor03CohortScope(params: {
+  isGoalkeeper: boolean;
+  playerPositionGroup: string | null;
+  targetRoleGroup: string | null;
+  selectedPositionGroup: string;
+}): Floor03CohortScope {
+  const { isGoalkeeper, playerPositionGroup, targetRoleGroup, selectedPositionGroup } = params;
+  if (isGkFloor03Active(isGoalkeeper, selectedPositionGroup)) {
+    return { mode: 'gk', rankingPosGroupParam: 'Goalkeeper', rankingRoleGroupParam: undefined };
+  }
+  if (selectedPositionGroup === 'All Positions') {
+    return { mode: 'all', rankingPosGroupParam: undefined, rankingRoleGroupParam: undefined };
+  }
+  if (targetRoleGroup && selectedPositionGroup === playerPositionGroup) {
+    return { mode: 'role', rankingPosGroupParam: undefined, rankingRoleGroupParam: targetRoleGroup };
+  }
+  return {
+    mode: 'position_group',
+    rankingPosGroupParam: selectedPositionGroup || playerPositionGroup || undefined,
+    rankingRoleGroupParam: undefined,
+  };
 }
