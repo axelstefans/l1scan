@@ -170,6 +170,7 @@ class PassNetworkEdge(BaseModel):
     passer_id: int
     receiver_id: int
     pass_count: int
+    passes_per_match: Optional[float] = None
 
 class TeamPassNetworkResponse(BaseModel):
     team_id: int
@@ -177,6 +178,10 @@ class TeamPassNetworkResponse(BaseModel):
     match_id: Optional[int] = None
     nodes: List[PassNetworkNode]
     edges: List[PassNetworkEdge]
+    edges_methodology: str = "spatial_proximity_proxy"
+    avg_position_source: str = "successful_pass_starts"
+    max_receiver_distance: float = 25.0
+    matches_count: Optional[int] = None
 
 class TeamMatchItem(BaseModel):
     match_id: int
@@ -209,17 +214,40 @@ class DefensiveSummary(BaseModel):
     blocked_passes: int = 0
     recoveries: int = 0
     high_recoveries: int = 0
-    tackles_won_pct: float = 0.0
+    fouls: int = 0
+    tackles_won_pct: Optional[float] = None
+
+class DefensiveDensityCell(BaseModel):
+    row: int
+    col: int
+    x_min: float
+    x_max: float
+    y_min: float
+    y_max: float
+    count: int
+    pct_of_total: Optional[float] = None
+    per_match: Optional[float] = None
+    tackles: int = 0
+    interceptions: int = 0
+    recoveries: int = 0
+    clearances: int = 0
+    blocked_passes: int = 0
+    fouls: int = 0
 
 class TeamDefensiveActionsResponse(BaseModel):
     team_id: int
     tournament: str
     match_id: Optional[int] = None
-    block_height_pct: float
-    block_height_m: float
-    block_classification: str
+    matches_count: int = 0
+    block_height_pct: Optional[float] = None
+    block_height_m: Optional[float] = None
+    block_classification: Optional[str] = None
+    block_height_excl_deep_recoveries_pct: Optional[float] = None
+    block_height_excl_deep_recoveries_m: Optional[float] = None
+    deep_recoveries_excluded_count: int = 0
     summary: DefensiveSummary
     events: List[DefensiveEventItem]
+    density_grid: List[DefensiveDensityCell] = Field(default_factory=list)
     avg_x: Optional[float] = None
     tactical_classification: Optional[str] = None
 
@@ -233,6 +261,7 @@ class ShotItem(BaseModel):
     result: str  # 'goal' | 'saved' | 'miss' | 'blocked'
     body_part: Optional[str] = None
     situation: Optional[str] = None
+    player_id: Optional[int] = None
     player_name: str
     player_jersey: Optional[int] = None
 
@@ -241,12 +270,39 @@ class ShotMapSummary(BaseModel):
     total_shots: int
     goals: int
     total_xg: float
-    xg_per_shot: float
+    xg_per_shot: Optional[float] = None
     shots_on_target: int
-    on_target_pct: float
+    on_target_pct: Optional[float] = None
     xg_difference: float
+    matches_played: int = 0
     shots_per_match: Optional[float] = None
     xg_per_match: Optional[float] = None
+
+
+class ShotMapPlayerSummary(BaseModel):
+    player_id: Optional[int] = None
+    player_name: str
+    matches_played: int
+    minutes_played: int
+    shots: int
+    goals: int
+    total_xg: float
+    shots_per_match: Optional[float] = None
+    xg_per_match: Optional[float] = None
+
+
+class ShotMapDensityCell(BaseModel):
+    row: int
+    col: int
+    x_min: float
+    x_max: float
+    y_min: float
+    y_max: float
+    count: int
+    goals: int
+    xg: float
+    pct_of_total: Optional[float] = None
+    per_match: Optional[float] = None
 
 
 class TeamShotMapResponse(BaseModel):
@@ -256,6 +312,8 @@ class TeamShotMapResponse(BaseModel):
     match_id: Optional[int] = None
     summary: ShotMapSummary
     shots: List[ShotItem]
+    players_summary: List[ShotMapPlayerSummary] = Field(default_factory=list)
+    density_grid: List[ShotMapDensityCell] = Field(default_factory=list)
 
 
 class AttackZoneTopPlayer(BaseModel):
@@ -271,15 +329,21 @@ class AttackZoneChannel(BaseModel):
     box_infiltrations: int
     threat_xg: float
     threat_pct: float
+    entries_per_match: Optional[float] = None
+    box_infiltrations_per_match: Optional[float] = None
+    threat_xg_per_match: Optional[float] = None
     top_players: List[AttackZoneTopPlayer]
 
 
 class AttackZonesSummary(BaseModel):
     total_entries: int
     box_entries_total: int
-    box_entry_conversion_pct: float
-    dominant_channel: str
-    most_dangerous_channel: str
+    box_entry_conversion_pct: Optional[float] = None
+    dominant_channel: Optional[str] = None
+    most_dangerous_channel: Optional[str] = None
+    matches_count: int = 0
+    entries_per_match: Optional[float] = None
+    box_entries_per_match: Optional[float] = None
 
 
 class TeamAttackZonesResponse(BaseModel):
@@ -288,11 +352,13 @@ class TeamAttackZonesResponse(BaseModel):
     mode: str
     tournament: str
     match_id: Optional[int] = None
+    matches_count: int = 0
+    channel_coordinate_basis: str = "destination"
     total_entries: int
     box_entries_total: int
-    box_entry_conversion_pct: float
-    dominant_channel: str
-    most_dangerous_channel: str
+    box_entry_conversion_pct: Optional[float] = None
+    dominant_channel: Optional[str] = None
+    most_dangerous_channel: Optional[str] = None
     summary: AttackZonesSummary
     channels: List[AttackZoneChannel]
 
@@ -312,19 +378,19 @@ class MostUsedXIPlayer(BaseModel):
     goals: int
     assists: int
     xg: float = 0.0
-    shots_p90: float = 0.0
+    shots_p90: Optional[float] = None
     total_shots: int = 0
-    yellow_cards: int = 0
-    red_cards: int = 0
-    fouls: int = 0
-    fouls_p90: float = 0.0
+    yellow_cards: Optional[int] = None
+    red_cards: Optional[int] = None
+    fouls: Optional[int] = None
+    fouls_p90: Optional[float] = None
     set_piece_roles: List[str] = Field(default_factory=list)
     g_plus_a: int
     goal_contributions: int
     pitch_x: float
     pitch_y: float
-    avg_x: float
-    avg_y: float
+    avg_x: Optional[float] = None
+    avg_y: Optional[float] = None
     saves: Optional[int] = None
     saves_p90: Optional[float] = None
 
@@ -333,9 +399,13 @@ class MostUsedXIResponse(BaseModel):
     team_id: int
     tournament: str
     venue: str
+    context_filter: str = "all"
     formation: str
     total_matches: int
     max_minutes: int
+    cards_source: Optional[str] = None
+    cards_matches_covered: Optional[int] = None
+    cards_coverage_pct: Optional[float] = None
     players: List[MostUsedXIPlayer]
 
 
@@ -354,17 +424,17 @@ class FirstGoalRecord(BaseModel):
 
 class TeamPeriodStatsItem(BaseModel):
     matches_count: int
-    avg_corner_kicks: float
-    avg_fouls: float
-    avg_possession: float
+    avg_corner_kicks: Optional[float] = None
+    avg_fouls: Optional[float] = None
+    avg_possession: Optional[float] = None
     total_goals: int
-    avg_goals: float
+    avg_goals: Optional[float] = None
     total_yellow_cards: int
-    avg_yellow_cards: float
+    avg_yellow_cards: Optional[float] = None
     total_red_cards: int
-    avg_red_cards: float
+    avg_red_cards: Optional[float] = None
     goals_conceded: int
-    avg_goals_conceded: float
+    avg_goals_conceded: Optional[float] = None
     avg_corners_against: Optional[float] = None
     avg_fouls_received: Optional[float] = None
     avg_corners_home: Optional[float] = None
@@ -410,11 +480,11 @@ class FrequencyCount(BaseModel):
 
 
 class CornerStats(BaseModel):
-    corners_for_avg: float
-    corners_against_avg: float
-    corners_total_avg: float
-    corners_1t_avg: Optional[float] = 0.0
-    corners_2t_avg: Optional[float] = 0.0
+    corners_for_avg: Optional[float] = None
+    corners_against_avg: Optional[float] = None
+    corners_total_avg: Optional[float] = None
+    corners_1t_avg: Optional[float] = None
+    corners_2t_avg: Optional[float] = None
     over_8_5_corners: FrequencyCount
     over_9_5_corners: FrequencyCount
     over_4_5_corners_for: Optional[FrequencyCount] = None
@@ -468,18 +538,18 @@ class MatchDynamics(BaseModel):
 
 
 class DisciplineStats(BaseModel):
-    fouls_committed_avg: float
-    fouls_drawn_avg: float
-    cards_for_avg: float
-    cards_forced_avg: float
-    cards_match_total_avg: float
+    fouls_committed_avg: Optional[float] = None
+    fouls_drawn_avg: Optional[float] = None
+    cards_for_avg: Optional[float] = None
+    cards_forced_avg: Optional[float] = None
+    cards_match_total_avg: Optional[float] = None
     red_cards_total: int = 0
-    red_cards_avg: float = 0.0
+    red_cards_avg: Optional[float] = None
     over_3_5_cards: FrequencyCount
     over_4_5_cards: Optional[FrequencyCount] = None
     over_4_5_cards_count: Optional[int] = 0
     over_4_5_cards_pct: Optional[float] = 0.0
-    cards_2h_pct: float = 0.0
+    cards_2h_pct: Optional[float] = None
 
 
 class TeamPeriodMetricsResponse(BaseModel):
@@ -488,6 +558,8 @@ class TeamPeriodMetricsResponse(BaseModel):
     tournament: str
     venue: str
     matches_count: int
+    xg_half_source: Optional[str] = None
+    fouls_source: Optional[str] = None
     periods: Dict[str, TeamPeriodStatsItem]
     clean_sheets_count: Optional[int] = None
     clean_sheets_pct: Optional[float] = None

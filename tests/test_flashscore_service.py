@@ -78,16 +78,16 @@ def mock_match_db():
         """
     )
 
-    # Insert 6 rows (2 teams x 3 periods)
+    # Insert 6 rows (2 teams x 3 periods) with explicit goals_conceded for the 2-0 match
     sample_rows = [
-        # Alianza Lima (Home)
-        (16280829, "bgxhYwW6", 2311, "tSWpiWmI", "1T", 0.4221, 0.35, 6, 2, 58.0),
-        (16280829, "bgxhYwW6", 2311, "tSWpiWmI", "2T", 1.1082, 0.90, 8, 3, 52.0),
-        (16280829, "bgxhYwW6", 2311, "tSWpiWmI", "ALL", 1.5303, 1.25, 14, 5, 55.0),
-        # ADT (Away)
-        (16280829, "bgxhYwW6", 335557, "EsfgJz9N", "1T", 0.3079, 0.20, 4, 1, 42.0),
-        (16280829, "bgxhYwW6", 335557, "EsfgJz9N", "2T", 0.0766, 0.05, 3, 0, 48.0),
-        (16280829, "bgxhYwW6", 335557, "EsfgJz9N", "ALL", 0.3845, 0.25, 7, 1, 45.0),
+        # Alianza Lima (Home, conceded 0)
+        (16280829, "bgxhYwW6", 2311, "tSWpiWmI", "1T", 0.4221, 0.35, 6, 2, 58.0, 0),
+        (16280829, "bgxhYwW6", 2311, "tSWpiWmI", "2T", 1.1082, 0.90, 8, 3, 52.0, 0),
+        (16280829, "bgxhYwW6", 2311, "tSWpiWmI", "ALL", 1.5303, 1.25, 14, 5, 55.0, 0),
+        # ADT (Away, conceded 2)
+        (16280829, "bgxhYwW6", 335557, "EsfgJz9N", "1T", 0.3079, 0.20, 4, 1, 42.0, 1),
+        (16280829, "bgxhYwW6", 335557, "EsfgJz9N", "2T", 0.0766, 0.05, 3, 0, 48.0, 1),
+        (16280829, "bgxhYwW6", 335557, "EsfgJz9N", "ALL", 0.3845, 0.25, 7, 1, 45.0, 2),
     ]
 
     for r in sample_rows:
@@ -95,8 +95,8 @@ def mock_match_db():
             """
             INSERT INTO flashscore_match_team_stats (
                 match_id, flashscore_event_id, team_id, flashscore_team_id, period,
-                xg, xgot, shots_total, shots_on_target, possession
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                xg, xgot, shots_total, shots_on_target, possession, goals_conceded
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             r,
         )
@@ -236,8 +236,10 @@ def test_get_team_flashscore_summary_zero_matches(mock_match_db):
     assert result["team_id"] == 2302
     assert result["team_name"] == "Club Sporting Cristal"
     assert result["matches_analyzed"] == 0
-    assert result["periods"]["ALL"]["avg_xg"] == 0.0
-    assert result["goalkeeper_efficiency"]["goals_conceded"] == 0
+    assert result["periods"]["ALL"]["avg_xg"] is None
+    assert result["goalkeeper_efficiency"]["goals_conceded"] is None
+    assert result["goalkeeper_efficiency"]["goals_prevented"] is None
+    assert result["goalkeeper_efficiency"]["gk_matches_analyzed"] == 0
 
 
 def test_get_team_flashscore_summary_nonexistent(mock_match_db):

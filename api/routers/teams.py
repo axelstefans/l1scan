@@ -34,10 +34,12 @@ def get_team_metrics(
 def get_team_matches(
     team_id: int,
     tournament: Optional[str] = Query("all", description="Filter by tournament: all, Apertura, or Clausura"),
+    venue: str = Query("all", pattern="^(all|home|away)$", description="Filter by venue: all, home, or away"),
+    context_filter: str = Query("all", pattern="^(all|vs_elite|vs_rest|altitude|sea_level)$", description="Filter context: all, vs_elite, vs_rest, altitude, sea_level"),
     db: sqlite3.Connection = Depends(get_db)
 ):
-    """Get all played matches for a team, optionally filtered by tournament."""
-    matches = team_repo.get_team_matches(db, team_id, tournament)
+    """Get all played matches for a team, optionally filtered by tournament, venue, and context."""
+    matches = team_repo.get_team_matches(db, team_id, tournament, venue=venue, context_filter=context_filter)
     if matches is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Team {team_id} not found")
     return matches
@@ -215,13 +217,21 @@ def get_team_goal_contributions(
 def get_team_flashscore_summary_endpoint(
     team_id: int,
     tournament: Optional[str] = Query("all", description="Tournament filter ('all', 'Apertura', 'Clausura')"),
+    venue: str = Query("all", pattern="^(all|home|away)$", description="Filter by venue: all, home, or away"),
+    context_filter: str = Query("all", pattern="^(all|vs_elite|vs_rest|altitude|sea_level)$", description="Filter context: all, vs_elite, vs_rest, altitude, sea_level"),
     db: sqlite3.Connection = Depends(get_db),
 ):
     """
     Get aggregated Flashscore team statistics and tactical tendencies
     (1T vs 2T performance splits, goalkeeper efficiency, territorial dominance).
     """
-    summary = get_team_flashscore_summary(db, team_id=team_id, tournament=tournament)
+    summary = get_team_flashscore_summary(
+        db,
+        team_id=team_id,
+        tournament=tournament,
+        venue=venue,
+        context_filter=context_filter,
+    )
     if summary is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

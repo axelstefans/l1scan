@@ -7,6 +7,7 @@ import sqlite3
 import logging
 
 from scraper.flashscore_parser import ALL_STAT_COLUMNS
+from api.repositories.team_repo import ACTIVE_SEASON_ID, _build_context_clause
 
 logger = logging.getLogger(__name__)
 
@@ -160,18 +161,14 @@ def get_team_flashscore_summary(
     db_conn: sqlite3.Connection,
     team_id: int,
     tournament: Optional[str] = "all",
+    venue: str = "all",
+    context_filter: str = "all",
 ) -> Optional[Dict[str, Any]]:
     """
     Aggregates Flashscore statistics for a team across all synced matches,
     breaking down 1T vs 2T performance, territory metrics, and goalkeeper shot-stopping efficiency.
-
-    Args:
-        db_conn: SQLite database connection.
-        team_id: Internal team ID.
-        tournament: Filter by tournament ('all', 'Apertura', or 'Clausura').
-
-    Returns:
-        Structured dictionary if team exists, None if team_id not found in teams table.
+    Supports additive tournament, venue, and context_filter parameters with strict NULL preservation
+    and paired xGOT/goals_conceded calculation for goals_prevented.
     """
     cursor = db_conn.cursor()
 
@@ -195,6 +192,25 @@ def get_team_flashscore_summary(
         tourn_clause = "AND CASE WHEN strftime('%m', m.match_date) >= '06' THEN 'Clausura' ELSE 'Apertura' END = ?"
         tourn_params = [target_tourn]
 
+    # Venue filter clause
+    norm_venue = venue.strip().lower() if venue else "all"
+    if norm_venue not in ("all", "home", "away"):
+        norm_venue = "all"
+    venue_clause = ""
+    venue_params: List[Any] = []
+    if norm_venue == "home":
+        venue_clause = "AND m.home_team_id = ?"
+        venue_params = [team_id]
+    elif norm_venue == "away":
+        venue_clause = "AND m.away_team_id = ?"
+        venue_params = [team_id]
+
+    # Context filter clause
+    norm_cf = (context_filter or "all").strip().lower()
+    if norm_cf not in ("all", "vs_elite", "vs_rest", "altitude", "sea_level"):
+        norm_cf = "all"
+    ctx_clause, ctx_params = _build_context_clause(norm_cf, team_id=team_id, table_alias="m")
+
     # 2. Query aggregated metrics grouped by period, joining opponent's metrics
     agg_query = f"""
     SELECT
@@ -212,13 +228,26 @@ def get_team_flashscore_summary(
         AVG(t.touches_in_box) AS avg_touches_in_box,
         AVG(t.crosses_total) AS avg_crosses_total,
         AVG(t.crosses_completed) AS avg_crosses_completed,
-        COALESCE(SUM(t.headed_goals), 0) AS total_headed_goals,
-        COALESCE(SUM(t.big_chances), 0) AS total_big_chances,
-        COALESCE(SUM(t.big_chances_scored), 0) AS total_big_chances_scored,
-        COALESCE(SUM(t.big_chances_missed), 0) AS total_big_chances_missed,
-        COALESCE(SUM(COALESCE(t.xgot_faced, opp.xgot, 0)), 0) AS total_xgot_faced,
-        COALESCE(SUM(COALESCE(t.goals_conceded, 0)), 0) AS total_goals_conceded,
-        COALESCE(SUM(COALESCE(t.goals_prevented, 0)), 0) AS total_goals_prevented
+        COUNT(t.headed_goals) AS headed_goals_nn,
+        SUM(t.headed_goals) AS total_headed_goals,
+        COUNT(t.big_chances) AS big_chances_nn,
+        SUM(t.big_chances) AS total_big_chances,
+        COUNT(t.big_chances_scored) AS big_chances_scored_nn,
+        SUM(t.big_chances_scored) AS total_big_chances_scored,
+        COUNT(t.big_chances_missed) AS big_chances_missed_nn,
+        SUM(t.big_chances_missed) AS total_big_chances_missed,
+        SUM(
+            CASE WHEN COALESCE(t.xgot_faced, opp.xgot) IS NOT NULL AND t.goals_conceded IS NOT NULL
+            THEN 1 ELSE 0 END
+        ) AS gk_valid_matches,
+        SUM(
+            CASE WHEN COALESCE(t.xgot_faced, opp.xgot) IS NOT NULL AND t.goals_conceded IS NOT NULL
+            THEN COALESCE(t.xgot_faced, opp.xgot) ELSE NULL END
+        ) AS total_xgot_faced,
+        SUM(
+            CASE WHEN COALESCE(t.xgot_faced, opp.xgot) IS NOT NULL AND t.goals_conceded IS NOT NULL
+            THEN t.goals_conceded ELSE NULL END
+        ) AS total_goals_conceded
     FROM flashscore_match_team_stats t
     JOIN matches m ON t.match_id = m.match_id
     LEFT JOIN flashscore_match_team_stats opp
@@ -227,11 +256,13 @@ def get_team_flashscore_summary(
        AND t.flashscore_team_id != opp.flashscore_team_id
     WHERE t.team_id = ?
       AND m.status = 'played'
-      AND (m.season_id = 88529 OR strftime('%Y', m.match_date) = '2026')
+      AND m.season_id = ?
       {tourn_clause}
+      {venue_clause}
+      {ctx_clause}
     GROUP BY t.period
     """
-    agg_params = [team_id] + tourn_params
+    agg_params = [team_id, ACTIVE_SEASON_ID] + tourn_params + venue_params + ctx_params
     agg_rows = cursor.execute(agg_query, tuple(agg_params)).fetchall()
     rows_by_period = {r["period"]: r for r in agg_rows}
 
@@ -243,27 +274,27 @@ def get_team_flashscore_summary(
     )
 
     empty_period = {
-        "avg_xg": 0.0,
-        "avg_xg_conceded": 0.0,
-        "avg_shots_total": 0.0,
-        "avg_shots_on_target": 0.0,
-        "avg_corner_kicks": 0.0,
-        "avg_xgot": 0.0,
-        "avg_possession": 0.0,
-        "avg_passes_completed": 0.0,
-        "avg_passes_final_third_completed": 0.0,
-        "avg_touches_in_box": 0.0,
-        "xgot_faced": 0.0,
-        "goals_conceded": 0,
-        "goals_prevented": 0.0,
-        "avg_crosses_total": 0.0,
-        "avg_crosses_completed": 0.0,
-        "cross_accuracy_pct": 0.0,
-        "total_headed_goals": 0,
-        "total_big_chances": 0,
-        "total_big_chances_scored": 0,
-        "total_big_chances_missed": 0,
-        "big_chances_conversion_pct": 0.0,
+        "avg_xg": None,
+        "avg_xg_conceded": None,
+        "avg_shots_total": None,
+        "avg_shots_on_target": None,
+        "avg_corner_kicks": None,
+        "avg_xgot": None,
+        "avg_possession": None,
+        "avg_passes_completed": None,
+        "avg_passes_final_third_completed": None,
+        "avg_touches_in_box": None,
+        "xgot_faced": None,
+        "goals_conceded": None,
+        "goals_prevented": None,
+        "avg_crosses_total": None,
+        "avg_crosses_completed": None,
+        "cross_accuracy_pct": None,
+        "total_headed_goals": None,
+        "total_big_chances": None,
+        "total_big_chances_scored": None,
+        "total_big_chances_missed": None,
+        "big_chances_conversion_pct": None,
     }
 
     if matches_analyzed == 0:
@@ -271,6 +302,8 @@ def get_team_flashscore_summary(
             "team_id": team_id,
             "team_name": team_name,
             "tournament": tournament or "all",
+            "venue": norm_venue,
+            "context_filter": norm_cf,
             "matches_analyzed": 0,
             "periods": {
                 "1T": dict(empty_period),
@@ -278,40 +311,65 @@ def get_team_flashscore_summary(
                 "ALL": dict(empty_period),
             },
             "goalkeeper_efficiency": {
-                "xgot_faced": 0.0,
-                "goals_conceded": 0,
-                "goals_prevented": 0.0,
-                "prevented_per_match": 0.0,
+                "xgot_faced": None,
+                "goals_conceded": None,
+                "goals_prevented": None,
+                "prevented_per_match": None,
+                "gk_matches_analyzed": 0,
             },
         }
 
-    def _format_period(r):
+    def _opt_round(val: Any, ndigits: int) -> Optional[float]:
+        return round(float(val), ndigits) if val is not None else None
+
+    def _opt_int(val: Any, nn: Any) -> Optional[int]:
+        if val is None or not nn:
+            return None
+        return int(val)
+
+    def _format_period(r: Optional[sqlite3.Row]) -> Optional[Dict[str, Any]]:
         if not r:
-            return dict(empty_period)
-        total_xgot = round(float(r["total_xgot_faced"] or 0.0), 4)
-        total_gc = int(r["total_goals_conceded"] or 0)
-        crosses_tot = round(float(r["avg_crosses_total"] or 0.0), 1) if "avg_crosses_total" in r.keys() else 0.0
-        crosses_comp = round(float(r["avg_crosses_completed"] or 0.0), 1) if "avg_crosses_completed" in r.keys() else 0.0
-        cross_acc = round((crosses_comp * 100.0) / crosses_tot, 1) if crosses_tot > 0 else 0.0
-        headed_g = int(r["total_headed_goals"] or 0) if "total_headed_goals" in r.keys() else 0
-        big_ch = int(r["total_big_chances"] or 0) if "total_big_chances" in r.keys() else 0
-        big_ch_sc = int(r["total_big_chances_scored"] or 0) if "total_big_chances_scored" in r.keys() else 0
-        big_ch_ms = int(r["total_big_chances_missed"] or 0) if "total_big_chances_missed" in r.keys() else 0
-        big_ch_conv = round((big_ch_sc * 100.0) / big_ch, 1) if big_ch > 0 else 0.0
+            return None
+        gk_valid = int(r["gk_valid_matches"] or 0)
+        if gk_valid > 0 and r["total_xgot_faced"] is not None and r["total_goals_conceded"] is not None:
+            total_xgot: Optional[float] = round(float(r["total_xgot_faced"]), 4)
+            total_gc: Optional[int] = int(r["total_goals_conceded"])
+            goals_prev: Optional[float] = round(total_xgot - total_gc, 4)
+        else:
+            total_xgot = None
+            total_gc = None
+            goals_prev = None
+
+        crosses_tot = _opt_round(r["avg_crosses_total"], 1)
+        crosses_comp = _opt_round(r["avg_crosses_completed"], 1)
+        cross_acc = (
+            round((crosses_comp * 100.0) / crosses_tot, 1)
+            if (crosses_tot is not None and crosses_comp is not None and crosses_tot > 0)
+            else None
+        )
+        headed_g = _opt_int(r["total_headed_goals"], r["headed_goals_nn"])
+        big_ch = _opt_int(r["total_big_chances"], r["big_chances_nn"])
+        big_ch_sc = _opt_int(r["total_big_chances_scored"], r["big_chances_scored_nn"])
+        big_ch_ms = _opt_int(r["total_big_chances_missed"], r["big_chances_missed_nn"])
+        big_ch_conv = (
+            round((big_ch_sc * 100.0) / big_ch, 1)
+            if (big_ch is not None and big_ch_sc is not None and big_ch > 0)
+            else None
+        )
         return {
-            "avg_xg": round(float(r["avg_xg"] or 0.0), 4),
-            "avg_xg_conceded": round(float(r["avg_xg_conceded"] or 0.0), 4),
-            "avg_shots_total": round(float(r["avg_shots_total"] or 0.0), 2),
-            "avg_shots_on_target": round(float(r["avg_shots_on_target"] or 0.0), 2),
-            "avg_corner_kicks": round(float(r["avg_corner_kicks"] or 0.0), 2) if "avg_corner_kicks" in r.keys() else 0.0,
-            "avg_xgot": round(float(r["avg_xgot"] or 0.0), 4),
-            "avg_possession": round(float(r["avg_possession"] or 0.0), 1),
-            "avg_passes_completed": round(float(r["avg_passes_completed"] or 0.0), 1),
-            "avg_passes_final_third_completed": round(float(r["avg_passes_final_third_completed"] or 0.0), 1),
-            "avg_touches_in_box": round(float(r["avg_touches_in_box"] or 0.0), 1),
+            "avg_xg": _opt_round(r["avg_xg"], 4),
+            "avg_xg_conceded": _opt_round(r["avg_xg_conceded"], 4),
+            "avg_shots_total": _opt_round(r["avg_shots_total"], 2),
+            "avg_shots_on_target": _opt_round(r["avg_shots_on_target"], 2),
+            "avg_corner_kicks": _opt_round(r["avg_corner_kicks"], 2),
+            "avg_xgot": _opt_round(r["avg_xgot"], 4),
+            "avg_possession": _opt_round(r["avg_possession"], 1),
+            "avg_passes_completed": _opt_round(r["avg_passes_completed"], 1),
+            "avg_passes_final_third_completed": _opt_round(r["avg_passes_final_third_completed"], 1),
+            "avg_touches_in_box": _opt_round(r["avg_touches_in_box"], 1),
             "xgot_faced": total_xgot,
             "goals_conceded": total_gc,
-            "goals_prevented": round(total_xgot - total_gc, 4),
+            "goals_prevented": goals_prev,
             "avg_crosses_total": crosses_tot,
             "avg_crosses_completed": crosses_comp,
             "cross_accuracy_pct": cross_acc,
@@ -328,23 +386,32 @@ def get_team_flashscore_summary(
         "ALL": _format_period(rows_by_period.get("ALL")),
     }
 
-    all_p = periods["ALL"]
-    xgot_faced = all_p["xgot_faced"]
-    goals_conceded = all_p["goals_conceded"]
-    goals_prevented = all_p["goals_prevented"]
-    prevented_per_match = round(goals_prevented / matches_analyzed, 4) if matches_analyzed > 0 else 0.0
+    all_row = rows_by_period.get("ALL")
+    all_p = periods["ALL"] or {}
+    gk_valid_all = int(all_row["gk_valid_matches"] or 0) if all_row else 0
+    xgot_faced = all_p.get("xgot_faced")
+    goals_conceded = all_p.get("goals_conceded")
+    goals_prevented = all_p.get("goals_prevented")
+    prevented_per_match = (
+        round(goals_prevented / gk_valid_all, 4)
+        if (goals_prevented is not None and gk_valid_all > 0)
+        else None
+    )
 
     goalkeeper_efficiency = {
         "xgot_faced": xgot_faced,
         "goals_conceded": goals_conceded,
         "goals_prevented": goals_prevented,
         "prevented_per_match": prevented_per_match,
+        "gk_matches_analyzed": gk_valid_all,
     }
 
     return {
         "team_id": team_id,
         "team_name": team_name,
         "tournament": tournament or "all",
+        "venue": norm_venue,
+        "context_filter": norm_cf,
         "matches_analyzed": matches_analyzed,
         "periods": periods,
         "goalkeeper_efficiency": goalkeeper_efficiency,

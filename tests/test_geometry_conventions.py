@@ -249,21 +249,26 @@ def test_attack_zones_multitable_left_right_polarity():
     by_ch = {c["channel_id"]: c for c in res["channels"]}
 
     left = by_ch["left_flank"]
-    assert left["entries_count"] == 2
+    left_hs = by_ch["left_half_space"]
+    # Pass enters final third in left_flank (y_end=85 -> 100-y=15);
+    # Carry enters final third in left_half_space (y_end=70 -> 100-y=30) and infiltrates box from left_flank (y_start=88)
+    assert left["entries_count"] == 1
+    assert left_hs["entries_count"] == 1
     assert left["box_infiltrations"] == 1
     assert left["threat_xg"] == 0.35
-    assert left["top_players"] == [{"name": "Lateral Izquierdo", "actions_count": 4}]
+    assert left["top_players"] == [{"name": "Lateral Izquierdo", "actions_count": 3}]
 
     right = by_ch["right_flank"]
-    assert right["entries_count"] == 2
+    right_hs = by_ch["right_half_space"]
+    assert right["entries_count"] == 1
+    assert right_hs["entries_count"] == 1
     assert right["box_infiltrations"] == 1
     assert right["threat_xg"] == 0.25
-    assert right["top_players"] == [{"name": "Lateral Derecho", "actions_count": 4}]
+    assert right["top_players"] == [{"name": "Lateral Derecho", "actions_count": 3}]
 
-    for mid_ch in ("left_half_space", "center", "right_half_space"):
-        assert by_ch[mid_ch]["entries_count"] == 0
-        assert by_ch[mid_ch]["threat_xg"] == 0.0
-        assert by_ch[mid_ch]["top_players"] == []
+    assert by_ch["center"]["entries_count"] == 0
+    assert by_ch["center"]["threat_xg"] == 0.0
+    assert by_ch["center"]["top_players"] == []
 
     assert res["most_dangerous_channel"] == "left_flank"
     conn.close()
