@@ -83,7 +83,7 @@ STADIUMS_BY_TEAM_ID: Dict[int, Dict[str, Any]] = {
     282538: {
         "stadium": "Estadio Campeones del 36",
         "city": "Sullana",
-        "altitude": 30,
+        "altitude": 60,
         "surface": "Césped Natural",
     },
     335557: {

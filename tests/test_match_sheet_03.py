@@ -219,12 +219,13 @@ def test_match_sheet_03_real_match_16280844_direct():
     assert lliuya["passes_completed"] == 55
     assert lliuya["calculated_xg"] > 0.05
 
-    # Verify substitute mapping (e.g. Jefferson Caceres replaced Bernardo Cuesta at 44')
+    # Verify substitute mapping from match_substitution_incidents (Jefferson Caceres replaced Bernardo Cuesta at 45+3')
     caceres = next((p for p in away_players if p["player_id"] == 1017759), None)
     assert caceres is not None
     assert caceres["was_substitute"] is True
     assert caceres["replaced_player_name"] == "Bernardo Cuesta"
-    assert caceres["subbed_in_minute"] == 44
+    assert caceres["subbed_in_minute"] == 45
+    assert caceres["subbed_in_extra_minute"] == 3
 
 
 def test_match_sheet_03_http_endpoint_200():

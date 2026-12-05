@@ -75,7 +75,10 @@ def test_match_sheet_02_real_match_16280844():
 
     sec_4_home = m01["sectors"][4]
     assert sec_4_home["angle_deg"] == 90.0
-    assert sec_4_home["pass_count"] == 41
+    assert sec_4_home["pass_count"] == 44
+    sec_12_home = m01["sectors"][12]
+    assert sec_12_home["angle_deg"] == 270.0
+    assert sec_12_home["pass_count"] == 41
 
     # 4. Module 02 (Away Passing Shape - Melgar)
     m02 = data["module_02_away_passing_shape"]
@@ -125,41 +128,37 @@ def test_match_sheet_02_real_match_16280844():
     for c in m04["density"]["contours"]:
         assert isinstance(c["svg_path"], str) and len(c["svg_path"]) > 0
 
-    # 7. Module 05 (Nested Possession Stages)
+    # 7. Module 05 (Auditable Progression Stages — no synthetic possessions, no forced clamping)
     m05 = data["module_05_nested_possession_stages"]
-    assert len(m05["stages"]) == 5
-    assert m05["max_val"] == 159
+    assert len(m05["stages"]) == 4
+    assert m05["max_val"] == 66
+    assert m05["methodology"] == "independent_event_counts"
+    assert m05["is_nested_possession"] is False
 
     stages_by_key = {s["key"]: s for s in m05["stages"]}
-    assert set(stages_by_key.keys()) == {"possessions", "reached_third", "then_box", "then_shot", "on_target"}
+    assert set(stages_by_key.keys()) == {"reached_third", "then_box", "then_shot", "on_target"}
 
     # Home stages (UTC)
-    s_pos_h = stages_by_key["possessions"]["home_val"]
     s_third_h = stages_by_key["reached_third"]["home_val"]
     s_box_h = stages_by_key["then_box"]["home_val"]
     s_shot_h = stages_by_key["then_shot"]["home_val"]
     s_tgt_h = stages_by_key["on_target"]["home_val"]
 
-    assert s_pos_h == 158
     assert s_third_h == 66
     assert s_box_h == 19
-    assert s_shot_h in (5, 6)
+    assert s_shot_h == 6
     assert s_tgt_h == 3
-    assert s_pos_h >= s_third_h >= s_box_h >= s_shot_h >= s_tgt_h
 
     # Away stages (Melgar)
-    s_pos_a = stages_by_key["possessions"]["away_val"]
     s_third_a = stages_by_key["reached_third"]["away_val"]
     s_box_a = stages_by_key["then_box"]["away_val"]
     s_shot_a = stages_by_key["then_shot"]["away_val"]
     s_tgt_a = stages_by_key["on_target"]["away_val"]
 
-    assert s_pos_a == 159
     assert s_third_a == 42
     assert s_box_a == 13
     assert s_shot_a == 3
     assert s_tgt_a == 2
-    assert s_pos_a >= s_third_a >= s_box_a >= s_shot_a >= s_tgt_a
 
     # 8. Module 06 (Entry Origin Lane)
     m06 = data["module_06_entry_origin_lane"]
@@ -206,7 +205,7 @@ def test_match_sheet_02_endpoint_api():
     assert json_data["module_03_home_box_entries"]["density"]["contours"] is not None
     assert len(json_data["module_03_home_box_entries"]["density"]["contours"]) == 3
     assert "module_05_nested_possession_stages" in json_data
-    assert len(json_data["module_05_nested_possession_stages"]["stages"]) == 5
+    assert len(json_data["module_05_nested_possession_stages"]["stages"]) == 4
     assert "module_06_entry_origin_lane" in json_data
     assert len(json_data["module_06_entry_origin_lane"]["lanes"]) == 3
 
@@ -306,7 +305,7 @@ def test_match_sheet_02_synthetic_in_memory():
 
         -- Pass 1: Forward line-breaking & progressive pass (x: 50 -> 75, y: 50 -> 50) => dx=25, dy=0 => angle 0 deg
         INSERT INTO player_passes VALUES (1, 5001, 101, 50.0, 50.0, 75.0, 50.0, 1, 'now');
-        -- Pass 2: Lateral left pass (x: 50 -> 50, y: 50 -> 30) => dx=0, dy_sofa=-20 => dy_math=+20 => angle 90 deg
+        -- Pass 2: Lateral right pass under Opta y=100=Left, y=0=Right (x: 50 -> 50, y: 50 -> 30) => dx=0, dy=-20 => angle 270 deg
         INSERT INTO player_passes VALUES (2, 5001, 101, 50.0, 50.0, 50.0, 30.0, 1, 'now');
         -- Pass 3: Backward pass (x: 50 -> 30, y: 50 -> 50) => dx=-20, dy=0 => angle 180 deg
         INSERT INTO player_passes VALUES (3, 5001, 101, 50.0, 50.0, 30.0, 50.0, 0, 'now');
@@ -354,10 +353,13 @@ def test_match_sheet_02_synthetic_in_memory():
     assert sec_0["pass_count"] == 2
     assert sec_0["completion_pct"] == 100.0
 
-    # Sector 4 (90 deg): Pass 2
+    # Sector 12 (270 deg = RIGHT): Pass 2 (y: 50 -> 30 moves toward y=0 Right flank)
     sec_4 = m01["sectors"][4]
     assert sec_4["angle_deg"] == 90.0
-    assert sec_4["pass_count"] == 1
+    assert sec_4["pass_count"] == 0
+    sec_12 = m01["sectors"][12]
+    assert sec_12["angle_deg"] == 270.0
+    assert sec_12["pass_count"] == 1
 
     # Sector 8 (180 deg): Pass 3 (unsuccessful)
     sec_8 = m01["sectors"][8]
@@ -373,16 +375,15 @@ def test_match_sheet_02_synthetic_in_memory():
     assert m04_syn["total_entries"] == 0
     assert len(m04_syn["entries"]) == 0
 
-    # Module 05 Nested Possession Stages (clamped monotonic)
+    # Module 05 Auditable Progression Stages (unclamped, no synthetic possessions)
     m05_syn = data["module_05_nested_possession_stages"]
-    assert len(m05_syn["stages"]) == 5
+    assert len(m05_syn["stages"]) == 4
     syn_stages = {s["key"]: s for s in m05_syn["stages"]}
-    assert syn_stages["possessions"]["home_val"] == 2
-    assert syn_stages["reached_third"]["home_val"] == 2
+    assert "possessions" not in syn_stages
+    assert syn_stages["reached_third"]["home_val"] == 1  # Only Pass 1 crosses x=66.7 from outside
     assert syn_stages["then_box"]["home_val"] == 2
     assert syn_stages["then_shot"]["home_val"] == 0
     assert syn_stages["on_target"]["home_val"] == 0
-    assert syn_stages["possessions"]["away_val"] == 0
     assert syn_stages["reached_third"]["away_val"] == 0
     assert syn_stages["then_box"]["away_val"] == 0
 

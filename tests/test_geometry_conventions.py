@@ -380,10 +380,11 @@ def test_sheet02_entry_origin_lane_and_sheet01_density_underlay_alignment():
         conn2.cursor(), match_id=9001, home_id=10, away_id=20, processed_shots=processed_shots
     )
     assert home_density is not None
-    # 2 pass points (start + end) + 1 shot = 3 points, ALL at y = 10.0 -> row 0 (0..14.3), 0 in row 6 (85.7..100)
-    assert home_density["total_actions"] == 3
+    assert home_density["density_methodology"] == "in_possession_origins_only"
+    # 1 pass origin (no pass-end double count) + 1 shot = 2 points, ALL at y = 10.0 -> row 0 (0..14.3), 0 in row 6 (85.7..100)
+    assert home_density["total_actions"] == 2
     row0_sum = sum(home_density["grid"][0])
     row6_sum = sum(home_density["grid"][6])
-    assert row0_sum == 3, f"Expected all 3 left-flank points in top/left row 0, got grid={home_density['grid']}"
+    assert row0_sum == 2, f"Expected all 2 left-flank points in top/left row 0, got grid={home_density['grid']}"
     assert row6_sum == 0, f"Expected 0 points in bottom/right row 6, got grid={home_density['grid']}"
     conn2.close()

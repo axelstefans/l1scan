@@ -32,6 +32,66 @@ def _safe_pct(num: float, den: float, round_digits: int = 1) -> float:
     return round((num * 100.0) / den, round_digits) if den and den > 0 else 0.0
 
 
+def _opt_float(val: Any, round_digits: Optional[int] = None) -> Optional[float]:
+    if val is None:
+        return None
+    try:
+        f = float(val)
+        return round(f, round_digits) if round_digits is not None else f
+    except (ValueError, TypeError):
+        return None
+
+
+def _opt_int(val: Any) -> Optional[int]:
+    if val is None:
+        return None
+    try:
+        return int(round(float(val)))
+    except (ValueError, TypeError):
+        return None
+
+
+def _opt_pct(num: Optional[float], den: Optional[float], round_digits: int = 1) -> Optional[float]:
+    if num is None or den is None or den <= 0:
+        return None
+    return round((float(num) * 100.0) / float(den), round_digits)
+
+
+def _fmt_breakdown(
+    comp: Optional[int],
+    tot: Optional[int],
+    allow_numerator_only: bool = False,
+) -> Optional[str]:
+    """Format 'completed/total' strictly without impossible 'X/0' or phantom '0/0' strings."""
+    if comp is None:
+        return None
+    if tot is not None and (tot > 0 or comp == 0):
+        return f"{comp}/{tot}"
+    if allow_numerator_only:
+        return str(comp)
+    return None
+
+
+def _fmt_pair(first: Optional[int], second: Optional[int]) -> Optional[str]:
+    if first is None or second is None:
+        return None
+    return f"{first}/{second}"
+
+
+def _is_gk_position(pos: Optional[str]) -> bool:
+    p = (pos or "").strip().upper()
+    return p == "GK" or p == "G" or "GK" in p
+
+
+def _period_rank(period: Optional[str]) -> int:
+    p = (period or "").strip().upper()
+    if p in ("1T", "1ST"):
+        return 1
+    if p in ("2T", "2ND"):
+        return 2
+    return 3
+
+
 def fmt_stat(val: Any, kind: str = "int") -> str:
     """Format statistical numbers strictly without losing fixed trailing decimals or signs."""
     if val is None:
@@ -128,19 +188,98 @@ def _get_team_player_performances(cursor: sqlite3.Cursor, match_id: int, team_id
     s_row = cursor.execute("SELECT COUNT(*) as cnt FROM player_shots WHERE match_id = ? AND is_home = ? AND shot_type = 'save'", (match_id, opp_is_home)).fetchone()
     team_saves = int(s_row["cnt"]) if s_row else 0
 
+    # Read exact substitution minutes from match_substitution_incidents when available
+    sub_in_map: Dict[int, Dict[str, Any]] = {}
+    sub_out_map: Dict[int, Dict[str, Any]] = {}
+    try:
+        sub_inc_rows = cursor.execute(
+            """
+            SELECT player_in_id, player_in_name, player_out_id, player_out_name, minute, extra_minute
+            FROM match_substitution_incidents
+            WHERE match_id = ? AND team_id = ?
+            ORDER BY minute ASC, extra_minute ASC, id ASC
+            """,
+            (match_id, team_id),
+        ).fetchall()
+        for sr in sub_inc_rows:
+            s_dict = dict(sr)
+            sub_in_map[int(sr["player_in_id"])] = s_dict
+            sub_out_map[int(sr["player_out_id"])] = s_dict
+    except sqlite3.OperationalError:
+        pass
+
+    team_gks = [p for p in raw_players if _is_gk_position(p.get("position"))]
+    opp_goals: List[Tuple[int, int]] = []
+    if len(team_gks) > 1:
+        try:
+            g_rows = cursor.execute(
+                """
+                SELECT minute, period
+                FROM match_goal_incidents
+                WHERE match_id = ? AND team_id != ?
+                """,
+                (match_id, team_id),
+            ).fetchall()
+            opp_goals = [(_period_rank(g["period"]), int(g["minute"])) for g in g_rows]
+        except sqlite3.OperationalError:
+            opp_goals = []
+
+    def _sub_event_key(sub_rec: Dict[str, Any]) -> Tuple[int, int, bool]:
+        m_val = int(sub_rec["minute"])
+        ex_val = int(sub_rec.get("extra_minute") or 0)
+        is_ht = (m_val == 46 and ex_val == 0)
+        p_rank = 1 if m_val <= 45 else 2
+        return p_rank, m_val + ex_val, is_ht
+
+    def _compute_gk_goals_conceded(gk_pid: int, gk_was_sub: bool) -> Optional[int]:
+        if len(team_gks) <= 1:
+            return opponent_score
+        if len(opp_goals) != opponent_score:
+            return None
+        in_rec = sub_in_map.get(gk_pid)
+        out_rec = sub_out_map.get(gk_pid)
+        if gk_was_sub and in_rec is None:
+            return None
+        if (not gk_was_sub) and out_rec is None:
+            return None
+
+        in_key = _sub_event_key(in_rec) if in_rec is not None else None
+        out_key = _sub_event_key(out_rec) if out_rec is not None else None
+        conceded = 0
+        for g_rank, g_min in opp_goals:
+            after_in = True
+            if in_key is not None:
+                in_rank, in_eff, in_ht = in_key
+                after_in = (g_rank >= 2) if in_ht else ((g_rank, g_min) > (in_rank, in_eff))
+            before_out = True
+            if out_key is not None:
+                out_rank, out_eff, out_ht = out_key
+                before_out = (g_rank <= 1) if out_ht else ((g_rank, g_min) <= (out_rank, out_eff))
+            if after_in and before_out:
+                conceded += 1
+        return conceded
+
     result = []
     for p in raw_players:
         pid, mins, was_sub = p["player_id"], int(p["minutes_played"]), bool(p["was_substitute"])
-        subbed_in_min, rep_name = None, None
+        subbed_in_min: Optional[int] = None
+        subbed_in_extra: Optional[int] = None
+        rep_name: Optional[str] = None
         if was_sub:
+            sub_rec = sub_in_map.get(pid)
             rep_id = p.get("replaced_player_id")
-            if rep_id and rep_id in starters_map:
+            if sub_rec is not None:
+                subbed_in_min = int(sub_rec["minute"])
+                ex_m = int(sub_rec.get("extra_minute") or 0)
+                subbed_in_extra = ex_m if ex_m > 0 else None
+                rep_name = sub_rec.get("player_out_name")
+                if not rep_name and sub_rec.get("player_out_id") in starters_map:
+                    rep_name = starters_map[int(sub_rec["player_out_id"])]["name"]
+            elif rep_id and rep_id in starters_map:
                 rep_name = starters_map[rep_id]["name"]
                 subbed_in_min = int(starters_map[rep_id]["minutes_played"])
             elif rep_id and rep_id in replaced_names:
                 rep_name = replaced_names[rep_id]
-            if subbed_in_min is None:
-                subbed_in_min = max(0, 90 - mins)
 
         acc_pct, passes_comp, passes_tot = p.get("accurate_passes_pct"), p.get("accurate_passes") or 0, 0
         if pid in passes_map:
@@ -156,19 +295,20 @@ def _get_team_player_performances(cursor: sqlite3.Cursor, match_id: int, team_id
             passes_comp = round(passes_tot * (acc_pct / 100.0))
 
         pos = p.get("position") or "SUB"
-        is_gk = pos.upper() == "GK" or pos.upper() == "G" or "GK" in pos.upper()
-        if is_gk and not was_sub:
+        is_gk = _is_gk_position(pos)
+        if p.get("saves") is not None:
+            saves_cnt: Optional[int] = int(p["saves"])
+        elif is_gk and not was_sub and len(team_gks) == 1:
             saves_cnt = team_saves
-        elif is_gk and was_sub:
-            saves_cnt = int(p["saves"]) if p.get("saves") is not None else None
         else:
-            saves_cnt = int(p["saves"]) if p.get("saves") is not None else None
-        goals_conceded = opponent_score if is_gk else 0
+            saves_cnt = None
+        goals_conceded: Optional[int] = _compute_gk_goals_conceded(pid, was_sub) if is_gk else 0
         xg_val = p.get("expected_goals") if p.get("expected_goals") is not None else xg_map.get(pid, 0.0)
 
         result.append({
             "player_id": pid, "jersey_number": p.get("shirt_number"), "name": p["name"], "position": pos,
             "was_substitute": was_sub, "minutes_played": mins, "subbed_in_minute": subbed_in_min,
+            "subbed_in_extra_minute": subbed_in_extra,
             "replaced_player_name": rep_name,
             "sofascore_rating": _safe_float(p.get("sofascore_rating"), None, 1) if p.get("sofascore_rating") is not None else None,
             "goals": int(p.get("goals") or 0), "assists": int(p.get("assists") or 0),
@@ -308,15 +448,37 @@ def _get_venue_and_referee(cursor: sqlite3.Cursor, match_row: sqlite3.Row, home_
         return venue, {
             "referee_id": ref_id, "name": r_row["name"], "country": r_row["country"], "sample_matches": games,
             "yellow_cards_per_match": round(yc / games, 2) if games > 0 else None,
-            "red_cards_per_match": round(rc / games, 2) if games > 0 else None, "is_small_sample": games < 10,
+            "red_cards_per_match": round(rc / games, 2) if games > 0 else None,
+            "is_small_sample": games < 10,
+            "small_sample_threshold": 10,
         }
-    return venue, {"referee_id": ref_id, "name": None, "country": None, "sample_matches": 0, "yellow_cards_per_match": None, "red_cards_per_match": None, "is_small_sample": True}
+    return venue, {
+        "referee_id": ref_id, "name": None, "country": None, "sample_matches": 0,
+        "yellow_cards_per_match": None, "red_cards_per_match": None,
+        "is_small_sample": True, "small_sample_threshold": 10,
+    }
 
 
 def _get_goals_and_game_state(cursor: sqlite3.Cursor, match_id: int, home_id: int, away_id: int, home_name: str, away_name: str):
-    raw = cursor.execute("SELECT minute, period, team_id, player_name, incident_type, is_corner_origin FROM match_goal_incidents WHERE match_id = ? ORDER BY minute ASC, period ASC", (match_id,)).fetchall()
+    raw = cursor.execute(
+        """
+        SELECT minute, period, team_id, player_name, incident_type, is_corner_origin
+        FROM match_goal_incidents
+        WHERE match_id = ?
+        ORDER BY
+            CASE
+                WHEN UPPER(COALESCE(period, '')) IN ('1T', '1ST') THEN 1
+                WHEN UPPER(COALESCE(period, '')) IN ('2T', '2ND') THEN 2
+                ELSE 3
+            END ASC,
+            minute ASC,
+            rowid ASC
+        """,
+        (match_id,),
+    ).fetchall()
     goals_list, rh, ra = [], 0, 0
     timeline = [(0, 0, 0)]
+    max_timeline_min = 90
     for g in raw:
         min_val, per, t_id, p_name, inc_t, is_corn = int(g["minute"]), str(g["period"]), int(g["team_id"]), str(g["player_name"]), str(g["incident_type"]), bool(g["is_corner_origin"])
         disp = "Autogol" if inc_t == "ownGoal" else ("Penalti" if inc_t == "penalty" else ("Corner" if is_corn else "Jugada"))
@@ -324,9 +486,24 @@ def _get_goals_and_game_state(cursor: sqlite3.Cursor, match_id: int, home_id: in
             rh += 1
         else:
             ra += 1
-        goals_list.append({"minute": min_val, "minute_display": f"{min_val}'", "period": per, "team_id": t_id, "player_name": p_name, "incident_type": disp, "assister_name": None, "score": f"{rh}-{ra}"})
-        timeline.append((min_val, rh, ra))
-    timeline.append((90, rh, ra))
+        p_rank = _period_rank(per)
+        if p_rank == 1 and min_val > 45:
+            min_disp = f"45+{min_val - 45}'"
+            tl_min = 45
+        elif min_val > 90:
+            min_disp = f"90+{min_val - 90}'"
+            tl_min = min_val
+        else:
+            min_disp = f"{min_val}'"
+            tl_min = min_val
+        max_timeline_min = max(max_timeline_min, tl_min)
+        goals_list.append({
+            "minute": min_val, "minute_display": min_disp, "period": per, "team_id": t_id,
+            "player_name": p_name, "incident_type": disp, "assister_name": None, "score": f"{rh}-{ra}",
+        })
+        timeline.append((tl_min, rh, ra))
+    total_dur = max(90, max_timeline_min)
+    timeline.append((total_dur, rh, ra))
 
     lm, dm, tm = 0, 0, 0
     for i in range(len(timeline) - 1):
@@ -339,10 +516,17 @@ def _get_goals_and_game_state(cursor: sqlite3.Cursor, match_id: int, home_id: in
         else:
             dm += dur
 
+    criterion = (
+        "Tiempo reglamentario estandar (90 min)"
+        if total_dur == 90
+        else f"Tiempo efectivo hasta ultimo gol ({total_dur} min)"
+    )
     return goals_list, {
-        "total_duration_minutes": 90, "lead_minutes": lm, "lead_pct": round(lm * 100.0 / 90, 1),
-        "draw_minutes": dm, "draw_pct": round(dm * 100.0 / 90, 1), "trail_minutes": tm, "trail_pct": round(tm * 100.0 / 90, 1),
-        "criterion": "Tiempo reglamentario estandar (90 min)",
+        "total_duration_minutes": total_dur,
+        "lead_minutes": lm, "lead_pct": round(lm * 100.0 / total_dur, 1),
+        "draw_minutes": dm, "draw_pct": round(dm * 100.0 / total_dur, 1),
+        "trail_minutes": tm, "trail_pct": round(tm * 100.0 / total_dur, 1),
+        "criterion": criterion,
     }
 
 
@@ -468,24 +652,24 @@ def _get_half_period_stats(cursor: sqlite3.Cursor, match_id: int, home_id: int, 
 
         halves.append({
             "period": per,
-            "home_goals": int(hm.get("goals") or 0),
-            "away_goals": int(am.get("goals") or 0),
-            "home_corners": int(hm.get("corner_kicks") or 0),
-            "away_corners": int(am.get("corner_kicks") or 0),
+            "home_goals": _opt_int(hm.get("goals")),
+            "away_goals": _opt_int(am.get("goals")),
+            "home_corners": _opt_int(hm.get("corner_kicks")),
+            "away_corners": _opt_int(am.get("corner_kicks")),
             "home_fouls": h_fouls,
             "away_fouls": a_fouls,
-            "home_yellow_cards": int(hm.get("yellow_cards") or 0),
-            "away_yellow_cards": int(am.get("yellow_cards") or 0),
-            "home_possession": float(hm.get("possession") or 50.0),
-            "away_possession": float(am.get("possession") or 50.0),
-            "home_shots": int(hf["shots_total"]) if hf.get("shots_total") is not None else None,
-            "away_shots": int(af["shots_total"]) if af.get("shots_total") is not None else None,
-            "home_shots_on_target": int(hf["shots_on_target"]) if hf.get("shots_on_target") is not None else None,
-            "away_shots_on_target": int(af["shots_on_target"]) if af.get("shots_on_target") is not None else None,
-            "home_xg": round(float(hf["xg"]), 2) if hf.get("xg") is not None else None,
-            "away_xg": round(float(af["xg"]), 2) if af.get("xg") is not None else None,
-            "home_xgot": round(float(hf["xgot"]), 2) if hf.get("xgot") is not None else None,
-            "away_xgot": round(float(af["xgot"]), 2) if af.get("xgot") is not None else None,
+            "home_yellow_cards": _opt_int(hm.get("yellow_cards")),
+            "away_yellow_cards": _opt_int(am.get("yellow_cards")),
+            "home_possession": _opt_float(hm.get("possession"), 1),
+            "away_possession": _opt_float(am.get("possession"), 1),
+            "home_shots": _opt_int(hf.get("shots_total")),
+            "away_shots": _opt_int(af.get("shots_total")),
+            "home_shots_on_target": _opt_int(hf.get("shots_on_target")),
+            "away_shots_on_target": _opt_int(af.get("shots_on_target")),
+            "home_xg": _opt_float(hf.get("xg"), 2),
+            "away_xg": _opt_float(af.get("xg"), 2),
+            "home_xgot": _opt_float(hf.get("xgot"), 2),
+            "away_xgot": _opt_float(af.get("xgot"), 2),
             "fouls_source": fouls_source,
             "shots_source": shots_source,
         })
@@ -579,79 +763,172 @@ def build_match_sheet_03_datahub(db: sqlite3.Connection, match_id: int) -> Dict[
     home_shot_typology = _get_shot_typology(cursor, match_id, True)
     away_shot_typology = _get_shot_typology(cursor, match_id, False)
 
-    h_dist_sum, h_dist_cnt = _safe_float(tmm_h.get("shot_dist_sum_for"), 0.0), _safe_int(tmm_h.get("shot_dist_count_for"), 0)
-    h_avg_dist = round(h_dist_sum / h_dist_cnt, 1) if h_dist_cnt > 0 else 0.0
-    a_dist_sum, a_dist_cnt = _safe_float(tmm_a.get("shot_dist_sum_for"), 0.0), _safe_int(tmm_a.get("shot_dist_count_for"), 0)
-    a_avg_dist = round(a_dist_sum / a_dist_cnt, 1) if a_dist_cnt > 0 else 0.0
+    h_dist_sum, h_dist_cnt = _opt_float(tmm_h.get("shot_dist_sum_for")), _opt_int(tmm_h.get("shot_dist_count_for"))
+    h_avg_dist = round(h_dist_sum / h_dist_cnt, 1) if (h_dist_sum is not None and h_dist_cnt is not None and h_dist_cnt > 0) else None
+    a_dist_sum, a_dist_cnt = _opt_float(tmm_a.get("shot_dist_sum_for")), _opt_int(tmm_a.get("shot_dist_count_for"))
+    a_avg_dist = round(a_dist_sum / a_dist_cnt, 1) if (a_dist_sum is not None and a_dist_cnt is not None and a_dist_cnt > 0) else None
+
+    h_xg_sofa, a_xg_sofa = _opt_float(tmm_h.get("xg_for"), 2), _opt_float(tmm_a.get("xg_for"), 2)
+    h_xg_fs, a_xg_fs = _opt_float(fs_h.get("xg"), 2), _opt_float(fs_a.get("xg"), 2)
+    h_npxg, a_npxg = _opt_float(tmm_h.get("npxg_for"), 2), _opt_float(tmm_a.get("npxg_for"), 2)
+    h_xgot, a_xgot = _opt_float(fs_h.get("xgot"), 2), _opt_float(fs_a.get("xgot"), 2)
+    h_shots_tot = _opt_int(fs_h.get("shots_total") if fs_h.get("shots_total") is not None else tmm_h.get("shots_for"))
+    a_shots_tot = _opt_int(fs_a.get("shots_total") if fs_a.get("shots_total") is not None else tmm_a.get("shots_for"))
+    h_sot = _opt_int(fs_h.get("shots_on_target") if fs_h.get("shots_on_target") is not None else tmm_h.get("shots_on_target_for"))
+    a_sot = _opt_int(fs_a.get("shots_on_target") if fs_a.get("shots_on_target") is not None else tmm_a.get("shots_on_target_for"))
+    h_shots_off, a_shots_off = _opt_int(fs_h.get("shots_off_target")), _opt_int(fs_a.get("shots_off_target"))
+    h_shots_blk, a_shots_blk = _opt_int(fs_h.get("shots_blocked")), _opt_int(fs_a.get("shots_blocked"))
+    h_shots_in = _opt_int(fs_h.get("shots_inside_box") if fs_h.get("shots_inside_box") is not None else tmm_h.get("shots_inside_box_for"))
+    a_shots_in = _opt_int(fs_a.get("shots_inside_box") if fs_a.get("shots_inside_box") is not None else tmm_a.get("shots_inside_box_for"))
+    h_shots_out = _opt_int(fs_h.get("shots_outside_box") if fs_h.get("shots_outside_box") is not None else tmm_h.get("shots_outside_box_for"))
+    a_shots_out = _opt_int(fs_a.get("shots_outside_box") if fs_a.get("shots_outside_box") is not None else tmm_a.get("shots_outside_box_for"))
+    h_wood, a_wood = _opt_int(fs_h.get("hit_woodwork")), _opt_int(fs_a.get("hit_woodwork"))
+    h_bc, a_bc = _opt_int(fs_h.get("big_chances")), _opt_int(fs_a.get("big_chances"))
+    h_bc_bd = _fmt_pair(_opt_int(fs_h.get("big_chances_scored")), _opt_int(fs_h.get("big_chances_missed")))
+    a_bc_bd = _fmt_pair(_opt_int(fs_a.get("big_chances_scored")), _opt_int(fs_a.get("big_chances_missed")))
 
     attack_metrics = [
-        _row("xg_sofascore", "Goles Esperados (xG - Sofascore)", _safe_float(tmm_h.get("xg_for"), 0.0, 2), _safe_float(tmm_a.get("xg_for"), 0.0, 2), "sofascore"),
-        _row("xg_flashscore", "Goles Esperados (xG - Flashscore)", _safe_float(fs_h.get("xg"), 0.0, 2), _safe_float(fs_a.get("xg"), 0.0, 2), "flashscore"),
-        _row("npxg", "xG Sin Penaltis (np-xG)", _safe_float(tmm_h.get("npxg_for"), 0.0, 2), _safe_float(tmm_a.get("npxg_for"), 0.0, 2), "sofascore"),
-        _row("xgot", "xG a Puerta (xGOT)", _safe_float(fs_h.get("xgot"), 0.0, 2), _safe_float(fs_a.get("xgot"), 0.0, 2), "flashscore"),
+        _row("xg_sofascore", "Goles Esperados (xG - Sofascore)", h_xg_sofa, a_xg_sofa, "sofascore"),
+        _row("xg_flashscore", "Goles Esperados (xG - Flashscore)", h_xg_fs, a_xg_fs, "flashscore"),
+        _row("npxg", "xG Sin Penaltis (np-xG)", h_npxg, a_npxg, "sofascore"),
+        _row("xgot", "xG a Puerta (xGOT)", h_xgot, a_xgot, "flashscore"),
         _row("goals", "Goles Reales", int(match_row["home_score"] or 0), int(match_row["away_score"] or 0), "consensus"),
-        _row("shots_total", "Tiros Totales", _safe_int(fs_h.get("shots_total") if fs_h.get("shots_total") is not None else tmm_h.get("shots_for")), _safe_int(fs_a.get("shots_total") if fs_a.get("shots_total") is not None else tmm_a.get("shots_for")), "consensus"),
-        _row("shots_on_target", "Tiros a Puerta", _safe_int(fs_h.get("shots_on_target") if fs_h.get("shots_on_target") is not None else tmm_h.get("shots_on_target_for")), _safe_int(fs_a.get("shots_on_target") if fs_a.get("shots_on_target") is not None else tmm_a.get("shots_on_target_for")), "consensus"),
-        _row("shots_off_target", "Tiros Desviados", _safe_int(fs_h.get("shots_off_target")), _safe_int(fs_a.get("shots_off_target")), "flashscore", higher_is_better=False),
-        _row("shots_blocked", "Tiros Bloqueados", _safe_int(fs_h.get("shots_blocked")), _safe_int(fs_a.get("shots_blocked")), "flashscore", higher_is_better=False),
-        _row("shots_inside_box", "Tiros Dentro del Area", _safe_int(fs_h.get("shots_inside_box") if fs_h.get("shots_inside_box") is not None else tmm_h.get("shots_inside_box_for")), _safe_int(fs_a.get("shots_inside_box") if fs_a.get("shots_inside_box") is not None else tmm_a.get("shots_inside_box_for")), "flashscore"),
-        _row("shots_outside_box", "Tiros Fuera del Area", _safe_int(fs_h.get("shots_outside_box") if fs_h.get("shots_outside_box") is not None else tmm_h.get("shots_outside_box_for")), _safe_int(fs_a.get("shots_outside_box") if fs_a.get("shots_outside_box") is not None else tmm_a.get("shots_outside_box_for")), "flashscore"),
-        _row("hit_woodwork", "Tiros al Poste", _safe_int(fs_h.get("hit_woodwork")), _safe_int(fs_a.get("hit_woodwork")), "flashscore"),
+        _row("shots_total", "Tiros Totales", h_shots_tot, a_shots_tot, "consensus"),
+        _row("shots_on_target", "Tiros a Puerta", h_sot, a_sot, "consensus"),
+        _row("shots_off_target", "Tiros Desviados", h_shots_off, a_shots_off, "flashscore", higher_is_better=False),
+        _row("shots_blocked", "Tiros Bloqueados", h_shots_blk, a_shots_blk, "flashscore", higher_is_better=False),
+        _row("shots_inside_box", "Tiros Dentro del Area", h_shots_in, a_shots_in, "flashscore" if fs_h.get("shots_inside_box") is not None else "sofascore"),
+        _row("shots_outside_box", "Tiros Fuera del Area", h_shots_out, a_shots_out, "flashscore" if fs_h.get("shots_outside_box") is not None else "sofascore"),
+        _row("hit_woodwork", "Tiros al Poste", h_wood, a_wood, "flashscore"),
         _row("avg_shot_distance", "Distancia Promedio de Tiro", h_avg_dist, a_avg_dist, "sofascore", unit="m", higher_is_better=False),
-        _row("big_chances", "Grandes Ocasiones", _safe_int(fs_h.get("big_chances")), _safe_int(fs_a.get("big_chances")), "flashscore"),
-        _row("big_chances_breakdown", "Grandes Ocasiones (Anotadas / Falladas)", f"{_safe_int(fs_h.get('big_chances_scored'))}/{_safe_int(fs_h.get('big_chances_missed'))}", f"{_safe_int(fs_a.get('big_chances_scored'))}/{_safe_int(fs_a.get('big_chances_missed'))}", "flashscore"),
+        _row("big_chances", "Grandes Ocasiones", h_bc, a_bc, "flashscore"),
+        _row("big_chances_breakdown", "Grandes Ocasiones (Anotadas / Falladas)", h_bc_bd, a_bc_bd, "flashscore"),
     ]
 
-    h_poss = _safe_float(fs_h.get("possession") if fs_h.get("possession") is not None else mps_h.get("possession"), 50.0, 1)
-    a_poss = _safe_float(fs_a.get("possession") if fs_a.get("possession") is not None else mps_a.get("possession"), 50.0, 1)
-    h_p_comp = _safe_int(tmm_h.get("passes_completed") if tmm_h.get("passes_completed") is not None else fs_h.get("passes_completed"))
-    h_p_tot = _safe_int(tmm_h.get("passes_total") if tmm_h.get("passes_total") is not None else fs_h.get("passes_total"))
-    a_p_comp = _safe_int(tmm_a.get("passes_completed") if tmm_a.get("passes_completed") is not None else fs_a.get("passes_completed"))
-    a_p_tot = _safe_int(tmm_a.get("passes_total") if tmm_a.get("passes_total") is not None else fs_a.get("passes_total"))
-    h_ft_comp = _safe_int(fs_h.get("passes_final_third_completed") if fs_h.get("passes_final_third_completed") is not None else tmm_h.get("final_third_passes_for"))
-    h_ft_tot = _safe_int(fs_h.get("passes_final_third_total"))
-    a_ft_comp = _safe_int(fs_a.get("passes_final_third_completed") if fs_a.get("passes_final_third_completed") is not None else tmm_a.get("final_third_passes_for"))
-    a_ft_tot = _safe_int(fs_a.get("passes_final_third_total"))
-    h_cross_comp, h_cross_tot = _safe_int(fs_h.get("crosses_completed") if fs_h.get("crosses_completed") is not None else tmm_h.get("crosses_completed")), _safe_int(fs_h.get("crosses_total"))
-    a_cross_comp, a_cross_tot = _safe_int(fs_a.get("crosses_completed") if fs_a.get("crosses_completed") is not None else tmm_a.get("crosses_completed")), _safe_int(fs_a.get("crosses_total"))
-    h_long_comp, h_long_tot = _safe_int(fs_h.get("long_balls_completed")), _safe_int(fs_h.get("long_balls_total"))
-    a_long_comp, a_long_tot = _safe_int(fs_a.get("long_balls_completed")), _safe_int(fs_a.get("long_balls_total"))
+    h_poss = _opt_float(fs_h.get("possession") if fs_h.get("possession") is not None else mps_h.get("possession"), 1)
+    a_poss = _opt_float(fs_a.get("possession") if fs_a.get("possession") is not None else mps_a.get("possession"), 1)
+    h_p_comp = _opt_int(tmm_h.get("passes_completed") if tmm_h.get("passes_completed") is not None else fs_h.get("passes_completed"))
+    h_p_tot = _opt_int(tmm_h.get("passes_total") if tmm_h.get("passes_total") is not None else fs_h.get("passes_total"))
+    a_p_comp = _opt_int(tmm_a.get("passes_completed") if tmm_a.get("passes_completed") is not None else fs_a.get("passes_completed"))
+    a_p_tot = _opt_int(tmm_a.get("passes_total") if tmm_a.get("passes_total") is not None else fs_a.get("passes_total"))
+    h_p_acc = _opt_pct(h_p_comp, h_p_tot, 1)
+    a_p_acc = _opt_pct(a_p_comp, a_p_tot, 1)
+    h_p_comp_disp = f"{h_p_comp} ({h_p_acc}%)" if (h_p_comp is not None and h_p_acc is not None) else (str(h_p_comp) if h_p_comp is not None else None)
+    a_p_comp_disp = f"{a_p_comp} ({a_p_acc}%)" if (a_p_comp is not None and a_p_acc is not None) else (str(a_p_comp) if a_p_comp is not None else None)
+
+    h_ft_comp = _opt_int(fs_h.get("passes_final_third_completed") if fs_h.get("passes_final_third_completed") is not None else tmm_h.get("final_third_passes_for"))
+    h_ft_tot = _opt_int(fs_h.get("passes_final_third_total"))
+    a_ft_comp = _opt_int(fs_a.get("passes_final_third_completed") if fs_a.get("passes_final_third_completed") is not None else tmm_a.get("final_third_passes_for"))
+    a_ft_tot = _opt_int(fs_a.get("passes_final_third_total"))
+    h_ft_disp = _fmt_breakdown(h_ft_comp, h_ft_tot, allow_numerator_only=True)
+    a_ft_disp = _fmt_breakdown(a_ft_comp, a_ft_tot, allow_numerator_only=True)
+    ft_source = "flashscore" if (h_ft_tot is not None and a_ft_tot is not None) else "sofascore"
+
+    h_cross_comp = _opt_int(fs_h.get("crosses_completed") if fs_h.get("crosses_completed") is not None else tmm_h.get("crosses_completed"))
+    h_cross_tot = _opt_int(fs_h.get("crosses_total"))
+    a_cross_comp = _opt_int(fs_a.get("crosses_completed") if fs_a.get("crosses_completed") is not None else tmm_a.get("crosses_completed"))
+    a_cross_tot = _opt_int(fs_a.get("crosses_total"))
+    h_cross_disp = _fmt_breakdown(h_cross_comp, h_cross_tot, allow_numerator_only=True)
+    a_cross_disp = _fmt_breakdown(a_cross_comp, a_cross_tot, allow_numerator_only=True)
+    cross_source = "flashscore" if (h_cross_tot is not None and a_cross_tot is not None) else "sofascore"
+
+    h_long_comp, h_long_tot = _opt_int(fs_h.get("long_balls_completed")), _opt_int(fs_h.get("long_balls_total"))
+    a_long_comp, a_long_tot = _opt_int(fs_a.get("long_balls_completed")), _opt_int(fs_a.get("long_balls_total"))
+    h_long_disp = _fmt_breakdown(h_long_comp, h_long_tot)
+    a_long_disp = _fmt_breakdown(a_long_comp, a_long_tot)
+
+    h_fwd, a_fwd = _opt_int(tmm_h.get("forward_passes")), _opt_int(tmm_a.get("forward_passes"))
+    h_pbox, a_pbox = _opt_int(tmm_h.get("passes_into_box")), _opt_int(tmm_a.get("passes_into_box"))
+    h_prog_p, a_prog_p = _opt_int(tmm_h.get("progressive_passes")), _opt_int(tmm_a.get("progressive_passes"))
+    h_prog_c, a_prog_c = _opt_int(tmm_h.get("progressive_carries")), _opt_int(tmm_a.get("progressive_carries"))
+    h_kp, a_kp = _opt_int(fs_h.get("key_passes")), _opt_int(fs_a.get("key_passes"))
+    h_tbox, a_tbox = _opt_int(fs_h.get("touches_in_box")), _opt_int(fs_a.get("touches_in_box"))
+    h_drib, a_drib = _opt_int(tmm_h.get("successful_dribbles")), _opt_int(tmm_a.get("successful_dribbles"))
 
     passing_metrics = [
         _row("possession", "Posesion de Balon", h_poss, a_poss, "consensus", unit="%"),
         _row("passes_total", "Pases Totales (Intentados)", h_p_tot, a_p_tot, "sofascore"),
-        _row("passes_completed", "Pases Completados", f"{h_p_comp} ({_safe_pct(h_p_comp, h_p_tot, 1)}%)", f"{a_p_comp} ({_safe_pct(a_p_comp, a_p_tot, 1)}%)", "sofascore"),
-        _row("pass_accuracy_pct", "Precision de Pases", _safe_pct(h_p_comp, h_p_tot, 1), _safe_pct(a_p_comp, a_p_tot, 1), "consensus", unit="%"),
-        _row("forward_passes", "Pases Hacia Adelante", _safe_int(tmm_h.get("forward_passes")), _safe_int(tmm_a.get("forward_passes")), "sofascore"),
-        _row("passes_final_third", "Pases en Ultimo Tercio", f"{h_ft_comp}/{h_ft_tot}", f"{a_ft_comp}/{a_ft_tot}", "flashscore"),
-        _row("passes_into_box", "Pases al Area", _safe_int(tmm_h.get("passes_into_box")), _safe_int(tmm_a.get("passes_into_box")), "sofascore"),
-        _row("progressive_passes", "Pases Progresivos", _safe_int(tmm_h.get("progressive_passes")), _safe_int(tmm_a.get("progressive_passes")), "sofascore"),
-        _row("progressive_carries", "Conducciones Progresivas", _safe_int(tmm_h.get("progressive_carries")), _safe_int(tmm_a.get("progressive_carries")), "sofascore"),
-        _row("key_passes", "Pases Clave", _safe_int(fs_h.get("key_passes")), _safe_int(fs_a.get("key_passes")), "flashscore"),
-        _row("crosses_breakdown", "Centros (Completados / Intentados)", f"{h_cross_comp}/{h_cross_tot}", f"{a_cross_comp}/{a_cross_tot}", "flashscore"),
-        _row("long_balls_breakdown", "Balones Largos (Completados / Intentados)", f"{h_long_comp}/{h_long_tot}", f"{a_long_comp}/{a_long_tot}", "flashscore"),
-        _row("touches_in_box", "Toques en el Area", _safe_int(fs_h.get("touches_in_box")), _safe_int(fs_a.get("touches_in_box")), "flashscore"),
-        _row("successful_dribbles", "Regates Exitosos", _safe_int(tmm_h.get("successful_dribbles")), _safe_int(tmm_a.get("successful_dribbles")), "sofascore"),
+        _row("passes_completed", "Pases Completados", h_p_comp_disp, a_p_comp_disp, "sofascore"),
+        _row("pass_accuracy_pct", "Precision de Pases", h_p_acc, a_p_acc, "consensus", unit="%"),
+        _row("forward_passes", "Pases Hacia Adelante", h_fwd, a_fwd, "sofascore"),
+        _row("passes_final_third", "Pases en Ultimo Tercio", h_ft_disp, a_ft_disp, ft_source),
+        _row("passes_into_box", "Pases al Area", h_pbox, a_pbox, "sofascore"),
+        _row("progressive_passes", "Pases Progresivos", h_prog_p, a_prog_p, "sofascore"),
+        _row("progressive_carries", "Conducciones Progresivas", h_prog_c, a_prog_c, "sofascore"),
+        _row("key_passes", "Pases Clave", h_kp, a_kp, "flashscore"),
+        _row("crosses_breakdown", "Centros (Completados / Intentados)", h_cross_disp, a_cross_disp, cross_source),
+        _row("long_balls_breakdown", "Balones Largos (Completados / Intentados)", h_long_disp, a_long_disp, "flashscore"),
+        _row("touches_in_box", "Toques en el Area", h_tbox, a_tbox, "flashscore"),
+        _row("successful_dribbles", "Regates Exitosos", h_drib, a_drib, "sofascore"),
     ]
 
-    h_f3, a_f3 = _safe_int(tmm_h.get("final_third_passes_for")), _safe_int(tmm_a.get("final_third_passes_for"))
-    tot_f3 = h_f3 + a_f3
-    h_tilt_val = round(h_f3 * 100.0 / tot_f3, 1) if tot_f3 > 0 else 50.0
-    a_tilt_val = round(100.0 - h_tilt_val, 1) if tot_f3 > 0 else 50.0
-    h_tw, h_tt = _safe_int(fs_h.get("tackles_won")), _safe_int(fs_h.get("tackles_total") if fs_h.get("tackles_total") is not None else tmm_h.get("tackles"))
-    a_tw, a_tt = _safe_int(fs_a.get("tackles_won")), _safe_int(fs_a.get("tackles_total") if fs_a.get("tackles_total") is not None else tmm_a.get("tackles"))
+    h_f3, a_f3 = _opt_int(tmm_h.get("final_third_passes_for")), _opt_int(tmm_a.get("final_third_passes_for"))
+    if h_f3 is not None and a_f3 is not None and (h_f3 + a_f3) > 0:
+        tot_f3 = h_f3 + a_f3
+        h_tilt_val: Optional[float] = round(h_f3 * 100.0 / tot_f3, 1)
+        a_tilt_val: Optional[float] = round(100.0 - h_tilt_val, 1)
+    else:
+        h_tilt_val = None
+        a_tilt_val = None
+
+    h_tw = _opt_int(fs_h.get("tackles_won"))
+    h_tt = _opt_int(fs_h.get("tackles_total") if fs_h.get("tackles_total") is not None else tmm_h.get("tackles"))
+    a_tw = _opt_int(fs_a.get("tackles_won"))
+    a_tt = _opt_int(fs_a.get("tackles_total") if fs_a.get("tackles_total") is not None else tmm_a.get("tackles"))
+    h_tkl_disp = _fmt_breakdown(h_tw, h_tt)
+    a_tkl_disp = _fmt_breakdown(a_tw, a_tt)
+
+    # Option B (match-level symmetric saves): prefer Flashscore when both teams present;
+    # otherwise fallback symmetrically to SUM(player_match_stats.saves) across active GKs per team.
+    fs_saves_h, fs_saves_a = _opt_int(fs_h.get("saves")), _opt_int(fs_a.get("saves"))
+    pms_gk_saves: Dict[int, int] = {}
+    try:
+        gk_s_rows = cursor.execute(
+            """
+            SELECT team_id,
+                   SUM(CASE WHEN saves IS NOT NULL THEN saves ELSE 0 END) AS saves_sum,
+                   SUM(CASE WHEN saves IS NOT NULL THEN 1 ELSE 0 END) AS nonnull_cnt
+            FROM player_match_stats
+            WHERE match_id = ? AND minutes_played IS NOT NULL AND minutes_played > 0
+              AND (UPPER(COALESCE(position, '')) IN ('GK', 'G') OR UPPER(COALESCE(position, '')) LIKE '%GK%')
+            GROUP BY team_id
+            """,
+            (match_id,),
+        ).fetchall()
+        for r_gk in gk_s_rows:
+            if r_gk["team_id"] is not None and int(r_gk["nonnull_cnt"] or 0) > 0:
+                pms_gk_saves[int(r_gk["team_id"])] = int(r_gk["saves_sum"] or 0)
+    except sqlite3.OperationalError:
+        pass
+
+    if fs_saves_h is not None and fs_saves_a is not None:
+        h_saves_val, a_saves_val, saves_source = fs_saves_h, fs_saves_a, "flashscore"
+    elif home_id in pms_gk_saves and away_id in pms_gk_saves:
+        h_saves_val, a_saves_val, saves_source = pms_gk_saves[home_id], pms_gk_saves[away_id], "sofascore"
+    else:
+        h_saves_val, a_saves_val, saves_source = None, None, "flashscore"
+
+    h_duels, a_duels = _opt_int(fs_h.get("duels_won")), _opt_int(fs_a.get("duels_won"))
+    h_int = _opt_int(fs_h.get("interceptions") if fs_h.get("interceptions") is not None else tmm_h.get("interceptions"))
+    a_int = _opt_int(fs_a.get("interceptions") if fs_a.get("interceptions") is not None else tmm_a.get("interceptions"))
+    h_clr = _opt_int(fs_h.get("clearances") if fs_h.get("clearances") is not None else tmm_h.get("clearances"))
+    a_clr = _opt_int(fs_a.get("clearances") if fs_a.get("clearances") is not None else tmm_a.get("clearances"))
+    h_def, a_def = _opt_int(tmm_h.get("defensive_actions")), _opt_int(tmm_a.get("defensive_actions"))
+    h_def_hi, a_def_hi = _opt_int(tmm_h.get("defensive_actions_high")), _opt_int(tmm_a.get("defensive_actions_high"))
+    h_rec_hi, a_rec_hi = _opt_int(tmm_h.get("high_recoveries")), _opt_int(tmm_a.get("high_recoveries"))
+    h_gp, a_gp = _opt_float(fs_h.get("goals_prevented"), 2), _opt_float(fs_a.get("goals_prevented"), 2)
 
     defense_metrics = [
         _row("field_tilt", "Inclinacion de Campo (Field Tilt)", h_tilt_val, a_tilt_val, "derived", unit="%"),
-        _row("duels_won", "Duelos Ganados", _safe_int(fs_h.get("duels_won")), _safe_int(fs_a.get("duels_won")), "flashscore"),
-        _row("tackles_breakdown", "Entradas Ganadas (Exitosas / Totales)", f"{h_tw}/{h_tt}", f"{a_tw}/{a_tt}", "flashscore"),
-        _row("interceptions", "Intercepciones", _safe_int(fs_h.get("interceptions") if fs_h.get("interceptions") is not None else tmm_h.get("interceptions")), _safe_int(fs_a.get("interceptions") if fs_a.get("interceptions") is not None else tmm_a.get("interceptions")), "consensus"),
-        _row("clearances", "Despejes", _safe_int(fs_h.get("clearances") if fs_h.get("clearances") is not None else tmm_h.get("clearances")), _safe_int(fs_a.get("clearances") if fs_a.get("clearances") is not None else tmm_a.get("clearances")), "consensus"),
-        _row("defensive_actions", "Total Acciones Defensivas", _safe_int(tmm_h.get("defensive_actions")), _safe_int(tmm_a.get("defensive_actions")), "sofascore"),
-        _row("defensive_actions_high", "Acciones Defensivas Altas", _safe_int(tmm_h.get("defensive_actions_high")), _safe_int(tmm_a.get("defensive_actions_high")), "sofascore"),
-        _row("high_recoveries", "Recuperaciones Altas", _safe_int(tmm_h.get("high_recoveries")), _safe_int(tmm_a.get("high_recoveries")), "sofascore"),
-        _row("saves", "Paradas del Portero", _safe_int(fs_h.get("saves")), _safe_int(fs_a.get("saves")), "flashscore"),
-        _row("goals_prevented", "Goles Prevenidos", _safe_float(fs_h.get("goals_prevented"), 0.0, 2), _safe_float(fs_a.get("goals_prevented"), 0.0, 2), "flashscore"),
+        _row("duels_won", "Duelos Ganados", h_duels, a_duels, "flashscore"),
+        _row("tackles_breakdown", "Entradas Ganadas (Exitosas / Totales)", h_tkl_disp, a_tkl_disp, "flashscore"),
+        _row("interceptions", "Intercepciones", h_int, a_int, "consensus"),
+        _row("clearances", "Despejes", h_clr, a_clr, "consensus"),
+        _row("defensive_actions", "Total Acciones Defensivas", h_def, a_def, "sofascore"),
+        _row("defensive_actions_high", "Acciones Defensivas Altas", h_def_hi, a_def_hi, "sofascore"),
+        _row("high_recoveries", "Recuperaciones Altas", h_rec_hi, a_rec_hi, "sofascore"),
+        _row("saves", "Paradas del Portero", h_saves_val, a_saves_val, saves_source),
+        _row("goals_prevented", "Goles Prevenidos", h_gp, a_gp, "flashscore"),
     ]
 
     if fouls_source == "flashscore":
@@ -659,94 +936,109 @@ def build_match_sheet_03_datahub(db: sqlite3.Connection, match_id: int) -> Dict[
         a_f_tot = fs_a.get("fouls")
         sum_h = (half_period_stats[0]["home_fouls"] or 0) + (half_period_stats[1]["home_fouls"] or 0)
         sum_a = (half_period_stats[0]["away_fouls"] or 0) + (half_period_stats[1]["away_fouls"] or 0)
-        home_fouls_total = int(h_f_tot) if h_f_tot is not None else sum_h
-        away_fouls_total = int(a_f_tot) if a_f_tot is not None else sum_a
+        home_fouls_total: Optional[int] = int(h_f_tot) if h_f_tot is not None else sum_h
+        away_fouls_total: Optional[int] = int(a_f_tot) if a_f_tot is not None else sum_a
     elif fouls_source == "sofascore":
         h_f_tot = mps_h.get("fouls")
         a_f_tot = mps_a.get("fouls")
-        sum_h = (half_period_stats[0]["home_fouls"] or 0) + (half_period_stats[1]["home_fouls"] or 0)
-        sum_a = (half_period_stats[0]["away_fouls"] or 0) + (half_period_stats[1]["away_fouls"] or 0)
-        home_fouls_total = int(h_f_tot) if h_f_tot is not None else sum_h
-        away_fouls_total = int(a_f_tot) if a_f_tot is not None else sum_a
+        h1_f, h2_f = half_period_stats[0]["home_fouls"], half_period_stats[1]["home_fouls"]
+        a1_f, a2_f = half_period_stats[0]["away_fouls"], half_period_stats[1]["away_fouls"]
+        home_fouls_total = int(h_f_tot) if h_f_tot is not None else ((h1_f + h2_f) if (h1_f is not None and h2_f is not None) else None)
+        away_fouls_total = int(a_f_tot) if a_f_tot is not None else ((a1_f + a2_f) if (a1_f is not None and a2_f is not None) else None)
     else:
         home_fouls_total = None
         away_fouls_total = None
 
+    h_yc = _opt_int(fs_h.get("yellow_cards") if fs_h.get("yellow_cards") is not None else mps_h.get("yellow_cards"))
+    a_yc = _opt_int(fs_a.get("yellow_cards") if fs_a.get("yellow_cards") is not None else mps_a.get("yellow_cards"))
+    h_rc = _opt_int(fs_h.get("red_cards") if fs_h.get("red_cards") is not None else mps_h.get("red_cards"))
+    a_rc = _opt_int(fs_a.get("red_cards") if fs_a.get("red_cards") is not None else mps_a.get("red_cards"))
+    h_ck = _opt_int(fs_h.get("corner_kicks") if fs_h.get("corner_kicks") is not None else mps_h.get("corner_kicks"))
+    a_ck = _opt_int(fs_a.get("corner_kicks") if fs_a.get("corner_kicks") is not None else mps_a.get("corner_kicks"))
+    h_off, a_off = _opt_int(fs_h.get("offsides")), _opt_int(fs_a.get("offsides"))
+    h_fk, a_fk = _opt_int(fs_h.get("free_kicks")), _opt_int(fs_a.get("free_kicks"))
+    h_ti, a_ti = _opt_int(fs_h.get("throw_ins")), _opt_int(fs_a.get("throw_ins"))
+    h_gk, a_gk = _opt_int(fs_h.get("goal_kicks")), _opt_int(fs_a.get("goal_kicks"))
+
     discipline_metrics = [
         _row("fouls", "Faltas Cometidas", home_fouls_total, away_fouls_total, fouls_source or "consensus", higher_is_better=False),
-        _row("yellow_cards", "Tarjetas Amarillas", _safe_int(fs_h.get("yellow_cards") if fs_h.get("yellow_cards") is not None else mps_h.get("yellow_cards")), _safe_int(fs_a.get("yellow_cards") if fs_a.get("yellow_cards") is not None else mps_a.get("yellow_cards")), "consensus", higher_is_better=False),
-        _row("red_cards", "Tarjetas Rojas", _safe_int(fs_h.get("red_cards") if fs_h.get("red_cards") is not None else mps_h.get("red_cards")), _safe_int(fs_a.get("red_cards") if fs_a.get("red_cards") is not None else mps_a.get("red_cards")), "consensus", higher_is_better=False),
-        _row("corner_kicks", "Tiros de Esquina", _safe_int(fs_h.get("corner_kicks") if fs_h.get("corner_kicks") is not None else mps_h.get("corner_kicks")), _safe_int(fs_a.get("corner_kicks") if fs_a.get("corner_kicks") is not None else mps_a.get("corner_kicks")), "consensus"),
-        _row("offsides", "Fueras de Juego", _safe_int(fs_h.get("offsides")), _safe_int(fs_a.get("offsides")), "flashscore", higher_is_better=False),
-        _row("free_kicks", "Tiros Libres Concedidos", _safe_int(fs_h.get("free_kicks")), _safe_int(fs_a.get("free_kicks")), "flashscore"),
-        _row("throw_ins", "Saques de Banda", _safe_int(fs_h.get("throw_ins")), _safe_int(fs_a.get("throw_ins")), "flashscore"),
-        _row("goal_kicks", "Saques de Meta", _safe_int(fs_h.get("goal_kicks")), _safe_int(fs_a.get("goal_kicks")), "flashscore"),
+        _row("yellow_cards", "Tarjetas Amarillas", h_yc, a_yc, "consensus", higher_is_better=False),
+        _row("red_cards", "Tarjetas Rojas", h_rc, a_rc, "consensus", higher_is_better=False),
+        _row("corner_kicks", "Tiros de Esquina", h_ck, a_ck, "consensus"),
+        _row("offsides", "Fueras de Juego", h_off, a_off, "flashscore", higher_is_better=False),
+        _row("free_kicks", "Tiros Libres Concedidos", h_fk, a_fk, "flashscore"),
+        _row("throw_ins", "Saques de Banda", h_ti, a_ti, "flashscore"),
+        _row("goal_kicks", "Saques de Meta", h_gk, a_gk, "flashscore"),
     ]
 
     sep_52 = "=" * 52
     sep_52_dash = "-" * 52
     r_fmt = lambda h, lbl, a: f"{('-' if h is None else str(h)):>8}    {lbl:<28}    {('-' if a is None else str(a)):>8}"
 
+    ref_yc_txt = f"{referee['yellow_cards_per_match']}" if referee and referee.get("yellow_cards_per_match") is not None else "-"
+    ref_rc_txt = f"{referee['red_cards_per_match']}" if referee and referee.get("red_cards_per_match") is not None else "-"
+    venue_alt_txt = f"{venue['altitude']} m" if venue and venue.get("altitude") is not None else "-"
+    match_date_txt = (match_row["match_date"] or "")[:10]
     header_lines = [
         f"REPORTE ESTADISTICO: {home_name} {match_row['home_score']} - {match_row['away_score']} {away_name}",
-        f"Competicion: {metadata['tournament']} | Jornada: {match_row['round']} | Fecha: {match_row['match_date'][:10]}",
-        f"Sede: {venue['stadium']} ({venue['city']}, {venue['altitude']} m, {venue['surface']})" if venue and venue.get("stadium") else "Sede: -",
-        f"Arbitro: {referee['name']} ({referee['sample_matches']} partidos, {referee['yellow_cards_per_match']} AM/p, {referee['red_cards_per_match']} RO/p)" if referee and referee.get("name") else "Arbitro: -",
+        f"Competicion: {metadata['tournament']} | Jornada: {match_row['round'] if match_row['round'] is not None else '-'} | Fecha: {match_date_txt}",
+        f"Sede: {venue['stadium']} ({venue.get('city') or '-'}, {venue_alt_txt}, {venue.get('surface') or '-'})" if venue and venue.get("stadium") else "Sede: -",
+        f"Arbitro: {referee['name']} ({referee['sample_matches']} partidos, {ref_yc_txt} AM/p, {ref_rc_txt} RO/p)" if referee and referee.get("name") else "Arbitro: -",
     ]
 
     team_lines = header_lines + [
         sep_52, "   LOCAL    METRICA                         VISITANTE", sep_52,
         "-- CALIDAD DE OCASIONES Y REMATE -----------------",
-        r_fmt(fmt_stat(tmm_h.get("xg_for"), "float2"), "xG (Sofascore)", fmt_stat(tmm_a.get("xg_for"), "float2")),
-        r_fmt(fmt_stat(fs_h.get("xg"), "float2"), "xG (Flashscore)", fmt_stat(fs_a.get("xg"), "float2")),
-        r_fmt(fmt_stat(tmm_h.get("npxg_for"), "float2"), "npxG (Sin Penales)", fmt_stat(tmm_a.get("npxg_for"), "float2")),
-        r_fmt(fmt_stat(fs_h.get("xgot"), "float2"), "xGOT", fmt_stat(fs_a.get("xgot"), "float2")),
-        r_fmt(str(match_row["home_score"]), "Goles Reales", str(match_row["away_score"])),
-        r_fmt(str(_safe_int(fs_h.get("shots_total") if fs_h.get("shots_total") is not None else tmm_h.get("shots_for"))), "Tiros Totales", str(_safe_int(fs_a.get("shots_total") if fs_a.get("shots_total") is not None else tmm_a.get("shots_for")))),
-        r_fmt(str(_safe_int(fs_h.get("shots_on_target") if fs_h.get("shots_on_target") is not None else tmm_h.get("shots_on_target_for"))), "Tiros a Puerta", str(_safe_int(fs_a.get("shots_on_target") if fs_a.get("shots_on_target") is not None else tmm_a.get("shots_on_target_for")))),
-        r_fmt(str(_safe_int(fs_h.get("shots_off_target"))), "Tiros Desviados", str(_safe_int(fs_a.get("shots_off_target")))),
-        r_fmt(str(_safe_int(fs_h.get("shots_blocked"))), "Tiros Bloqueados", str(_safe_int(fs_a.get("shots_blocked")))),
-        r_fmt(str(_safe_int(fs_h.get("shots_inside_box") if fs_h.get("shots_inside_box") is not None else tmm_h.get("shots_inside_box_for"))), "Tiros Dentro del Area", str(_safe_int(fs_a.get("shots_inside_box") if fs_a.get("shots_inside_box") is not None else tmm_a.get("shots_inside_box_for")))),
-        r_fmt(str(_safe_int(fs_h.get("shots_outside_box") if fs_h.get("shots_outside_box") is not None else tmm_h.get("shots_outside_box_for"))), "Tiros Fuera del Area", str(_safe_int(fs_a.get("shots_outside_box") if fs_a.get("shots_outside_box") is not None else tmm_a.get("shots_outside_box_for")))),
-        r_fmt(str(_safe_int(fs_h.get("hit_woodwork"))), "Tiros al Poste", str(_safe_int(fs_a.get("hit_woodwork")))),
+        r_fmt(fmt_stat(h_xg_sofa, "float2"), "xG (Sofascore)", fmt_stat(a_xg_sofa, "float2")),
+        r_fmt(fmt_stat(h_xg_fs, "float2"), "xG (Flashscore)", fmt_stat(a_xg_fs, "float2")),
+        r_fmt(fmt_stat(h_npxg, "float2"), "npxG (Sin Penales)", fmt_stat(a_npxg, "float2")),
+        r_fmt(fmt_stat(h_xgot, "float2"), "xGOT", fmt_stat(a_xgot, "float2")),
+        r_fmt(str(int(match_row["home_score"] or 0)), "Goles Reales", str(int(match_row["away_score"] or 0))),
+        r_fmt(fmt_stat(h_shots_tot), "Tiros Totales", fmt_stat(a_shots_tot)),
+        r_fmt(fmt_stat(h_sot), "Tiros a Puerta", fmt_stat(a_sot)),
+        r_fmt(fmt_stat(h_shots_off), "Tiros Desviados", fmt_stat(a_shots_off)),
+        r_fmt(fmt_stat(h_shots_blk), "Tiros Bloqueados", fmt_stat(a_shots_blk)),
+        r_fmt(fmt_stat(h_shots_in), "Tiros Dentro del Area", fmt_stat(a_shots_in)),
+        r_fmt(fmt_stat(h_shots_out), "Tiros Fuera del Area", fmt_stat(a_shots_out)),
+        r_fmt(fmt_stat(h_wood), "Tiros al Poste", fmt_stat(a_wood)),
         r_fmt(fmt_stat(h_avg_dist, "dist"), "Distancia Media Tiro", fmt_stat(a_avg_dist, "dist")),
-        r_fmt(str(_safe_int(fs_h.get("big_chances"))), "Grandes Ocasiones", str(_safe_int(fs_a.get("big_chances")))),
-        r_fmt(f"{_safe_int(fs_h.get('big_chances_scored'))}/{_safe_int(fs_h.get('big_chances_missed'))}", "G. Ocasiones Anot/Fall", f"{_safe_int(fs_a.get('big_chances_scored'))}/{_safe_int(fs_a.get('big_chances_missed'))}"),
+        r_fmt(fmt_stat(h_bc), "Grandes Ocasiones", fmt_stat(a_bc)),
+        r_fmt(h_bc_bd, "G. Ocasiones Anot/Fall", a_bc_bd),
         "-- CONSTRUCCION Y DISTRIBUCION -------------------",
         r_fmt(fmt_stat(h_poss, "pct"), "Posesion", fmt_stat(a_poss, "pct")),
-        r_fmt(str(h_p_tot), "Pases Totales", str(a_p_tot)),
-        r_fmt(str(h_p_comp), "Pases Completados", str(a_p_comp)),
-        r_fmt(fmt_stat(_safe_pct(h_p_comp, h_p_tot, 1), "pct"), "Precision de Pases", fmt_stat(_safe_pct(a_p_comp, a_p_tot, 1), "pct")),
-        r_fmt(str(_safe_int(tmm_h.get("forward_passes"))), "Pases Hacia Adelante", str(_safe_int(tmm_a.get("forward_passes")))),
-        r_fmt(f"{h_ft_comp}/{h_ft_tot}", "Pases Ultimo Tercio (Acc)", f"{a_ft_comp}/{a_ft_tot}"),
-        r_fmt(str(_safe_int(tmm_h.get("passes_into_box"))), "Pases al Area", str(_safe_int(tmm_a.get("passes_into_box")))),
-        r_fmt(str(_safe_int(tmm_h.get("progressive_passes"))), "Pases Progresivos", str(_safe_int(tmm_a.get("progressive_passes")))),
-        r_fmt(str(_safe_int(tmm_h.get("progressive_carries"))), "Conducciones Progresivas", str(_safe_int(tmm_a.get("progressive_carries")))),
-        r_fmt(str(_safe_int(fs_h.get("key_passes"))), "Pases Clave", str(_safe_int(fs_a.get("key_passes")))),
-        r_fmt(str(_safe_int(fs_h.get("touches_in_box"))), "Toques en el Area", str(_safe_int(fs_a.get("touches_in_box")))),
-        r_fmt(f"{h_cross_comp}/{h_cross_tot}", "Centros (Comp/Tot)", f"{a_cross_comp}/{a_cross_tot}"),
-        r_fmt(f"{h_long_comp}/{h_long_tot}", "Balones Largos (Comp/Tot)", f"{a_long_comp}/{a_long_tot}"),
-        r_fmt(str(_safe_int(tmm_h.get("successful_dribbles"))), "Regates Exitosos", str(_safe_int(tmm_a.get("successful_dribbles")))),
+        r_fmt(fmt_stat(h_p_tot), "Pases Totales", fmt_stat(a_p_tot)),
+        r_fmt(fmt_stat(h_p_comp), "Pases Completados", fmt_stat(a_p_comp)),
+        r_fmt(fmt_stat(h_p_acc, "pct"), "Precision de Pases", fmt_stat(a_p_acc, "pct")),
+        r_fmt(fmt_stat(h_fwd), "Pases Hacia Adelante", fmt_stat(a_fwd)),
+        r_fmt(h_ft_disp, "Pases Ultimo Tercio (Acc)", a_ft_disp),
+        r_fmt(fmt_stat(h_pbox), "Pases al Area", fmt_stat(a_pbox)),
+        r_fmt(fmt_stat(h_prog_p), "Pases Progresivos", fmt_stat(a_prog_p)),
+        r_fmt(fmt_stat(h_prog_c), "Conducciones Progresivas", fmt_stat(a_prog_c)),
+        r_fmt(fmt_stat(h_kp), "Pases Clave", fmt_stat(a_kp)),
+        r_fmt(fmt_stat(h_tbox), "Toques en el Area", fmt_stat(a_tbox)),
+        r_fmt(h_cross_disp, "Centros (Comp/Tot)", a_cross_disp),
+        r_fmt(h_long_disp, "Balones Largos (Comp/Tot)", a_long_disp),
+        r_fmt(fmt_stat(h_drib), "Regates Exitosos", fmt_stat(a_drib)),
         "-- PRESION, DUELOS Y PORTERIA --------------------",
         r_fmt(fmt_stat(h_tilt_val, "pct"), "Field Tilt", fmt_stat(a_tilt_val, "pct")),
-        r_fmt(str(_safe_int(fs_h.get("duels_won"))), "Duelos Ganados", str(_safe_int(fs_a.get("duels_won")))),
-        r_fmt(f"{h_tw}/{h_tt}", "Entradas Ganadas (Tot)", f"{a_tw}/{a_tt}"),
-        r_fmt(str(_safe_int(fs_h.get("interceptions") if fs_h.get("interceptions") is not None else tmm_h.get("interceptions"))), "Intercepciones", str(_safe_int(fs_a.get("interceptions") if fs_a.get("interceptions") is not None else tmm_a.get("interceptions")))),
-        r_fmt(str(_safe_int(fs_h.get("clearances") if fs_h.get("clearances") is not None else tmm_h.get("clearances"))), "Despejes", str(_safe_int(fs_a.get("clearances") if fs_a.get("clearances") is not None else tmm_a.get("clearances")))),
-        r_fmt(str(_safe_int(tmm_h.get("defensive_actions"))), "Total Acciones Defensivas", str(_safe_int(tmm_a.get("defensive_actions")))),
-        r_fmt(str(_safe_int(tmm_h.get("defensive_actions_high"))), "Acciones Defensivas Altas", str(_safe_int(tmm_a.get("defensive_actions_high")))),
-        r_fmt(str(_safe_int(tmm_h.get("high_recoveries"))), "Recuperaciones Altas", str(_safe_int(tmm_a.get("high_recoveries")))),
-        r_fmt(str(_safe_int(fs_h.get("saves"))), "Paradas del Portero", str(_safe_int(fs_a.get("saves")))),
-        r_fmt(fmt_stat(_safe_float(fs_h.get("goals_prevented"), 0.0), "prevented"), "Goles Prevenidos", fmt_stat(_safe_float(fs_a.get("goals_prevented"), 0.0), "prevented")),
+        r_fmt(fmt_stat(h_duels), "Duelos Ganados", fmt_stat(a_duels)),
+        r_fmt(h_tkl_disp, "Entradas Ganadas (Tot)", a_tkl_disp),
+        r_fmt(fmt_stat(h_int), "Intercepciones", fmt_stat(a_int)),
+        r_fmt(fmt_stat(h_clr), "Despejes", fmt_stat(a_clr)),
+        r_fmt(fmt_stat(h_def), "Total Acciones Defensivas", fmt_stat(a_def)),
+        r_fmt(fmt_stat(h_def_hi), "Acciones Defensivas Altas", fmt_stat(a_def_hi)),
+        r_fmt(fmt_stat(h_rec_hi), "Recuperaciones Altas", fmt_stat(a_rec_hi)),
+        r_fmt(fmt_stat(h_saves_val), "Paradas del Portero", fmt_stat(a_saves_val)),
+        r_fmt(fmt_stat(h_gp, "prevented"), "Goles Prevenidos", fmt_stat(a_gp, "prevented")),
         "-- DISCIPLINA Y PELOTA PARADA --------------------",
-        r_fmt(str(home_fouls_total) if home_fouls_total is not None else "-", "Faltas Cometidas", str(away_fouls_total) if away_fouls_total is not None else "-"),
-        r_fmt(str(_safe_int(fs_h.get("yellow_cards") if fs_h.get("yellow_cards") is not None else mps_h.get("yellow_cards"))), "Tarjetas Amarillas", str(_safe_int(fs_a.get("yellow_cards") if fs_a.get("yellow_cards") is not None else mps_a.get("yellow_cards")))),
-        r_fmt(str(_safe_int(fs_h.get("red_cards") if fs_h.get("red_cards") is not None else mps_h.get("red_cards"))), "Tarjetas Rojas", str(_safe_int(fs_a.get("red_cards") if fs_a.get("red_cards") is not None else mps_a.get("red_cards")))),
-        r_fmt(str(_safe_int(fs_h.get("corner_kicks") if fs_h.get("corner_kicks") is not None else mps_h.get("corner_kicks"))), "Tiros de Esquina", str(_safe_int(fs_a.get("corner_kicks") if fs_a.get("corner_kicks") is not None else mps_a.get("corner_kicks")))),
-        r_fmt(str(_safe_int(fs_h.get("offsides"))), "Fueras de Juego", str(_safe_int(fs_a.get("offsides")))),
-        r_fmt(str(_safe_int(fs_h.get("free_kicks"))), "Tiros Libres Concedidos", str(_safe_int(fs_a.get("free_kicks")))),
-        r_fmt(str(_safe_int(fs_h.get("throw_ins"))), "Saques de Banda", str(_safe_int(fs_a.get("throw_ins")))),
-        r_fmt(str(_safe_int(fs_h.get("goal_kicks"))), "Saques de Meta", str(_safe_int(fs_a.get("goal_kicks")))),
+        r_fmt(fmt_stat(home_fouls_total), "Faltas Cometidas", fmt_stat(away_fouls_total)),
+        r_fmt(fmt_stat(h_yc), "Tarjetas Amarillas", fmt_stat(a_yc)),
+        r_fmt(fmt_stat(h_rc), "Tarjetas Rojas", fmt_stat(a_rc)),
+        r_fmt(fmt_stat(h_ck), "Tiros de Esquina", fmt_stat(a_ck)),
+        r_fmt(fmt_stat(h_off), "Fueras de Juego", fmt_stat(a_off)),
+        r_fmt(fmt_stat(h_fk), "Tiros Libres Concedidos", fmt_stat(a_fk)),
+        r_fmt(fmt_stat(h_ti), "Saques de Banda", fmt_stat(a_ti)),
+        r_fmt(fmt_stat(h_gk), "Saques de Meta", fmt_stat(a_gk)),
         sep_52,
     ]
 
@@ -756,10 +1048,10 @@ def build_match_sheet_03_datahub(db: sqlite3.Connection, match_id: int) -> Dict[
     else:
         for g in goals_chronology:
             t_label = home_name if g["team_id"] == home_id else away_name
-            goals_lines.append(f"{g['minute']:>2}'  [{g['score']}]  {g['player_name']} ({t_label}) - {g['incident_type']}")
+            goals_lines.append(f"{g['minute_display']:>5}  [{g['score']}]  {g['player_name']} ({t_label}) - {g['incident_type']}")
     goals_lines.extend([
         sep_52_dash,
-        f"ESTADO DE JUEGO ({game_state['total_duration_minutes']} min reglamentarios):",
+        f"ESTADO DE JUEGO ({game_state['total_duration_minutes']} min):",
         f"  Ventaja Local:     {game_state['lead_minutes']:>2} min  ({game_state['lead_pct']:>5.1f}%)",
         f"  Empate:            {game_state['draw_minutes']:>2} min  ({game_state['draw_pct']:>5.1f}%)",
         f"  Ventaja Visitante: {game_state['trail_minutes']:>2} min  ({game_state['trail_pct']:>5.1f}%)",
@@ -771,14 +1063,14 @@ def build_match_sheet_03_datahub(db: sqlite3.Connection, match_id: int) -> Dict[
         p_label = "PRIMER TIEMPO" if h["period"] == "1ST" else "SEGUNDO TIEMPO"
         halves_lines.extend([
             f"   LOCAL    {p_label:<28}   VISITANTE", sep_52_dash,
-            r_fmt(fmt_stat(h["home_xg"], "float2") if h.get("home_xg") is not None else "-", "xG (Flashscore)", fmt_stat(h["away_xg"], "float2") if h.get("away_xg") is not None else "-"),
-            r_fmt(str(h["home_goals"]), "Goles", str(h["away_goals"])),
-            r_fmt(str(h["home_shots"]) if h.get("home_shots") is not None else "-", "Tiros Totales", str(h["away_shots"]) if h.get("away_shots") is not None else "-"),
-            r_fmt(str(h["home_shots_on_target"]) if h.get("home_shots_on_target") is not None else "-", "Tiros a Puerta", str(h["away_shots_on_target"]) if h.get("away_shots_on_target") is not None else "-"),
-            r_fmt(str(h["home_corners"]), "Tiros de Esquina", str(h["away_corners"])),
-            r_fmt(str(h["home_fouls"]) if h.get("home_fouls") is not None else "-", "Faltas", str(h["away_fouls"]) if h.get("away_fouls") is not None else "-"),
-            r_fmt(str(h["home_yellow_cards"]), "Tarjetas Amarillas", str(h["away_yellow_cards"])),
-            r_fmt(fmt_stat(h["home_possession"], "pct"), "Posesion", fmt_stat(h["away_possession"], "pct")),
+            r_fmt(fmt_stat(h.get("home_xg"), "float2"), "xG (Flashscore)", fmt_stat(h.get("away_xg"), "float2")),
+            r_fmt(fmt_stat(h.get("home_goals")), "Goles", fmt_stat(h.get("away_goals"))),
+            r_fmt(fmt_stat(h.get("home_shots")), "Tiros Totales", fmt_stat(h.get("away_shots"))),
+            r_fmt(fmt_stat(h.get("home_shots_on_target")), "Tiros a Puerta", fmt_stat(h.get("away_shots_on_target"))),
+            r_fmt(fmt_stat(h.get("home_corners")), "Tiros de Esquina", fmt_stat(h.get("away_corners"))),
+            r_fmt(fmt_stat(h.get("home_fouls")), "Faltas", fmt_stat(h.get("away_fouls"))),
+            r_fmt(fmt_stat(h.get("home_yellow_cards")), "Tarjetas Amarillas", fmt_stat(h.get("away_yellow_cards"))),
+            r_fmt(fmt_stat(h.get("home_possession"), "pct"), "Posesion", fmt_stat(h.get("away_possession"), "pct")),
             sep_52_dash,
         ])
 

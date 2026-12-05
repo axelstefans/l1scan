@@ -74,6 +74,7 @@ class PassingShapeModule(BaseModel):
     is_home: bool
     summary: PassingShapeSummary
     sectors: List[PassingShapeSector]
+    has_passing_data: bool = True
 
 
 class MatchSheetDensityContour(BaseModel):
@@ -104,6 +105,7 @@ class MatchSheetDensityGrid(BaseModel):
     team_max_count: int
     total_actions: int
     density_source: str
+    density_methodology: Optional[str] = None
     contours: Optional[List[MatchSheetDensityContour]] = None
 
 
@@ -123,6 +125,8 @@ class BoxEntriesModule(BaseModel):
     total_entries: int
     entries: List[BoxEntryVector]
     density: Optional[MatchSheetDensityGrid] = None
+    coordinate_convention: str = "opta_y100_left"
+    density_coordinate_convention: str = "svg_y0_left"
 
 
 class DumbbellStageRow(BaseModel):
@@ -135,6 +139,8 @@ class DumbbellStageRow(BaseModel):
 class NestedPossessionStagesModule(BaseModel):
     stages: List[DumbbellStageRow]
     max_val: int
+    methodology: str = "independent_event_counts"
+    is_nested_possession: bool = False
 
 
 class EntryOriginLaneModule(BaseModel):
@@ -157,8 +163,8 @@ class MatchSheet02Response(BaseModel):
 class DataHubMetricRow(BaseModel):
     key: str
     label: str
-    home_val: Union[float, int, str]
-    away_val: Union[float, int, str]
+    home_val: Optional[Union[float, int, str]] = None
+    away_val: Optional[Union[float, int, str]] = None
     source: str  # 'sofascore' | 'flashscore' | 'consensus' | 'derived'
     unit: Optional[str] = None  # '%', 'm', None
     higher_is_better: bool = True
@@ -172,6 +178,7 @@ class PlayerMatchPerformance(BaseModel):
     was_substitute: bool
     minutes_played: int
     subbed_in_minute: Optional[int] = None
+    subbed_in_extra_minute: Optional[int] = None
     replaced_player_name: Optional[str] = None
     sofascore_rating: Optional[float] = None
     goals: int = 0
@@ -188,7 +195,7 @@ class PlayerMatchPerformance(BaseModel):
     recoveries: int = 0
     clearances: int = 0
     saves: Optional[int] = None
-    goals_conceded: int = 0
+    goals_conceded: Optional[int] = None
     fouls: int = 0
     was_fouled: int = 0
 
@@ -233,6 +240,7 @@ class MatchRefereeInfo(BaseModel):
     yellow_cards_per_match: Optional[float] = None
     red_cards_per_match: Optional[float] = None
     is_small_sample: bool = False
+    small_sample_threshold: int = 10
 
 
 class GoalIncident(BaseModel):
@@ -243,6 +251,7 @@ class GoalIncident(BaseModel):
     player_name: str
     incident_type: str  # "regular" | "penalty" | "ownGoal" | "corner"
     assister_name: Optional[str] = None
+    score: Optional[str] = None
 
 
 class GameStateSummary(BaseModel):
@@ -258,16 +267,16 @@ class GameStateSummary(BaseModel):
 
 class HalfPeriodStats(BaseModel):
     period: str  # "1ST" | "2ND"
-    home_goals: int
-    away_goals: int
-    home_corners: int
-    away_corners: int
+    home_goals: Optional[int] = None
+    away_goals: Optional[int] = None
+    home_corners: Optional[int] = None
+    away_corners: Optional[int] = None
     home_fouls: Optional[int] = None
     away_fouls: Optional[int] = None
-    home_yellow_cards: int
-    away_yellow_cards: int
-    home_possession: float
-    away_possession: float
+    home_yellow_cards: Optional[int] = None
+    away_yellow_cards: Optional[int] = None
+    home_possession: Optional[float] = None
+    away_possession: Optional[float] = None
     home_shots: Optional[int] = None
     away_shots: Optional[int] = None
     home_shots_on_target: Optional[int] = None

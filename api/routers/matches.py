@@ -97,6 +97,7 @@ def _compute_spatial_box_and_deep_completions(
             SUM(
                 CASE
                     WHEN pp.is_successful = 1
+                     AND (pp.x_start < 83.5 OR pp.y_start < 21.1 OR pp.y_start > 78.9)
                      AND pp.x_end >= 83.5
                      AND pp.y_end BETWEEN 21.1 AND 78.9
                     THEN 1 ELSE 0
@@ -144,7 +145,7 @@ def _compute_spatial_box_and_deep_completions(
             COUNT(*) AS total_carries,
             SUM(
                 CASE
-                    WHEN pbc.x_start < 83.5
+                    WHEN (pbc.x_start < 83.5 OR pbc.y_start < 21.1 OR pbc.y_start > 78.9)
                      AND pbc.x_end >= 83.5
                      AND pbc.y_end BETWEEN 21.1 AND 78.9
                     THEN 1 ELSE 0
@@ -532,14 +533,13 @@ def _compute_opponent_half_density_grids(
     Compute 10x7 pre-aggregated density grids and smooth vector KDE contours across
     the ENTIRE regulation pitch (x in [0.0, 100.0], y in [0.0, 100.0], attacking -> toward x = 100.0)
     for Home and Away.
-    Sources included in full_pitch_ball_actions:
-    - player_passes: pass origin (x_start, y_start) + completed pass reception (x_end, y_end)
-    - player_ball_carries: carry origin (x_start, y_start) only (do not duplicate with carry end)
+    Sources included in in-possession ball actions (no defensive actions, no pass-end double count):
+    - player_passes: pass origin (x_start, y_start) only
+    - player_ball_carries: carry origin (x_start, y_start) only
     - player_dribbles: dribble location (x, y)
-    - player_defensive_actions: defensive action location (x, y)
-    - player_shots: normalized raw shot location (raw_x, y)
+    - player_shots: normalized raw shot location (raw_x, y) when non-null
     Both teams are normalized to the maximum cell count / density peak of the match.
-    If the match has no spatial pass/carry/dribble/defensive actions and no shots, returns (None, None).
+    If the match has no spatial pass/carry/dribble actions, returns (None, None).
     """
     rows_n = 7
     cols_n = 10
@@ -565,10 +565,11 @@ def _compute_opponent_half_density_grids(
         grids[team_id][r_idx][c_idx] += 1
         raw_points[team_id].append((xf_clamped, yf_clamped))
 
-    # 1. Passes across entire pitch (Opta/Sofascore: y=100 is Left/top -> flip via 100 - y to match SVG top=0=Left)
+    # 1. Passes across entire pitch — origin only to avoid double counting receptions
+    # (Opta/Sofascore: y=100 is Left/top -> flip via 100 - y to match SVG top=0=Left)
     pass_pts = cursor.execute(
         """
-        SELECT pms.team_id, pp.x_start, pp.y_start, pp.x_end, pp.y_end, pp.is_successful
+        SELECT pms.team_id, pp.x_start, pp.y_start
         FROM player_passes pp
         JOIN player_match_stats pms
           ON pp.match_id = pms.match_id AND pp.player_id = pms.player_id
@@ -580,8 +581,6 @@ def _compute_opponent_half_density_grids(
         tid = int(r["team_id"])
         if r["x_start"] is not None and r["y_start"] is not None:
             _add_point(tid, r["x_start"], 100.0 - float(r["y_start"]))
-        if r["is_successful"] == 1 and r["x_end"] is not None and r["y_end"] is not None:
-            _add_point(tid, r["x_end"], 100.0 - float(r["y_end"]))
 
     # 2. Ball carries across entire pitch (carry origin only per Decision 1A; flip y via 100 - y)
     carry_pts = cursor.execute(
@@ -616,34 +615,16 @@ def _compute_opponent_half_density_grids(
         if r["x"] is not None and r["y"] is not None:
             _add_point(int(r["team_id"]), r["x"], 100.0 - float(r["y"]))
 
-    # 4. Defensive actions across entire pitch (Opta/Sofascore: y=100 is Left -> flip via 100 - y)
-    def_pts = []
-    try:
-        def_pts = cursor.execute(
-            """
-            SELECT
-                COALESCE(pms.team_id, CASE WHEN pda.is_home = 1 THEN ? ELSE ? END) AS team_id,
-                pda.x, pda.y
-            FROM player_defensive_actions pda
-            LEFT JOIN player_match_stats pms
-              ON pda.match_id = pms.match_id AND pda.player_id = pms.player_id
-            WHERE pda.match_id = ?
-            """,
-            (home_id, away_id, match_id),
-        ).fetchall()
-        for r in def_pts:
-            if r["x"] is not None and r["y"] is not None:
-                _add_point(int(r["team_id"]), r["x"], 100.0 - float(r["y"]))
-    except Exception:
-        def_pts = []
-
-    has_tracking_events = (len(pass_pts) + len(carry_pts) + len(dribble_pts) + len(def_pts)) > 0
+    # 4. In-possession tracking check (defensive actions excluded from offensive touch density)
+    has_tracking_events = (len(pass_pts) + len(carry_pts) + len(dribble_pts)) > 0
 
     # 5. Shots across entire pitch (player_shots.coord_y already uses 0=Left/top, 100=Right/bottom)
     if has_tracking_events:
         for s in processed_shots:
-            raw_x_val = float(s.get("raw_x", s["x"]))
-            _add_point(int(s["team_id"]), raw_x_val, float(s["y"]))
+            raw_x_val = s.get("raw_x") if s.get("raw_x") is not None else s.get("x")
+            y_val = s.get("y")
+            if raw_x_val is not None and y_val is not None:
+                _add_point(int(s["team_id"]), float(raw_x_val), float(y_val))
 
     if not has_tracking_events:
         return None, None
@@ -728,6 +709,7 @@ def _compute_opponent_half_density_grids(
             "team_max_count": team_max,
             "total_actions": total_actions,
             "density_source": "full_pitch_ball_actions",
+            "density_methodology": "in_possession_origins_only",
             "contours": contours,
         }
 
@@ -842,7 +824,7 @@ def _build_sheet_01_chances(db: sqlite3.Connection, match_id: int) -> Dict[str, 
         (match_id,),
     ).fetchall()
 
-    # 4. Fetch match goal incidents ordered by minute ASC, id DESC (true chronological order in SofaScore)
+    # 4. Fetch match goal incidents ordered by period rank ASC, minute ASC, id DESC
     goal_rows = cursor.execute(
         """
         SELECT
@@ -855,28 +837,34 @@ def _build_sheet_01_chances(db: sqlite3.Connection, match_id: int) -> Dict[str, 
             incident_type
         FROM match_goal_incidents
         WHERE match_id = ?
-        ORDER BY minute ASC, id DESC
+        ORDER BY
+            CASE
+                WHEN UPPER(COALESCE(period, '')) IN ('1T', '1ST') THEN 1
+                WHEN UPPER(COALESCE(period, '')) IN ('2T', '2ND') THEN 2
+                ELSE 3
+            END ASC,
+            minute ASC,
+            id DESC
         """,
         (match_id,),
     ).fetchall()
 
     # Process shots and normalize coordinates (player_shots.coord_x is on Sofascore 0-100 scale, 0 = target goal)
-    # Option 4A: clamp x' < 50 to 50.0 with from_own_half = True; norm_y stays unchanged (0 = left/top, 100 = right/bottom)
+    # Shots with NULL coord_x or coord_y are preserved for xG/outcome totals but excluded from spatial maps (never filled with 85, 50).
     processed_shots: List[Dict[str, Any]] = []
     for idx, r in enumerate(shot_rows):
-        if r["coord_x"] is not None:
+        has_coords = r["coord_x"] is not None and r["coord_y"] is not None
+        if has_coords:
             raw_x = float(r["coord_x"])
-            raw_norm_x = round(max(0.0, min(100.0, 100.0 - raw_x)), 1)
+            raw_norm_x: Optional[float] = round(max(0.0, min(100.0, 100.0 - raw_x)), 1)
+            from_own_half = bool(raw_norm_x < 50.0)
+            clamped_x: Optional[float] = 50.0 if from_own_half else raw_norm_x
+            norm_y: Optional[float] = round(max(0.0, min(100.0, float(r["coord_y"]))), 1)
         else:
-            raw_norm_x = 85.0
-
-        from_own_half = bool(raw_norm_x < 50.0)
-        clamped_x = 50.0 if from_own_half else raw_norm_x
-
-        if r["coord_y"] is not None:
-            norm_y = round(max(0.0, min(100.0, float(r["coord_y"]))), 1)
-        else:
-            norm_y = 50.0
+            raw_norm_x = None
+            from_own_half = False
+            clamped_x = None
+            norm_y = None
 
         raw_type = str(r["shot_type"] or "").strip().lower()
         if raw_type == "goal":
@@ -931,7 +919,8 @@ def _build_sheet_01_chances(db: sqlite3.Connection, match_id: int) -> Dict[str, 
             "x": clamped_x,
             "raw_x": raw_norm_x,
             "y": norm_y,
-            "distance_m": round(float(r["distance_m"] or 0.0), 1),
+            "has_coordinates": has_coords,
+            "distance_m": round(float(r["distance_m"]), 1) if r["distance_m"] is not None else None,
             "xg": xg_val,
             "result": result,
             "outcome": outcome,
@@ -946,6 +935,7 @@ def _build_sheet_01_chances(db: sqlite3.Connection, match_id: int) -> Dict[str, 
             "player_jersey": jersey,
             "minute": None,
             "added_time": None,
+            "minute_is_estimated": True,
             "period": None,
             "incident_type": None,
         })
@@ -997,6 +987,7 @@ def _build_sheet_01_chances(db: sqlite3.Connection, match_id: int) -> Dict[str, 
                 )
                 s["minute"] = base_min
                 s["added_time"] = added_t
+                s["minute_is_estimated"] = False
                 s["period"] = matched_inc.get("period")
                 s["incident_type"] = matched_inc.get("incident_type") or "regular"
 
@@ -1061,11 +1052,23 @@ def _build_sheet_01_chances(db: sqlite3.Connection, match_id: int) -> Dict[str, 
 
     timeline_events.sort(key=lambda ev: (ev["minute"], ev["added_time"], ev["order"]))
 
+    def _flow_minute_coords(
+        base_min: int, added_t: Optional[int], period: Optional[str]
+    ) -> Tuple[int, float]:
+        if added_t is not None and added_t > 0:
+            if base_min == 45 and str(period or "").upper() in ("1T", "1ST"):
+                return 45, round(45.0 + min(added_t, 5) * 0.15, 2)
+            return base_min + added_t, float(base_min + added_t)
+        return base_min, float(base_min)
+
     cum_home_xg = 0.0
     cum_away_xg = 0.0
     flow_points: List[Dict[str, Any]] = [
         {
             "minute": 0,
+            "added_time": None,
+            "effective_minute": 0.0,
+            "minute_is_estimated": False,
             "home_xg": 0.0,
             "away_xg": 0.0,
             "event_type": "start",
@@ -1087,8 +1090,13 @@ def _build_sheet_01_chances(db: sqlite3.Connection, match_id: int) -> Dict[str, 
                 cum_away_xg = round(cum_away_xg + s["xg"], 3)
 
             is_og_shot = s.get("incident_type") == "ownGoal"
+            s_added = s.get("added_time")
+            flow_min, eff_min = _flow_minute_coords(ev["minute"], s_added, s.get("period"))
             flow_points.append({
-                "minute": ev["minute"],
+                "minute": flow_min,
+                "added_time": s_added,
+                "effective_minute": eff_min,
+                "minute_is_estimated": bool(s.get("minute_is_estimated", True)),
                 "home_xg": round(cum_home_xg, 2),
                 "away_xg": round(cum_away_xg, 2),
                 "event_type": "own_goal" if is_og_shot else ("goal" if s["is_goal"] else "shot"),
@@ -1114,8 +1122,13 @@ def _build_sheet_01_chances(db: sqlite3.Connection, match_id: int) -> Dict[str, 
                 })
         else:
             og = ev["own_goal"]
+            og_added = og.get("added_time")
+            flow_min, eff_min = _flow_minute_coords(ev["minute"], og_added, og.get("period"))
             flow_points.append({
-                "minute": ev["minute"],
+                "minute": flow_min,
+                "added_time": og_added,
+                "effective_minute": eff_min,
+                "minute_is_estimated": False,
                 "home_xg": round(cum_home_xg, 2),
                 "away_xg": round(cum_away_xg, 2),
                 "event_type": "own_goal",
@@ -1139,6 +1152,9 @@ def _build_sheet_01_chances(db: sqlite3.Connection, match_id: int) -> Dict[str, 
 
     flow_points.append({
         "minute": final_minute,
+        "added_time": None,
+        "effective_minute": float(final_minute),
+        "minute_is_estimated": False,
         "home_xg": round(cum_home_xg, 2),
         "away_xg": round(cum_away_xg, 2),
         "event_type": "end",
@@ -1149,44 +1165,63 @@ def _build_sheet_01_chances(db: sqlite3.Connection, match_id: int) -> Dict[str, 
         "shot_id": None,
     })
 
-    home_shots = [s for s in processed_shots if s["is_home"]]
-    away_shots = [s for s in processed_shots if not s["is_home"]]
+    home_shots_all = [s for s in processed_shots if s["is_home"]]
+    away_shots_all = [s for s in processed_shots if not s["is_home"]]
+    home_shots = [s for s in home_shots_all if s["has_coordinates"]]
+    away_shots = [s for s in away_shots_all if s["has_coordinates"]]
+    home_unmapped_shots_count = len(home_shots_all) - len(home_shots)
+    away_unmapped_shots_count = len(away_shots_all) - len(away_shots)
 
     # Comparative metrics (matched strictly by team_id)
     home_xg = round(float(tmm_home["xg_for"]) if tmm_home.get("xg_for") is not None else cum_home_xg, 2)
     away_xg = round(float(tmm_away["xg_for"]) if tmm_away.get("xg_for") is not None else cum_away_xg, 2)
 
-    home_npxg = round(float(tmm_home["npxg_for"]) if tmm_home.get("npxg_for") is not None else home_xg, 2)
-    away_npxg = round(float(tmm_away["npxg_for"]) if tmm_away.get("npxg_for") is not None else away_xg, 2)
+    home_npxg = round(
+        float(tmm_home["npxg_for"])
+        if tmm_home.get("npxg_for") is not None
+        else (sum(s["xg"] for s in home_shots_all if s["situation"] != "penalty") if home_shots_all else home_xg),
+        2,
+    )
+    away_npxg = round(
+        float(tmm_away["npxg_for"])
+        if tmm_away.get("npxg_for") is not None
+        else (sum(s["xg"] for s in away_shots_all if s["situation"] != "penalty") if away_shots_all else away_xg),
+        2,
+    )
 
     # Strict rule: xGOT is None when Flashscore is absent (never invented)
     home_xgot = round(float(fs_home["xgot"]), 2) if (fs_home is not None and fs_home.get("xgot") is not None) else None
     away_xgot = round(float(fs_away["xgot"]), 2) if (fs_away is not None and fs_away.get("xgot") is not None) else None
     has_xgot = bool(home_xgot is not None and away_xgot is not None)
 
-    home_shots_total = int(tmm_home["shots_for"]) if tmm_home.get("shots_for") is not None else len(home_shots)
-    away_shots_total = int(tmm_away["shots_for"]) if tmm_away.get("shots_for") is not None else len(away_shots)
+    home_shots_total = int(tmm_home["shots_for"]) if tmm_home.get("shots_for") is not None else len(home_shots_all)
+    away_shots_total = int(tmm_away["shots_for"]) if tmm_away.get("shots_for") is not None else len(away_shots_all)
 
     home_sot = int(
         tmm_home["shots_on_target_for"]
         if tmm_home.get("shots_on_target_for") is not None
-        else sum(1 for s in home_shots if s["result"] in ("goal", "saved"))
+        else sum(1 for s in home_shots_all if s["result"] in ("goal", "saved"))
     )
     away_sot = int(
         tmm_away["shots_on_target_for"]
         if tmm_away.get("shots_on_target_for") is not None
-        else sum(1 for s in away_shots if s["result"] in ("goal", "saved"))
+        else sum(1 for s in away_shots_all if s["result"] in ("goal", "saved"))
     )
+
+    def _is_shot_inside_box(s: Dict[str, Any]) -> bool:
+        if s.get("has_coordinates") and s.get("raw_x") is not None and s.get("y") is not None:
+            return float(s["raw_x"]) >= 83.5 and 21.1 <= float(s["y"]) <= 78.9
+        return False
 
     home_inside_box = int(
         tmm_home["shots_inside_box_for"]
         if tmm_home.get("shots_inside_box_for") is not None
-        else sum(1 for s in home_shots if s["distance_m"] > 0 and s["distance_m"] <= 16.5)
+        else sum(1 for s in home_shots_all if _is_shot_inside_box(s))
     )
     away_inside_box = int(
         tmm_away["shots_inside_box_for"]
         if tmm_away.get("shots_inside_box_for") is not None
-        else sum(1 for s in away_shots if s["distance_m"] > 0 and s["distance_m"] <= 16.5)
+        else sum(1 for s in away_shots_all if _is_shot_inside_box(s))
     )
 
     home_outside_box = int(
@@ -1212,12 +1247,12 @@ def _build_sheet_01_chances(db: sqlite3.Connection, match_id: int) -> Dict[str, 
     home_big_chances = (
         int(fs_home["big_chances"])
         if has_fs_big_chances and fs_home
-        else sum(1 for s in home_shots if s["xg"] >= 0.30)
+        else sum(1 for s in home_shots_all if s["xg"] >= 0.30)
     )
     away_big_chances = (
         int(fs_away["big_chances"])
         if has_fs_big_chances and fs_away
-        else sum(1 for s in away_shots if s["xg"] >= 0.30)
+        else sum(1 for s in away_shots_all if s["xg"] >= 0.30)
     )
 
     has_any_match_data = bool(len(processed_shots) > 0 or len(tmm_rows) > 0 or len(goal_rows) > 0)
@@ -1228,16 +1263,16 @@ def _build_sheet_01_chances(db: sqlite3.Connection, match_id: int) -> Dict[str, 
     if has_any_match_data:
         scoreboard_kpis = {
             "home": {
-                "xg": home_xg if (len(home_shots) > 0 or tmm_home.get("xg_for") is not None) else None,
+                "xg": home_xg if (len(home_shots_all) > 0 or tmm_home.get("xg_for") is not None) else None,
                 "xgot": home_xgot,
-                "shots": home_shots_total if (len(home_shots) > 0 or tmm_home.get("shots_for") is not None) else None,
-                "on_target": home_sot if (len(home_shots) > 0 or tmm_home.get("shots_on_target_for") is not None) else None,
+                "shots": home_shots_total if (len(home_shots_all) > 0 or tmm_home.get("shots_for") is not None) else None,
+                "on_target": home_sot if (len(home_shots_all) > 0 or tmm_home.get("shots_on_target_for") is not None) else None,
             },
             "away": {
-                "xg": away_xg if (len(away_shots) > 0 or tmm_away.get("xg_for") is not None) else None,
+                "xg": away_xg if (len(away_shots_all) > 0 or tmm_away.get("xg_for") is not None) else None,
                 "xgot": away_xgot,
-                "shots": away_shots_total if (len(away_shots) > 0 or tmm_away.get("shots_for") is not None) else None,
-                "on_target": away_sot if (len(away_shots) > 0 or tmm_away.get("shots_on_target_for") is not None) else None,
+                "shots": away_shots_total if (len(away_shots_all) > 0 or tmm_away.get("shots_for") is not None) else None,
+                "on_target": away_sot if (len(away_shots_all) > 0 or tmm_away.get("shots_on_target_for") is not None) else None,
             },
         }
 
@@ -1247,6 +1282,7 @@ def _build_sheet_01_chances(db: sqlite3.Connection, match_id: int) -> Dict[str, 
         module_01_xg_flow = {
             "points": flow_points,
             "goals": editorial_goals,
+            "has_exact_shot_minutes": False,
         }
 
     # Module 02: Chance Balance (Option 1A)
@@ -1314,12 +1350,14 @@ def _build_sheet_01_chances(db: sqlite3.Connection, match_id: int) -> Dict[str, 
         module_03_home_shots = {
             "shots": home_shots,
             "own_half_shots_count": sum(1 for s in home_shots if s["from_own_half"]),
+            "unmapped_shots_count": home_unmapped_shots_count,
             "density": home_density,
         }
     if len(processed_shots) > 0 or away_density is not None:
         module_04_away_shots = {
             "shots": away_shots,
             "own_half_shots_count": sum(1 for s in away_shots if s["from_own_half"]),
+            "unmapped_shots_count": away_unmapped_shots_count,
             "density": away_density,
         }
 
@@ -1377,15 +1415,18 @@ def _build_sheet_01_chances(db: sqlite3.Connection, match_id: int) -> Dict[str, 
             return m05_team, m06_team
 
         m05_home, m06_home = _build_outcomes_and_funnel(
-            home_shots, home_id, home_score, home_xg, home_xgot
+            home_shots_all, home_id, home_score, home_xg, home_xgot
         )
         m05_away, m06_away = _build_outcomes_and_funnel(
-            away_shots, away_id, away_score, away_xg, away_xgot
+            away_shots_all, away_id, away_score, away_xg, away_xgot
         )
 
         module_05_chance_to_goal = {
             "home": m05_home,
             "away": m05_away,
+            "xg_source": "l1scan_xg_model",
+            "xgot_source": "flashscore" if has_xgot else None,
+            "mixed_providers": bool(has_xgot),
         }
         if len(processed_shots) > 0:
             module_06_shot_outcomes = {
@@ -1401,6 +1442,7 @@ def _build_sheet_01_chances(db: sqlite3.Connection, match_id: int) -> Dict[str, 
         "season": "Liga 1 2026",
         "has_xgot": has_xgot,
         "has_flashscore_big_chances": has_fs_big_chances,
+        "has_exact_shot_minutes": False,
         "final_minute": final_minute,
         "home_team": {
             "team_id": home_id,
@@ -1598,25 +1640,34 @@ def _build_sheet_02_buildup(db: sqlite3.Connection, match_id: int) -> Dict[str, 
         if tid in carries_by_team:
             carries_by_team[tid].append(dict(r))
 
+    has_raw_passes = (len(passes_by_team[home_id]) + len(passes_by_team[away_id])) > 0
+    has_raw_carries = (len(carries_by_team[home_id]) + len(carries_by_team[away_id])) > 0
+    has_tmm_passes = bool(
+        (tmm_home.get("passes_total") or 0) > 0
+        or (tmm_away.get("passes_total") or 0) > 0
+        or (tmm_home.get("final_third_passes_for") or 0) > 0
+        or (tmm_away.get("final_third_passes_for") or 0) > 0
+    )
+
     # KPI 1: Field Tilt (% of final third passes/touches x >= 66.7)
     ft_home = sum(1 for p in passes_by_team[home_id] if p.get("is_successful") == 1 and p.get("x_end") is not None and p["x_end"] >= 66.7)
     ft_away = sum(1 for p in passes_by_team[away_id] if p.get("is_successful") == 1 and p.get("x_end") is not None and p["x_end"] >= 66.7)
 
-    if (ft_home + ft_away) == 0 and (tmm_home.get("final_third_passes_for") or tmm_away.get("final_third_passes_for")):
+    if not has_raw_passes and has_tmm_passes and (tmm_home.get("final_third_passes_for") is not None or tmm_away.get("final_third_passes_for") is not None):
         ft_home = int(tmm_home.get("final_third_passes_for") or 0)
         ft_away = int(tmm_away.get("final_third_passes_for") or 0)
 
     total_ft = float(ft_home + ft_away)
     if total_ft > 0:
-        field_tilt_home = round((ft_home / total_ft) * 100.0, 1)
-        field_tilt_away = round((ft_away / total_ft) * 100.0, 1)
+        field_tilt_home: Optional[float] = round((ft_home / total_ft) * 100.0, 1)
+        field_tilt_away: Optional[float] = round((ft_away / total_ft) * 100.0, 1)
     else:
-        field_tilt_home = 50.0
-        field_tilt_away = 50.0
+        field_tilt_home = None
+        field_tilt_away = None
 
     # KPI 2: Progressive Passes (Opta/StatsBomb formula: distance to (100, 50) decreases by >= 25%)
-    def count_prog_passes(passes: List[Dict[str, Any]], tmm_val: Optional[int]) -> int:
-        if passes:
+    def count_prog_passes(passes: List[Dict[str, Any]], tmm_val: Optional[int]) -> Optional[int]:
+        if has_raw_passes:
             count = 0
             for p in passes:
                 if p.get("is_successful") == 1 and p.get("x_start") is not None and p.get("x_end") is not None and p.get("y_start") is not None and p.get("y_end") is not None:
@@ -1625,13 +1676,17 @@ def _build_sheet_02_buildup(db: sqlite3.Connection, match_id: int) -> Dict[str, 
                     if d_end_sq <= 0.5625 * d_start_sq:
                         count += 1
             return count
-        return int(tmm_val or 0)
+        if has_tmm_passes and tmm_val is not None:
+            return int(tmm_val)
+        return None
 
     prog_home = count_prog_passes(passes_by_team[home_id], tmm_home.get("progressive_passes"))
     prog_away = count_prog_passes(passes_by_team[away_id], tmm_away.get("progressive_passes"))
 
     # KPI 3: Line-breaking Passes (Completed forward pass: x_start <= 60.0, x_end >= 65.0, dx >= 15.0)
-    def count_line_breaking(passes: List[Dict[str, Any]]) -> int:
+    def count_line_breaking(passes: List[Dict[str, Any]]) -> Optional[int]:
+        if not has_raw_passes:
+            return None
         count = 0
         for p in passes:
             if p.get("is_successful") == 1 and p.get("x_start") is not None and p.get("x_end") is not None:
@@ -1642,48 +1697,51 @@ def _build_sheet_02_buildup(db: sqlite3.Connection, match_id: int) -> Dict[str, 
     line_break_home = count_line_breaking(passes_by_team[home_id])
     line_break_away = count_line_breaking(passes_by_team[away_id])
 
-    # KPI 4: Box Entries (Passes into box + Carries into box)
-    def count_box_entries(
+    # KPI 4: Box Entries (Passes into box + Carries into box; never fallback carries to tmm.progressive_carries)
+    def count_box_entry_components(
         passes: List[Dict[str, Any]],
         carries: List[Dict[str, Any]],
         tmm_passes_box: Optional[int],
-        tmm_carries_box: Optional[int],
-    ) -> int:
-        passes_box = 0
-        if passes:
+    ) -> Tuple[Optional[int], Optional[int], Optional[int], Optional[str]]:
+        passes_box: Optional[int] = None
+        if has_raw_passes:
+            passes_box = 0
             for p in passes:
                 if p.get("is_successful") == 1 and p.get("x_start") is not None and p.get("x_end") is not None and p.get("y_start") is not None and p.get("y_end") is not None:
                     is_start_outside = p["x_start"] < 83.5 or p["y_start"] < 21.1 or p["y_start"] > 78.9
                     is_end_inside = p["x_end"] >= 83.5 and 21.1 <= p["y_end"] <= 78.9
                     if is_start_outside and is_end_inside:
                         passes_box += 1
-        else:
-            passes_box = int(tmm_passes_box or 0)
+        elif has_tmm_passes and tmm_passes_box is not None:
+            passes_box = int(tmm_passes_box)
 
-        carries_box = 0
-        if carries:
+        carries_box: Optional[int] = None
+        if has_raw_carries:
+            carries_box = 0
             for c in carries:
                 if c.get("x_start") is not None and c.get("x_end") is not None and c.get("y_start") is not None and c.get("y_end") is not None:
                     is_start_outside = c["x_start"] < 83.5 or c["y_start"] < 21.1 or c["y_start"] > 78.9
                     is_end_inside = c["x_end"] >= 83.5 and 21.1 <= c["y_end"] <= 78.9
                     if is_start_outside and is_end_inside:
                         carries_box += 1
-        else:
-            carries_box = int(tmm_carries_box or 0)
 
-        return passes_box + carries_box
+        if passes_box is not None and carries_box is not None:
+            return passes_box + carries_box, passes_box, carries_box, "passes_and_carries"
+        if passes_box is not None:
+            return passes_box, passes_box, None, "passes_only"
+        if carries_box is not None:
+            return carries_box, None, carries_box, "carries_only"
+        return None, None, None, None
 
-    box_entries_home = count_box_entries(
+    box_entries_home, passes_box_home, carries_box_home, box_src_home = count_box_entry_components(
         passes_by_team[home_id],
         carries_by_team[home_id],
         tmm_home.get("passes_into_box"),
-        tmm_home.get("progressive_carries"),
     )
-    box_entries_away = count_box_entries(
+    box_entries_away, passes_box_away, carries_box_away, box_src_away = count_box_entry_components(
         passes_by_team[away_id],
         carries_by_team[away_id],
         tmm_away.get("passes_into_box"),
-        tmm_away.get("progressive_carries"),
     )
 
     kpis = {
@@ -1696,12 +1754,18 @@ def _build_sheet_02_buildup(db: sqlite3.Connection, match_id: int) -> Dict[str, 
             "progressive_passes": prog_home,
             "line_breaking_passes": line_break_home,
             "box_entries": box_entries_home,
+            "passes_into_box": passes_box_home,
+            "carries_into_box": carries_box_home,
+            "box_entries_source": box_src_home,
         },
         "away": {
             "field_tilt": field_tilt_away,
             "progressive_passes": prog_away,
             "line_breaking_passes": line_break_away,
             "box_entries": box_entries_away,
+            "passes_into_box": passes_box_away,
+            "carries_into_box": carries_box_away,
+            "box_entries_source": box_src_away,
         },
     }
 
@@ -1741,8 +1805,9 @@ def _build_sheet_02_buildup(db: sqlite3.Connection, match_id: int) -> Dict[str, 
                 continue
 
             dx = p["x_end"] - p["x_start"]
-            # Mathematical orientation: North/Left is positive dy
-            dy = -(p["y_end"] - p["y_start"])
+            # Opta/Sofascore convention: y=100 is Left flank, y=0 is Right flank.
+            # Positive dy points toward 90 deg (LEFT); negative dy points toward 270 deg (RIGHT).
+            dy = p["y_end"] - p["y_start"]
 
             angle_rad = math.atan2(dy, dx)
             angle_deg = (math.degrees(angle_rad) + 360.0) % 360.0
@@ -1777,6 +1842,7 @@ def _build_sheet_02_buildup(db: sqlite3.Connection, match_id: int) -> Dict[str, 
             "is_home": is_home,
             "summary": summary,
             "sectors": sectors,
+            "has_passing_data": total_p > 0,
         }
 
     m01_home = build_passing_shape(
@@ -1806,12 +1872,11 @@ def _build_sheet_02_buildup(db: sqlite3.Connection, match_id: int) -> Dict[str, 
         ).fetchall()
         density_shots = []
         for r in shot_rows:
-            if r["coord_x"] is not None:
-                raw_x = float(r["coord_x"])
-                raw_norm_x = round(max(0.0, min(100.0, 100.0 - raw_x)), 1)
-            else:
-                raw_norm_x = 85.0
-            norm_y = round(max(0.0, min(100.0, float(r["coord_y"]))), 1) if r["coord_y"] is not None else 50.0
+            if r["coord_x"] is None or r["coord_y"] is None:
+                continue
+            raw_x = float(r["coord_x"])
+            raw_norm_x = round(max(0.0, min(100.0, 100.0 - raw_x)), 1)
+            norm_y = round(max(0.0, min(100.0, float(r["coord_y"]))), 1)
             tid = home_id if bool(r["is_home"]) else away_id
             density_shots.append({"team_id": tid, "raw_x": raw_norm_x, "x": raw_norm_x, "y": norm_y})
 
@@ -1845,7 +1910,11 @@ def _build_sheet_02_buildup(db: sqlite3.Connection, match_id: int) -> Dict[str, 
                 is_start_outside = p["x_start"] < 83.5 or p["y_start"] < 21.1 or p["y_start"] > 78.9
                 is_end_inside = p["x_end"] >= 83.5 and 21.1 <= p["y_end"] <= 78.9
                 if is_start_outside and is_end_inside:
-                    entry_type = "cross" if (p["y_start"] < 21.1 or p["y_start"] > 78.9) else "pass"
+                    entry_type = (
+                        "cross"
+                        if ((p["y_start"] < 21.1 or p["y_start"] > 78.9) and p["x_start"] >= 60.0)
+                        else "pass"
+                    )
                     entries.append({
                         "id": int(p["id"]),
                         "entry_type": entry_type,
@@ -1883,6 +1952,8 @@ def _build_sheet_02_buildup(db: sqlite3.Connection, match_id: int) -> Dict[str, 
             "total_entries": len(entries),
             "entries": entries,
             "density": density,
+            "coordinate_convention": "opta_y100_left",
+            "density_coordinate_convention": "svg_y0_left",
         }
 
     m03_home = build_box_entries(
@@ -1934,21 +2005,15 @@ def _build_sheet_02_buildup(db: sqlite3.Connection, match_id: int) -> Dict[str, 
         "max_val": m06_max,
     }
 
-    # 9. Module 05: Nested Possession Stages (Monotonic Funnel)
-    def calc_raw_stages(
+    # 9. Module 05: Auditable Progression Event Counts (no synthetic possessions, no forced clamping)
+    def calc_auditable_stages(
         tmm: Dict[str, Any],
         passes: List[Dict[str, Any]],
         carries: List[Dict[str, Any]],
         box_entries_count: int,
         is_home_val: int,
-    ) -> tuple[int, int, int, int, int]:
-        # 1. Possessions
-        p_tot = int(tmm.get("passes_total") or len(passes) or 0)
-        def_act = int(tmm.get("defensive_actions") or 0)
-        sh_for = int(tmm.get("shots_for") or 0)
-        raw_pos = round(p_tot / 4.2 + def_act + sh_for)
-
-        # 2. Reached third
+    ) -> Tuple[int, int, int, int, bool]:
+        # 1. Final third entries (completed passes + carries crossing x = 66.7 from outside)
         p_into_third = sum(
             1 for p in passes
             if p.get("is_successful") == 1
@@ -1965,61 +2030,54 @@ def _build_sheet_02_buildup(db: sqlite3.Connection, match_id: int) -> Dict[str, 
             and c["x_end"] >= 66.7
         )
         raw_third = p_into_third + c_into_third
-        if raw_third == 0 and tmm.get("final_third_passes_for"):
-            raw_third = int(tmm.get("final_third_passes_for") or 0)
+        if not (has_raw_passes or has_raw_carries) and has_tmm_passes and tmm.get("final_third_passes_for") is not None:
+            raw_third = int(tmm["final_third_passes_for"])
 
-        # 3. Then box
+        # 2. Box entries (unclamped)
         raw_box = box_entries_count
 
-        # 4 & 5. Shots inside box & on target
+        # 3 & 4. Shots inside rectangular penalty box (coord_x <= 16.5, 21.1 <= coord_y <= 78.9) & on target (unclamped)
         raw_shots = 0
         raw_on_target = 0
+        has_shots_data = False
         try:
             shot_rows_match = cursor.execute(
                 """
-                SELECT coord_x, coord_y, distance_m, shot_type
+                SELECT coord_x, coord_y, shot_type
                 FROM player_shots
                 WHERE match_id = ? AND is_home = ?
                 """,
                 (match_id, is_home_val),
             ).fetchall()
             if shot_rows_match:
+                has_shots_data = True
                 for sr in shot_rows_match:
                     cx = sr["coord_x"]
                     cy = sr["coord_y"]
-                    dist = sr["distance_m"]
-                    is_in_box = False
-                    if dist is not None and float(dist) <= 16.5:
-                        is_in_box = True
-                    elif cx is not None and cy is not None and float(cx) <= 16.5 and 21.1 <= float(cy) <= 78.9:
-                        is_in_box = True
-                    if is_in_box:
+                    if cx is not None and cy is not None and float(cx) <= 16.5 and 21.1 <= float(cy) <= 78.9:
                         raw_shots += 1
-                        if str(sr["shot_type"]).lower() in ("goal", "save", "saved"):
+                        if str(sr["shot_type"] or "").lower() in ("goal", "save", "saved"):
                             raw_on_target += 1
-            else:
-                raw_shots = int(tmm.get("shots_inside_box_for") or 0)
+            elif tmm.get("shots_inside_box_for") is not None:
+                has_shots_data = True
+                raw_shots = int(tmm["shots_inside_box_for"])
                 raw_on_target = int(tmm.get("shots_on_target_for") or 0)
         except Exception:
-            raw_shots = int(tmm.get("shots_inside_box_for") or 0)
-            raw_on_target = int(tmm.get("shots_on_target_for") or 0)
+            if tmm.get("shots_inside_box_for") is not None:
+                has_shots_data = True
+                raw_shots = int(tmm["shots_inside_box_for"])
+                raw_on_target = int(tmm.get("shots_on_target_for") or 0)
 
-        # Monotonic clamping: possessions >= reached_third >= then_box >= then_shot >= on_target
-        clamped_shot = min(raw_shots, raw_box)
-        clamped_on_target = min(raw_on_target, clamped_shot)
-        clamped_third = max(raw_third, raw_box)
-        clamped_pos = max(raw_pos, clamped_third)
+        return raw_third, raw_box, raw_shots, raw_on_target, has_shots_data
 
-        return clamped_pos, clamped_third, raw_box, clamped_shot, clamped_on_target
-
-    home_pos, home_third, home_box, home_shot, home_ontarget = calc_raw_stages(
+    home_third, home_box, home_shot, home_ontarget, home_has_shots = calc_auditable_stages(
         tmm_home,
         passes_by_team[home_id],
         carries_by_team[home_id],
         m03_home["total_entries"],
         1,
     )
-    away_pos, away_third, away_box, away_shot, away_ontarget = calc_raw_stages(
+    away_third, away_box, away_shot, away_ontarget, away_has_shots = calc_auditable_stages(
         tmm_away,
         passes_by_team[away_id],
         carries_by_team[away_id],
@@ -2027,29 +2085,25 @@ def _build_sheet_02_buildup(db: sqlite3.Connection, match_id: int) -> Dict[str, 
         0,
     )
 
-    m05_stages = [
-        {"key": "possessions", "label": "Possessions", "home_val": home_pos, "away_val": away_pos},
-        {"key": "reached_third", "label": "Reached third", "home_val": home_third, "away_val": away_third},
-        {"key": "then_box", "label": "Then box", "home_val": home_box, "away_val": away_box},
-        {"key": "then_shot", "label": "Then shot", "home_val": home_shot, "away_val": away_shot},
-        {"key": "on_target", "label": "On target", "home_val": home_ontarget, "away_val": away_ontarget},
-    ]
+    has_spatial_progression = has_raw_passes or has_raw_carries or has_tmm_passes
+    has_any_shots = home_has_shots or away_has_shots
+
+    m05_stages: List[Dict[str, Any]] = []
+    if has_spatial_progression:
+        m05_stages.append({"key": "reached_third", "label": "Final third entries", "home_val": home_third, "away_val": away_third})
+        m05_stages.append({"key": "then_box", "label": "Box entries", "home_val": home_box, "away_val": away_box})
+    if has_spatial_progression or has_any_shots:
+        m05_stages.append({"key": "then_shot", "label": "Shots in box", "home_val": home_shot, "away_val": away_shot})
+        m05_stages.append({"key": "on_target", "label": "Box shots on target", "home_val": home_ontarget, "away_val": away_ontarget})
+
     m05_max = max(
-        home_pos,
-        away_pos,
-        home_third,
-        away_third,
-        home_box,
-        away_box,
-        home_shot,
-        away_shot,
-        home_ontarget,
-        away_ontarget,
-        1,
+        [1] + [s["home_val"] for s in m05_stages] + [s["away_val"] for s in m05_stages]
     )
     module_05_nested_possession_stages = {
         "stages": m05_stages,
         "max_val": m05_max,
+        "methodology": "independent_event_counts",
+        "is_nested_possession": False,
     }
 
     return {
