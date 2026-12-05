@@ -5,33 +5,61 @@ export interface RefereeReportData {
   recentMatches: RefereeMatchItem[];
 }
 
+const fmtNum = (val: number | null | undefined, decimals: number): string =>
+  typeof val === 'number' && Number.isFinite(val) ? val.toFixed(decimals) : '—';
+
 /**
  * Builds a clean, quantitative markdown report for a referee matching the refined specification.
  */
 export function buildRefereeReport(data: RefereeReportData): string {
   const { referee, recentMatches } = data;
 
-  // Compute exact count of matches > 4.5 cards
-  const over45Count = Math.round((referee.over_4_5_cards_pct / 100) * referee.matches_count);
-  const homeCardsPct = referee.home_cards_pct.toFixed(0);
-  const awayCardsPct = (100 - referee.home_cards_pct).toFixed(0);
+  const statsMatches = referee.stats_matches_count ?? referee.matches_count;
+  const over45Count =
+    referee.over_4_5_cards_pct !== null && Number.isFinite(referee.over_4_5_cards_pct)
+      ? Math.round((referee.over_4_5_cards_pct / 100) * statsMatches)
+      : null;
+  const homeCardsPct = fmtNum(referee.home_cards_pct, 0);
+  const awayCardsPct =
+    typeof referee.home_cards_pct === 'number' && Number.isFinite(referee.home_cards_pct)
+      ? (100 - referee.home_cards_pct).toFixed(0)
+      : '—';
 
   // Format up to 5 recent matches
   const matchesToFormat = recentMatches.slice(0, 5);
   const matchesList = matchesToFormat
     .map((m, idx) => {
-      const lineTag = m.over_4_5_cards ? 'OVER 4.5' : 'UNDER 4.5';
+      const lineTag =
+        m.over_4_5_cards === null ? 'N/D' : m.over_4_5_cards ? 'OVER 4.5' : 'UNDER 4.5';
       const matchDate = m.date ? m.date.slice(0, 10) : 'N/D';
       const roundStr = m.round ? ` F${m.round}` : '';
       const homeName = m.home_team.name;
       const awayName = m.away_team.name;
-      const totalCards = m.yellow_cards + m.red_cards;
-      const y1t = m.yellow_cards_split?.first_half ?? 0;
-      const y2t = m.yellow_cards_split?.second_half ?? 0;
+      const totalCards =
+        m.yellow_cards !== null && m.red_cards !== null ? m.yellow_cards + m.red_cards : '—';
+      const yellowStr = m.yellow_cards !== null ? String(m.yellow_cards) : '—';
+      const redStr = m.red_cards !== null ? String(m.red_cards) : '—';
+      const y1t =
+        m.yellow_cards_split?.first_half !== null && m.yellow_cards_split?.first_half !== undefined
+          ? String(m.yellow_cards_split.first_half)
+          : '—';
+      const y2t =
+        m.yellow_cards_split?.second_half !== null && m.yellow_cards_split?.second_half !== undefined
+          ? String(m.yellow_cards_split.second_half)
+          : '—';
+      const scoreStr = `${m.home_score ?? '—'}-${m.away_score ?? '—'}`;
+      const foulsStr = m.fouls !== null ? String(m.fouls) : '—';
 
-      return `${idx + 1}. [${lineTag}] [${matchDate} - ${m.tournament}${roundStr}] ${homeName} ${m.home_score}-${m.away_score} ${awayName}\n   Tarjetas: ${totalCards} (${m.yellow_cards} 🟨 [1T: ${y1t} | 2T: ${y2t}] + ${m.red_cards} 🟥) | Penales: ${m.penalties} | Faltas: ${m.fouls}`;
+      return `${idx + 1}. [${lineTag}] [${matchDate} - ${m.tournament}${roundStr}] ${homeName} ${scoreStr} ${awayName}\n   Tarjetas: ${totalCards} (${yellowStr} 🟨 [1T: ${y1t} | 2T: ${y2t}] + ${redStr} 🟥) | Penales: ${m.penalties} | Faltas: ${foulsStr}`;
     })
     .join('\n');
+
+  const over45PctStr =
+    referee.over_4_5_cards_pct !== null ? `${fmtNum(referee.over_4_5_cards_pct, 1)}%` : '—';
+  const over45Detail =
+    over45Count !== null ? ` (${over45Count} de ${statsMatches} PJ)` : '';
+  const over15PctStr =
+    referee.over_1_5_cards_1t_pct !== null ? `${fmtNum(referee.over_1_5_cards_1t_pct, 1)}%` : '—';
 
   return `# REPORTE ARBITRAL: ${referee.name.toUpperCase()}
 Competición: Liga 1 2026 | Partidos Dirigidos: ${referee.matches_count} | Rango: ${referee.category || 'FIFA / CONAR'}
@@ -39,10 +67,10 @@ Competición: Liga 1 2026 | Partidos Dirigidos: ${referee.matches_count} | Rango
 ---
 
 ### 1. MÉTRICAS CONSOLIDADAS
-- Tarjetas / PJ: ${referee.cards_avg.toFixed(2)} (${referee.yellow_cards_avg.toFixed(2)} 🟨 + ${referee.red_cards_avg.toFixed(2)} 🟥) | Rojas Totales: ${referee.red_cards_total} (${referee.red_cards_avg.toFixed(2)} / pj)
-- Faltas Cobradas: ${referee.fouls_avg.toFixed(1)} / pj | Penales Sancionados: ${referee.penalties_total} en ${referee.matches_count} PJ (${referee.penalties_avg.toFixed(2)} / pj)
-- Cumplimiento Línea +4.5 Tarjetas: ${referee.over_4_5_cards_pct.toFixed(1)}% (${over45Count} de ${referee.matches_count} PJ)
-- Tarjetas 1T vs 2T: ${referee.cards_1t_avg.toFixed(1)} en 1T vs ${referee.cards_2t_avg.toFixed(1)} en 2T | Línea +1.5 Tarjetas 1T: ${referee.over_1_5_cards_1t_pct.toFixed(1)}% (${referee.over_1_5_cards_1t_count} de ${referee.matches_count} PJ)
+- Tarjetas / PJ: ${fmtNum(referee.cards_avg, 2)} (${fmtNum(referee.yellow_cards_avg, 2)} 🟨 + ${fmtNum(referee.red_cards_avg, 2)} 🟥) | Rojas Totales: ${referee.red_cards_total} (${fmtNum(referee.red_cards_avg, 2)} / pj)
+- Faltas Cobradas: ${fmtNum(referee.fouls_avg, 1)} / pj | Penales Sancionados: ${referee.penalties_total} en ${referee.matches_count} PJ (${fmtNum(referee.penalties_avg, 2)} / pj)
+- Cumplimiento Línea +4.5 Tarjetas: ${over45PctStr}${over45Detail}
+- Tarjetas 1T vs 2T: ${fmtNum(referee.cards_1t_avg, 1)} en 1T vs ${fmtNum(referee.cards_2t_avg, 1)} en 2T | Línea +1.5 Tarjetas 1T: ${over15PctStr} (${referee.over_1_5_cards_1t_count} de ${statsMatches} PJ)
 - Sesgo Disciplinario: ${homeCardsPct}% Local | ${awayCardsPct}% Visita
 
 ---

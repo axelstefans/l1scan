@@ -11,6 +11,15 @@ export interface XtPitch12x8CardProps {
   isLoading: boolean;
 }
 
+const FIXED_CELL_XT_P90_MAX = 0.04;
+const CELL_LABEL_MIN_P90 = 0.006;
+const SCALE_MID_P90 = FIXED_CELL_XT_P90_MAX * 0.25;
+
+const getCellXtP90 = (cell: PlayerXtZoneCell): number | null =>
+  typeof cell.xt_total_pos_p90 === 'number' && Number.isFinite(cell.xt_total_pos_p90)
+    ? cell.xt_total_pos_p90
+    : null;
+
 export const XtPitch12x8Card: React.FC<XtPitch12x8CardProps> = ({
   playerEntry,
   zonesData,
@@ -23,19 +32,15 @@ export const XtPitch12x8Card: React.FC<XtPitch12x8CardProps> = ({
 
   const cells = zonesData?.cells ?? [];
 
-  const maxPlayerXt = useMemo(() => {
-    if (cells.length === 0) return 0.1;
-    return Math.max(...cells.map((c) => c.xt_total_pos), 0.01);
-  }, [cells]);
-
   /**
-   * Non-linear square-root color scale for player accumulated xT cells.
+   * Non-linear square-root color scale on a fixed comparable xT/90 cap across players.
    */
   const getCellStyle = (cell: PlayerXtZoneCell): { fill: string; isDark: boolean } => {
-    if (cell.xt_total_pos <= 0) {
+    const val = getCellXtP90(cell);
+    if (val === null || val <= 0) {
       return { fill: 'rgba(245, 247, 244, 0.0)', isDark: false };
     }
-    const ratio = Math.min(1, Math.max(0, cell.xt_total_pos / maxPlayerXt));
+    const ratio = Math.min(1, Math.max(0, val / FIXED_CELL_XT_P90_MAX));
     const norm = Math.sqrt(ratio);
     const alpha = 0.12 + norm * 0.82;
     return {
@@ -71,15 +76,16 @@ export const XtPitch12x8Card: React.FC<XtPitch12x8CardProps> = ({
     }
   };
 
-  const passSharePct = useMemo(() => {
-    if (!zonesData || zonesData.xt_total_pos <= 0) return 50;
+  const passSharePct = useMemo<number | null>(() => {
+    if (!zonesData || zonesData.xt_total_pos <= 0) return null;
     return Math.round((zonesData.xt_pass_pos / zonesData.xt_total_pos) * 100);
   }, [zonesData]);
-  const carrySharePct = 100 - passSharePct;
+  const carrySharePct = passSharePct !== null ? 100 - passSharePct : null;
 
-  const scaleMid = maxPlayerXt * 0.25;
   const shortClub = playerEntry ? getShortClubName(undefined, playerEntry.team_name) : '';
   const modelVersion = zonesData?.model_version || 'v1.0-xt';
+  const displayedMinutes = zonesData?.minutes_played ?? playerEntry?.minutes_played ?? null;
+  const hoveredP90 = hoveredCell ? getCellXtP90(hoveredCell) : null;
 
   return (
     <>
@@ -102,8 +108,8 @@ export const XtPitch12x8Card: React.FC<XtPitch12x8CardProps> = ({
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
               {playerEntry
-                ? `${shortClub} · ${zonesData?.minutes_played ?? playerEntry.minutes_played ?? 0} min · Celdas: xT acumulado en juego abierto`
-                : 'Selecciona un jugador del ranking para inspeccionar su xT acumulado por zona'}
+                ? `${shortClub} · ${displayedMinutes !== null ? `${displayedMinutes} min` : '—'} · Celdas: xT / 90 en juego abierto`
+                : 'Selecciona un jugador del ranking para inspeccionar su xT / 90 por zona'}
             </p>
           </div>
 
@@ -155,16 +161,20 @@ export const XtPitch12x8Card: React.FC<XtPitch12x8CardProps> = ({
                 <div className="text-slate-600">Cond. {zonesData.xt_carry_pos_p90.toFixed(3)}</div>
               </div>
               <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden mt-1 flex">
-                <div
-                  className="bg-emerald-500 h-full"
-                  style={{ width: `${passSharePct}%` }}
-                  title={`Pases: ${passSharePct}%`}
-                />
-                <div
-                  className="bg-teal-700 h-full"
-                  style={{ width: `${carrySharePct}%` }}
-                  title={`Conducciones: ${carrySharePct}%`}
-                />
+                {passSharePct !== null && carrySharePct !== null && (
+                  <>
+                    <div
+                      className="bg-emerald-500 h-full"
+                      style={{ width: `${passSharePct}%` }}
+                      title={`Pases: ${passSharePct}%`}
+                    />
+                    <div
+                      className="bg-teal-700 h-full"
+                      style={{ width: `${carrySharePct}%` }}
+                      title={`Conducciones: ${carrySharePct}%`}
+                    />
+                  </>
+                )}
               </div>
             </div>
 
@@ -199,7 +209,7 @@ export const XtPitch12x8Card: React.FC<XtPitch12x8CardProps> = ({
         <div className="relative w-full space-y-1.5">
           <div className="flex items-center justify-between text-[11px] text-slate-400 px-0.5">
             <span>Ataque →</span>
-            <span>Valores por celda: xT acumulado</span>
+            <span>Valores por celda: xT / 90</span>
           </div>
 
           {isLoading ? (
@@ -224,6 +234,7 @@ export const XtPitch12x8Card: React.FC<XtPitch12x8CardProps> = ({
                     const wSvg = ((cell.x_max - cell.x_min) / 100) * 105;
                     const hSvg = ((cell.y_max - cell.y_min) / 100) * 68;
                     const { fill } = getCellStyle(cell);
+                    const cellP90 = getCellXtP90(cell);
                     const isHovered =
                       hoveredCell?.col_idx === cell.col_idx && hoveredCell?.row_idx === cell.row_idx;
 
@@ -240,7 +251,13 @@ export const XtPitch12x8Card: React.FC<XtPitch12x8CardProps> = ({
                         className="cursor-pointer"
                         onMouseEnter={() => setHoveredCell(cell)}
                         onMouseLeave={() => setHoveredCell(null)}
-                      />
+                      >
+                        <title>
+                          {`Celda (${cell.col_idx},${cell.row_idx}) · xT/90 (zona de origen): ${
+                            cellP90 !== null ? cellP90.toFixed(3) : '—'
+                          } · Acum.: ${cell.xt_total_pos.toFixed(3)} · Acc.: ${cell.actions_count}`}
+                        </title>
+                      </rect>
                     );
                   })}
 
@@ -266,11 +283,11 @@ export const XtPitch12x8Card: React.FC<XtPitch12x8CardProps> = ({
                     <path d="M 2 68 A 2 2 0 0 0 0 66" />
                   </g>
 
-                  {/* Layer 3: Salient Player Accumulated xT Cell Labels */}
+                  {/* Layer 3: Salient Player xT/90 Cell Labels */}
                   <g pointerEvents="none">
                     {cells.map((cell) => {
-                      const showLabel =
-                        cell.xt_total_pos >= maxPlayerXt * 0.14 && cell.xt_total_pos > 0.01;
+                      const cellP90 = getCellXtP90(cell);
+                      const showLabel = cellP90 !== null && cellP90 >= CELL_LABEL_MIN_P90;
                       if (!showLabel) return null;
 
                       const xSvg = (cell.x_min / 100) * 105;
@@ -285,12 +302,12 @@ export const XtPitch12x8Card: React.FC<XtPitch12x8CardProps> = ({
                           x={xSvg + wSvg / 2}
                           y={ySvg + hSvg / 2 + 0.65}
                           textAnchor="middle"
-                          fontSize="2.1"
+                          fontSize="1.85"
                           fontWeight="700"
                           fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
                           fill={isDark ? '#ffffff' : '#0f172a'}
                         >
-                          {cell.xt_total_pos.toFixed(2)}
+                          {cellP90.toFixed(3)}
                         </text>
                       );
                     })}
@@ -298,12 +315,12 @@ export const XtPitch12x8Card: React.FC<XtPitch12x8CardProps> = ({
                 </svg>
               </div>
 
-              {/* Discreet Vertical Graduated Color Scale Bar (xT acum.) */}
+              {/* Discreet Vertical Graduated Color Scale Bar (Fixed xT/90) */}
               <div className="flex flex-col items-center justify-between py-1.5 shrink-0 w-12 select-none">
                 <span className="text-[9px] font-semibold leading-tight text-center text-slate-400">
                   xT
                   <br />
-                  acum.
+                  / 90
                 </span>
                 <div className="flex items-stretch gap-1.5 flex-1 my-1.5">
                   <div
@@ -314,9 +331,9 @@ export const XtPitch12x8Card: React.FC<XtPitch12x8CardProps> = ({
                     }}
                   />
                   <div className="flex flex-col justify-between text-[9px] font-mono text-slate-500 leading-none py-0.5">
-                    <span>{maxPlayerXt.toFixed(2)}</span>
-                    <span>{scaleMid.toFixed(2)}</span>
-                    <span>0.00</span>
+                    <span>{FIXED_CELL_XT_P90_MAX.toFixed(3)}+</span>
+                    <span>{SCALE_MID_P90.toFixed(3)}</span>
+                    <span>0.000</span>
                   </div>
                 </div>
                 <span className="text-[8.5px] text-slate-400 whitespace-nowrap">escala √</span>
@@ -328,15 +345,15 @@ export const XtPitch12x8Card: React.FC<XtPitch12x8CardProps> = ({
           <div className="pt-1 text-[11px] text-slate-500 min-h-[22px] flex items-center justify-between gap-2">
             {hoveredCell ? (
               <span className="font-mono text-slate-800 text-[10.5px]">
-                Celda ({hoveredCell.col_idx},{hoveredCell.row_idx}) · xT acum.:{' '}
-                <strong>{hoveredCell.xt_total_pos.toFixed(3)}</strong> (Pase{' '}
-                {hoveredCell.xt_pass_pos.toFixed(3)} · Cond. {hoveredCell.xt_carry_pos.toFixed(3)}) · Neto:{' '}
-                {hoveredCell.xt_total_net.toFixed(3)} · Acc.: {hoveredCell.actions_count} · Base:{' '}
+                Celda ({hoveredCell.col_idx},{hoveredCell.row_idx}) · xT/90 (zona de origen):{' '}
+                <strong>{hoveredP90 !== null ? hoveredP90.toFixed(3) : '—'}</strong> · Acum.:{' '}
+                {hoveredCell.xt_total_pos.toFixed(3)} (Pase {hoveredCell.xt_pass_pos.toFixed(3)} · Cond.{' '}
+                {hoveredCell.xt_carry_pos.toFixed(3)}) · Acc.: {hoveredCell.actions_count} · Base:{' '}
                 {hoveredCell.grid_xt_value.toFixed(3)}
               </span>
             ) : (
               <span className="text-slate-400">
-                Pasa el cursor sobre cualquier celda para inspeccionar su xT acumulado micro-espacial
+                Pasa el cursor sobre cualquier celda para inspeccionar su xT/90 micro-espacial
               </span>
             )}
           </div>

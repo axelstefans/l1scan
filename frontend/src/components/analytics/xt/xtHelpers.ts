@@ -174,6 +174,13 @@ export interface LabelNodeInput {
   priority?: number;
 }
 
+export interface LabelObstacle {
+  id?: number | string;
+  cx: number;
+  cy: number;
+  radius?: number;
+}
+
 export interface PlacedLabel {
   id: number | string;
   x: number;
@@ -198,21 +205,30 @@ function boxesOverlapArea(a: BBox, b: BBox, pad = 2): number {
 /**
  * Deterministic greedy anti-collision label placement for SVG scatter plots.
  * Tests concentric candidate offsets around each dot, penalizing overlap with
- * already-placed labels, all data points, and plot boundaries.
+ * already-placed labels, all visible data points (via `obstacles` or `nodes`), and plot boundaries.
  */
 export function computeAntiCollisionLabels(
   nodes: LabelNodeInput[],
   bounds: { xMin: number; xMax: number; yMin: number; yMax: number },
-  options?: { charWidth?: number; labelHeight?: number; dotRadius?: number }
+  options?: {
+    charWidth?: number;
+    labelHeight?: number;
+    dotRadius?: number;
+    obstacles?: LabelObstacle[];
+  }
 ): Record<string, PlacedLabel> {
   const charW = options?.charWidth ?? 5.1;
   const labelH = options?.labelHeight ?? 10.5;
   const dotR = options?.dotRadius ?? 6.5;
 
-  const dotBoxes: { id: number | string; box: BBox }[] = nodes.map((n) => ({
-    id: n.id,
-    box: { x1: n.cx - dotR, y1: n.cy - dotR, x2: n.cx + dotR, y2: n.cy + dotR },
-  }));
+  const obstacleSource: LabelObstacle[] = options?.obstacles ?? nodes;
+  const dotBoxes: { id?: number | string; box: BBox }[] = obstacleSource.map((o) => {
+    const r = o.radius ?? dotR;
+    return {
+      id: o.id,
+      box: { x1: o.cx - r, y1: o.cy - r, x2: o.cx + r, y2: o.cy + r },
+    };
+  });
 
   const ordered = [...nodes].sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
   const placedBoxes: BBox[] = [];

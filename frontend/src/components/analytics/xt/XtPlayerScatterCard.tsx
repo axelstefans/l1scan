@@ -21,7 +21,7 @@ export interface XtPlayerScatterCardProps {
   onSelectPlayer: (playerId: number) => void;
 }
 
-type ScatterAxisPair = 'pass_vs_carry' | 'total_vs_net';
+type ScatterAxisPair = 'pass_vs_carry' | 'total_vs_pass_share';
 
 interface PlayerScatterPoint {
   player_id: number;
@@ -31,11 +31,17 @@ interface PlayerScatterPoint {
   shortClub: string;
   teamId: number | null;
   role: string;
-  minutes_played: number;
+  minutes_played: number | null;
   x: number;
   y: number;
   score: number;
 }
+
+const parseStrictNumber = (val: number | string | null | undefined): number | null => {
+  if (val === null || val === undefined || val === '') return null;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : null;
+};
 
 export const XtPlayerScatterCard: React.FC<XtPlayerScatterCardProps> = ({
   tournament,
@@ -48,33 +54,61 @@ export const XtPlayerScatterCard: React.FC<XtPlayerScatterCardProps> = ({
   const [axisPair, setAxisPair] = useState<ScatterAxisPair>('pass_vs_carry');
   const [hoveredPoint, setHoveredPoint] = useState<PlayerScatterPoint | null>(null);
 
+  const excludeGoalkeepers = roleParam !== 'Goalkeeper';
   const xStat = axisPair === 'pass_vs_carry' ? 'xt_pass_pos_p90' : 'xt_total_pos_p90';
-  const yStat = axisPair === 'pass_vs_carry' ? 'xt_carry_pos_p90' : 'xt_total_net_p90';
+  const yStat = axisPair === 'pass_vs_carry' ? 'xt_carry_pos_p90' : 'xt_pass_pos_p90';
 
   const { data: xPool = [], isLoading: loadingX } = useQuery<PlayerRankingEntry[]>({
-    queryKey: ['xt-scatter-pool', xStat, roleParam, minMinutes, tournament],
-    queryFn: () => rankingsApi.getTopPlayers(xStat, 400, undefined, minMinutes, roleParam, tournament),
+    queryKey: ['xt-scatter-pool', xStat, roleParam, minMinutes, tournament, excludeGoalkeepers],
+    queryFn: () =>
+      rankingsApi.getTopPlayers(
+        xStat,
+        400,
+        undefined,
+        minMinutes,
+        roleParam,
+        tournament,
+        excludeGoalkeepers
+      ),
     staleTime: 5 * 60 * 1000,
   });
 
   const { data: yPool = [], isLoading: loadingY } = useQuery<PlayerRankingEntry[]>({
-    queryKey: ['xt-scatter-pool', yStat, roleParam, minMinutes, tournament],
-    queryFn: () => rankingsApi.getTopPlayers(yStat, 400, undefined, minMinutes, roleParam, tournament),
+    queryKey: ['xt-scatter-pool', yStat, roleParam, minMinutes, tournament, excludeGoalkeepers],
+    queryFn: () =>
+      rankingsApi.getTopPlayers(
+        yStat,
+        400,
+        undefined,
+        minMinutes,
+        roleParam,
+        tournament,
+        excludeGoalkeepers
+      ),
     staleTime: 5 * 60 * 1000,
   });
 
   const points = useMemo<PlayerScatterPoint[]>(() => {
     const yMap = new Map<number, number>();
     for (const row of yPool) {
-      const val = Number(row.value);
-      if (Number.isFinite(val)) yMap.set(row.player_id, val);
+      const val = parseStrictNumber(row.value);
+      if (val !== null) yMap.set(row.player_id, val);
     }
 
     const merged: PlayerScatterPoint[] = [];
     for (const row of xPool) {
-      const xVal = Number(row.value);
-      const yVal = yMap.get(row.player_id);
-      if (!Number.isFinite(xVal) || yVal === undefined) continue;
+      const xVal = parseStrictNumber(row.value);
+      const rawYVal = yMap.get(row.player_id);
+      if (xVal === null || rawYVal === undefined) continue;
+
+      let yVal: number | null;
+      if (axisPair === 'total_vs_pass_share') {
+        yVal = xVal > 0 ? (rawYVal / xVal) * 100 : null;
+      } else {
+        yVal = rawYVal;
+      }
+      if (yVal === null || !Number.isFinite(yVal)) continue;
+
       const teamId = resolveTeamIdFromName(row.team_name);
       merged.push({
         player_id: row.player_id,
@@ -84,14 +118,14 @@ export const XtPlayerScatterCard: React.FC<XtPlayerScatterCardProps> = ({
         shortClub: getShortClubName(teamId, row.team_name),
         teamId,
         role: row.role_group || row.position_group || '-',
-        minutes_played: row.minutes_played ?? 0,
+        minutes_played: row.minutes_played ?? null,
         x: xVal,
         y: yVal,
-        score: xVal + Math.max(0, yVal),
+        score: axisPair === 'pass_vs_carry' ? xVal + Math.max(0, yVal) : xVal,
       });
     }
     return merged;
-  }, [xPool, yPool]);
+  }, [xPool, yPool, axisPair]);
 
   const highlightedIds = useMemo<Set<number>>(() => {
     const set = new Set<number>();
@@ -139,11 +173,14 @@ export const XtPlayerScatterCard: React.FC<XtPlayerScatterCardProps> = ({
     const minY = Math.min(...ys);
     const maxY = Math.max(...ys);
     const spanX = Math.max(maxX - minX, 0.04);
-    const spanY = Math.max(maxY - minY, 0.04);
+    const spanY = axisPair === 'total_vs_pass_share' ? Math.max(maxY - minY, 10) : Math.max(maxY - minY, 0.04);
     const domXMin = Math.max(0, minX - spanX * 0.08);
     const domXMax = maxX + spanX * 0.12;
-    const domYMin = axisPair === 'pass_vs_carry' ? Math.max(0, minY - spanY * 0.08) : minY - spanY * 0.1;
-    const domYMax = maxY + spanY * 0.12;
+    const domYMin = Math.max(0, minY - spanY * 0.08);
+    const domYMax =
+      axisPair === 'total_vs_pass_share'
+        ? Math.min(100, maxY + spanY * 0.08)
+        : maxY + spanY * 0.12;
 
     return {
       xMin: domXMin,
@@ -160,16 +197,22 @@ export const XtPlayerScatterCard: React.FC<XtPlayerScatterCardProps> = ({
   const toSvgX = (val: number) => PAD_L + ((val - xMin) / (xMax - xMin || 1)) * PLOT_W;
   const toSvgY = (val: number) => PAD_T + (1 - (val - yMin) / (yMax - yMin || 1)) * PLOT_H;
 
-  // Label only selected player + top highlighted subset (max 8 labels to preserve minimalism)
+  // Label only selected player + top highlighted subset (max 8 labels to preserve minimalism).
+  // When a club is selected, prioritize players from that club first.
   const labeledPoints = useMemo(() => {
     const candidates = points.filter((p) => highlightedIds.has(p.player_id));
     candidates.sort((a, b) => {
+      if (selectedTeamId !== null) {
+        const aInClub = a.teamId === selectedTeamId;
+        const bInClub = b.teamId === selectedTeamId;
+        if (aInClub !== bInClub) return aInClub ? -1 : 1;
+      }
       if (a.player_id === selectedPlayerId) return -1;
       if (b.player_id === selectedPlayerId) return 1;
       return b.score - a.score;
     });
     return candidates.slice(0, 8);
-  }, [points, highlightedIds, selectedPlayerId]);
+  }, [points, highlightedIds, selectedPlayerId, selectedTeamId]);
 
   const placedLabels = useMemo(() => {
     return computeAntiCollisionLabels(
@@ -178,7 +221,12 @@ export const XtPlayerScatterCard: React.FC<XtPlayerScatterCardProps> = ({
         cx: toSvgX(p.x),
         cy: toSvgY(p.y),
         label: p.shortName,
-        priority: p.player_id === selectedPlayerId ? 1000 : p.score * 100,
+        priority:
+          p.player_id === selectedPlayerId
+            ? 1000
+            : selectedTeamId !== null && p.teamId === selectedTeamId
+            ? 500 + p.score * 100
+            : p.score * 100,
       })),
       {
         xMin: PAD_L + 4,
@@ -186,15 +234,25 @@ export const XtPlayerScatterCard: React.FC<XtPlayerScatterCardProps> = ({
         yMin: PAD_T + 14,
         yMax: PAD_T + PLOT_H - 12,
       },
-      { charWidth: 4.9, labelHeight: 10, dotRadius: 6 }
+      {
+        charWidth: 4.9,
+        labelHeight: 10,
+        dotRadius: 6,
+        obstacles: points.map((p) => ({
+          id: p.player_id,
+          cx: toSvgX(p.x),
+          cy: toSvgY(p.y),
+          radius: highlightedIds.has(p.player_id) ? 6 : selectedTeamId !== null ? 2.5 : 3.0,
+        })),
+      }
     );
-  }, [labeledPoints, xMin, xMax, yMin, yMax, selectedPlayerId]);
+  }, [labeledPoints, points, highlightedIds, xMin, xMax, yMin, yMax, selectedPlayerId, selectedTeamId]);
 
   const isLoading = loadingX || loadingY;
   const xAxisLabel =
     axisPair === 'pass_vs_carry' ? 'xT por Pase / 90 →' : 'xT Total Positivo / 90 →';
   const yAxisLabel =
-    axisPair === 'pass_vs_carry' ? 'xT por Conducción / 90 →' : 'xT Neto / 90 →';
+    axisPair === 'pass_vs_carry' ? 'xT por Conducción / 90 →' : '% xT vía Pase →';
 
   const activePoint =
     hoveredPoint ?? points.find((p) => p.player_id === selectedPlayerId) ?? null;
@@ -217,14 +275,14 @@ export const XtPlayerScatterCard: React.FC<XtPlayerScatterCardProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setAxisPair('total_vs_net')}
+            onClick={() => setAxisPair('total_vs_pass_share')}
             className={`px-2 py-0.5 rounded-md font-semibold transition ${
-              axisPair === 'total_vs_net'
+              axisPair === 'total_vs_pass_share'
                 ? 'bg-white text-slate-900 shadow-2xs'
                 : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            xT Total vs Neto / 90
+            xT Total vs % Pase
           </button>
         </div>
 
@@ -290,7 +348,7 @@ export const XtPlayerScatterCard: React.FC<XtPlayerScatterCardProps> = ({
                   fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
                   fill="#64748b"
                 >
-                  {tick.toFixed(2)}
+                  {axisPair === 'total_vs_pass_share' ? `${Math.round(tick)}%` : tick.toFixed(2)}
                 </text>
               </g>
             );
@@ -334,7 +392,7 @@ export const XtPlayerScatterCard: React.FC<XtPlayerScatterCardProps> = ({
             fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
             fill="#64748b"
           >
-            Med {yMed.toFixed(3)}
+            {axisPair === 'total_vs_pass_share' ? `Med ${yMed.toFixed(1)}%` : `Med ${yMed.toFixed(3)}`}
           </text>
 
           {/* Background Neutral Pool Points */}
@@ -342,14 +400,15 @@ export const XtPlayerScatterCard: React.FC<XtPlayerScatterCardProps> = ({
             .filter((p) => !highlightedIds.has(p.player_id))
             .map((p) => {
               const isHov = hoveredPoint?.player_id === p.player_id;
+              const isClubFiltered = selectedTeamId !== null;
               return (
                 <circle
                   key={`xt-bg-pt-${p.player_id}`}
                   cx={toSvgX(p.x)}
                   cy={toSvgY(p.y)}
-                  r={isHov ? 5 : 3.2}
-                  fill={isHov ? '#334155' : '#94a3b8'}
-                  fillOpacity={isHov ? 0.95 : 0.42}
+                  r={isHov ? (isClubFiltered ? 4.5 : 4.8) : isClubFiltered ? 2.0 : 2.5}
+                  fill={isHov ? (isClubFiltered ? '#475569' : '#334155') : isClubFiltered ? '#cbd5e1' : '#94a3b8'}
+                  fillOpacity={isHov ? (isClubFiltered ? 0.85 : 0.95) : isClubFiltered ? 0.11 : 0.28}
                   stroke={isHov ? '#ffffff' : 'none'}
                   strokeWidth={isHov ? 1.2 : 0}
                   className="cursor-pointer transition-all"
@@ -410,7 +469,7 @@ export const XtPlayerScatterCard: React.FC<XtPlayerScatterCardProps> = ({
                   <circle
                     cx={cx}
                     cy={cy}
-                    r={isSelected ? 6.2 : isHov ? 5.8 : 4.8}
+                    r={isSelected ? 6.2 : isHov ? 5.8 : selectedTeamId !== null ? 5.0 : 4.8}
                     fill={fillColor}
                     stroke={isSelected ? '#0f172a' : '#ffffff'}
                     strokeWidth={isSelected ? 1.8 : 1.3}
@@ -478,7 +537,8 @@ export const XtPlayerScatterCard: React.FC<XtPlayerScatterCardProps> = ({
             <span className="font-semibold text-slate-900">
               {activePoint.name}{' '}
               <span className="font-normal text-slate-500">
-                ({activePoint.shortClub} · {activePoint.role} · {activePoint.minutes_played} min)
+                ({activePoint.shortClub} · {activePoint.role} ·{' '}
+                {activePoint.minutes_played !== null ? `${activePoint.minutes_played} min` : '—'})
               </span>
             </span>
             <span className="font-mono text-[10.5px] text-slate-800">
@@ -489,8 +549,8 @@ export const XtPlayerScatterCard: React.FC<XtPlayerScatterCardProps> = ({
                 </>
               ) : (
                 <>
-                  Total: <strong className="text-emerald-700">{activePoint.x.toFixed(3)}</strong> · Neto:{' '}
-                  <strong>{activePoint.y.toFixed(3)}</strong>
+                  Total: <strong className="text-emerald-700">{activePoint.x.toFixed(3)}</strong> · Vía Pase:{' '}
+                  <strong className="text-teal-700">{activePoint.y.toFixed(1)}%</strong>
                 </>
               )}
             </span>

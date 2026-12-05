@@ -12,12 +12,11 @@ import {
 } from './xtHelpers';
 import XtTeamTable, { EnrichedTeamXt, TeamSortKey } from './XtTeamTable';
 
-type TeamMetricWithXtPg = TeamMetricEntry & {
-  xt_matches_played?: number | null;
-  xt_pass_pos_pg?: number | null;
-  xt_carry_pos_pg?: number | null;
-  xt_total_net_pg?: number | null;
-};
+const finiteOrNull = (val: number | null | undefined): number | null =>
+  typeof val === 'number' && Number.isFinite(val) ? val : null;
+
+const fmtNullable = (val: number | null | undefined, decimals: number): string =>
+  typeof val === 'number' && Number.isFinite(val) ? val.toFixed(decimals) : '—';
 
 export interface XtTeamOverviewPanelProps {
   teams: TeamMetricEntry[];
@@ -26,7 +25,7 @@ export interface XtTeamOverviewPanelProps {
   onSelectTeamId?: (teamId: number | null) => void;
 }
 
-type YAxisMode = 'xt_against_pg' | 'npxg_pg';
+type YAxisMode = 'xt_against_pg' | 'npxg_xt_pg';
 
 export const XtTeamOverviewPanel: React.FC<XtTeamOverviewPanelProps> = ({
   teams,
@@ -42,14 +41,25 @@ export const XtTeamOverviewPanel: React.FC<XtTeamOverviewPanelProps> = ({
   const [isExporting, setIsExporting] = useState<boolean>(false);
 
   const enrichedTeams = useMemo<EnrichedTeamXt[]>(() => {
-    return (teams as TeamMetricWithXtPg[]).map((t) => {
-      const mp = Math.max(t.matches_played || 1, 1);
-      const xtMp = Math.max(t.xt_matches_played ?? mp, 1);
-      const totPos = t.xt_total_pos ?? 0;
-      const passPos = t.xt_pass_pos ?? 0;
-      const carryPos = t.xt_carry_pos ?? 0;
-      const totNet = t.xt_total_net ?? 0;
-      const agPos = t.xt_against_pos ?? 0;
+    return teams.map((t) => {
+      const xtMp = finiteOrNull(t.xt_matches_played);
+      const validXtMp = xtMp !== null && xtMp > 0 ? xtMp : null;
+      const totPos = finiteOrNull(t.xt_total_pos);
+      const passPos = finiteOrNull(t.xt_pass_pos);
+      const carryPos = finiteOrNull(t.xt_carry_pos);
+      const totNet = finiteOrNull(t.xt_total_net);
+      const agPos = finiteOrNull(t.xt_against_pos);
+
+      const perXtMatch = (
+        pgVal: number | null | undefined,
+        rawVal: number | null
+      ): number | null => {
+        const direct = finiteOrNull(pgVal);
+        if (direct !== null) return direct;
+        if (rawVal !== null && validXtMp !== null) return rawVal / validXtMp;
+        return null;
+      };
+
       return {
         team_id: t.team_id,
         name: t.name,
@@ -57,14 +67,14 @@ export const XtTeamOverviewPanel: React.FC<XtTeamOverviewPanelProps> = ({
         tricode: getTeamTricode(t.team_id, t.name),
         primary_color: t.primary_color,
         matches_played: t.matches_played,
-        xt_matches_played: t.xt_matches_played ?? t.matches_played,
+        xt_matches_played: xtMp,
         xt_total_pos: totPos,
-        xt_total_pg: t.xt_total_pos_pg ?? totPos / xtMp,
-        xt_pass_pg: t.xt_pass_pos_pg ?? passPos / xtMp,
-        xt_carry_pg: t.xt_carry_pos_pg ?? carryPos / xtMp,
-        xt_net_pg: t.xt_total_net_pg ?? totNet / xtMp,
-        xt_against_pg: t.xt_against_pos_pg ?? agPos / xtMp,
-        npxg_pg: (t.npxg ?? 0) / mp,
+        xt_total_pg: perXtMatch(t.xt_total_pos_pg, totPos),
+        xt_pass_pg: perXtMatch(t.xt_pass_pos_pg, passPos),
+        xt_carry_pg: perXtMatch(t.xt_carry_pos_pg, carryPos),
+        xt_net_pg: perXtMatch(t.xt_total_net_pg, totNet),
+        xt_against_pg: perXtMatch(t.xt_against_pos_pg, agPos),
+        npxg_xt_pg: finiteOrNull(t.npxg_xt_pg),
       };
     });
   }, [teams]);
@@ -72,7 +82,12 @@ export const XtTeamOverviewPanel: React.FC<XtTeamOverviewPanelProps> = ({
   const sortedTableTeams = useMemo(() => {
     const copy = [...enrichedTeams];
     copy.sort((a, b) => {
-      const diff = a[sortKey] - b[sortKey];
+      const va = a[sortKey];
+      const vb = b[sortKey];
+      if (va === null && vb === null) return 0;
+      if (va === null) return 1;
+      if (vb === null) return -1;
+      const diff = va - vb;
       return sortDesc ? -diff : diff;
     });
     return copy;
@@ -128,22 +143,29 @@ export const XtTeamOverviewPanel: React.FC<XtTeamOverviewPanelProps> = ({
   const PLOT_W = SVG_W - PAD_L - PAD_R;
   const PLOT_H = SVG_H - PAD_T - PAD_B;
 
+  const validScatterTeams = useMemo(() => {
+    return enrichedTeams.filter((t) => {
+      const yVal = yAxisMode === 'xt_against_pg' ? t.xt_against_pg : t.npxg_xt_pg;
+      return t.xt_total_pg !== null && yVal !== null;
+    });
+  }, [enrichedTeams, yAxisMode]);
+
   const { xMin, xMax, yMin, yMax, xMed, yMed, xTicks, yTicks } = useMemo(() => {
-    if (enrichedTeams.length === 0) {
+    if (validScatterTeams.length === 0) {
       return {
         xMin: 1,
         xMax: 2,
         yMin: 1,
         yMax: 2,
-        xMed: 1.5,
-        yMed: 1.5,
+        xMed: null as number | null,
+        yMed: null as number | null,
         xTicks: [1.0, 1.5, 2.0],
         yTicks: [1.0, 1.5, 2.0],
       };
     }
-    const xs = enrichedTeams.map((t) => t.xt_total_pg);
-    const ys = enrichedTeams.map((t) =>
-      yAxisMode === 'xt_against_pg' ? t.xt_against_pg : t.npxg_pg
+    const xs = validScatterTeams.map((t) => t.xt_total_pg as number);
+    const ys = validScatterTeams.map((t) =>
+      (yAxisMode === 'xt_against_pg' ? t.xt_against_pg : t.npxg_xt_pg) as number
     );
     const minX = Math.min(...xs);
     const maxX = Math.max(...xs);
@@ -161,12 +183,12 @@ export const XtTeamOverviewPanel: React.FC<XtTeamOverviewPanelProps> = ({
       xMax: domXMax,
       yMin: domYMin,
       yMax: domYMax,
-      xMed: computeMedian(xs),
-      yMed: computeMedian(ys),
+      xMed: computeMedian(xs) as number | null,
+      yMed: computeMedian(ys) as number | null,
       xTicks: generateCleanTicks(domXMin, domXMax, 5),
       yTicks: generateCleanTicks(domYMin, domYMax, 5),
     };
-  }, [enrichedTeams, yAxisMode]);
+  }, [validScatterTeams, yAxisMode]);
 
   const toSvgX = (val: number) => PAD_L + ((val - xMin) / (xMax - xMin || 1)) * PLOT_W;
   const toSvgY = (val: number) => {
@@ -177,15 +199,16 @@ export const XtTeamOverviewPanel: React.FC<XtTeamOverviewPanelProps> = ({
   };
 
   const placedLabels = useMemo(() => {
-    const nodes = enrichedTeams.map((t) => {
-      const yVal = yAxisMode === 'xt_against_pg' ? t.xt_against_pg : t.npxg_pg;
+    const nodes = validScatterTeams.map((t) => {
+      const xVal = t.xt_total_pg as number;
+      const yVal = (yAxisMode === 'xt_against_pg' ? t.xt_against_pg : t.npxg_xt_pg) as number;
       const isSelected = selectedTeamId === t.team_id;
       return {
         id: t.team_id,
-        cx: toSvgX(t.xt_total_pg),
+        cx: toSvgX(xVal),
         cy: toSvgY(yVal),
         label: t.tricode,
-        priority: isSelected ? 100 : t.xt_total_pg * 10,
+        priority: isSelected ? 100 : xVal * 10,
       };
     });
     return computeAntiCollisionLabels(
@@ -198,7 +221,7 @@ export const XtTeamOverviewPanel: React.FC<XtTeamOverviewPanelProps> = ({
       },
       { charWidth: 5.4, labelHeight: 10, dotRadius: 6.5 }
     );
-  }, [enrichedTeams, yAxisMode, xMin, xMax, yMin, yMax, selectedTeamId]);
+  }, [validScatterTeams, yAxisMode, xMin, xMax, yMin, yMax, selectedTeamId]);
 
   const activeTeam =
     hoveredTeam ?? (selectedTeamId ? enrichedTeams.find((t) => t.team_id === selectedTeamId) ?? null : null);
@@ -273,9 +296,9 @@ export const XtTeamOverviewPanel: React.FC<XtTeamOverviewPanelProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setYAxisMode('npxg_pg')}
+              onClick={() => setYAxisMode('npxg_xt_pg')}
               className={`px-2.5 py-1 rounded-md font-semibold transition-all ${
-                yAxisMode === 'npxg_pg'
+                yAxisMode === 'npxg_xt_pg'
                   ? 'bg-white text-slate-900 shadow-2xs'
                   : 'text-slate-600 hover:text-slate-900'
               }`}
@@ -354,47 +377,54 @@ export const XtTeamOverviewPanel: React.FC<XtTeamOverviewPanelProps> = ({
             })}
 
             {/* Median Reference Lines */}
-            <line
-              x1={toSvgX(xMed)}
-              y1={PAD_T}
-              x2={toSvgX(xMed)}
-              y2={PAD_T + PLOT_H}
-              stroke="#cbd5e1"
-              strokeDasharray="4 3"
-              strokeWidth="1"
-            />
-            <line
-              x1={PAD_L}
-              y1={toSvgY(yMed)}
-              x2={PAD_L + PLOT_W}
-              y2={toSvgY(yMed)}
-              stroke="#cbd5e1"
-              strokeDasharray="4 3"
-              strokeWidth="1"
-            />
-
-            <text
-              x={toSvgX(xMed)}
-              y={PAD_T - 5}
-              textAnchor="middle"
-              fontSize="8"
-              fontWeight="600"
-              fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-              fill="#94a3b8"
-            >
-              Med {xMed.toFixed(2)}
-            </text>
-            <text
-              x={PAD_L + PLOT_W - 4}
-              y={toSvgY(yMed) - 4}
-              textAnchor="end"
-              fontSize="8"
-              fontWeight="600"
-              fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-              fill="#94a3b8"
-            >
-              Med {yMed.toFixed(2)}
-            </text>
+            {xMed !== null && (
+              <>
+                <line
+                  x1={toSvgX(xMed)}
+                  y1={PAD_T}
+                  x2={toSvgX(xMed)}
+                  y2={PAD_T + PLOT_H}
+                  stroke="#cbd5e1"
+                  strokeDasharray="4 3"
+                  strokeWidth="1"
+                />
+                <text
+                  x={toSvgX(xMed)}
+                  y={PAD_T - 5}
+                  textAnchor="middle"
+                  fontSize="8"
+                  fontWeight="600"
+                  fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                  fill="#94a3b8"
+                >
+                  Med {xMed.toFixed(2)}
+                </text>
+              </>
+            )}
+            {yMed !== null && (
+              <>
+                <line
+                  x1={PAD_L}
+                  y1={toSvgY(yMed)}
+                  x2={PAD_L + PLOT_W}
+                  y2={toSvgY(yMed)}
+                  stroke="#cbd5e1"
+                  strokeDasharray="4 3"
+                  strokeWidth="1"
+                />
+                <text
+                  x={PAD_L + PLOT_W - 4}
+                  y={toSvgY(yMed) - 4}
+                  textAnchor="end"
+                  fontSize="8"
+                  fontWeight="600"
+                  fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+                  fill="#94a3b8"
+                >
+                  Med {yMed.toFixed(2)}
+                </text>
+              </>
+            )}
 
             {/* 4 Discreet Corner Quadrant Labels (Uniform Neutral Grey) */}
             <text x={PAD_L + PLOT_W - 7} y={PAD_T + 13} textAnchor="end" fontSize="7.8" fontWeight="600" letterSpacing="0.3" fill="#94a3b8">
@@ -411,11 +441,11 @@ export const XtTeamOverviewPanel: React.FC<XtTeamOverviewPanelProps> = ({
             </text>
 
             {/* Subtle Leader Lines */}
-            {enrichedTeams.map((t) => {
+            {validScatterTeams.map((t) => {
               const placed = placedLabels[String(t.team_id)];
               if (!placed || !placed.needsLeader) return null;
-              const cx = toSvgX(t.xt_total_pg);
-              const cy = toSvgY(yAxisMode === 'xt_against_pg' ? t.xt_against_pg : t.npxg_pg);
+              const cx = toSvgX(t.xt_total_pg as number);
+              const cy = toSvgY((yAxisMode === 'xt_against_pg' ? t.xt_against_pg : t.npxg_xt_pg) as number);
               const dimmed = selectedTeamId !== null && selectedTeamId !== t.team_id;
               return (
                 <line
@@ -433,9 +463,9 @@ export const XtTeamOverviewPanel: React.FC<XtTeamOverviewPanelProps> = ({
             })}
 
             {/* Club Dots in Club Primary Color (r=5.4, hover=6.5; others dim to ~35% when one is selected) */}
-            {enrichedTeams.map((t) => {
-              const cx = toSvgX(t.xt_total_pg);
-              const yVal = yAxisMode === 'xt_against_pg' ? t.xt_against_pg : t.npxg_pg;
+            {validScatterTeams.map((t) => {
+              const cx = toSvgX(t.xt_total_pg as number);
+              const yVal = (yAxisMode === 'xt_against_pg' ? t.xt_against_pg : t.npxg_xt_pg) as number;
               const cy = toSvgY(yVal);
               const primaryColor = getTeamThemeColor(t.name, t.primary_color, t.team_id);
               const isHovered = hoveredTeam?.team_id === t.team_id;
@@ -526,18 +556,19 @@ export const XtTeamOverviewPanel: React.FC<XtTeamOverviewPanelProps> = ({
                 <span>
                   <strong className="text-slate-800">{activeTeam.short_name}</strong>{' '}
                   (
-                  {activeTeam.xt_matches_played < activeTeam.matches_played
+                  {activeTeam.xt_matches_played !== null &&
+                  activeTeam.xt_matches_played < activeTeam.matches_played
                     ? `${activeTeam.xt_matches_played} PJ con datos de tracking`
                     : `${activeTeam.matches_played} PJ`}
                   ) ·{' '}
                   <span className="font-mono text-[10.5px]">
-                    xT {activeTeam.xt_total_pg.toFixed(3)} · Contra {activeTeam.xt_against_pg.toFixed(3)} · npxG {activeTeam.npxg_pg.toFixed(2)}
+                    xT {fmtNullable(activeTeam.xt_total_pg, 3)} · Contra {fmtNullable(activeTeam.xt_against_pg, 3)} · npxG {fmtNullable(activeTeam.npxg_xt_pg, 2)}
                   </span>
                 </span>
               ) : (
                 <span>
-                  Mediana Liga: <span className="font-mono text-slate-600">{xMed.toFixed(3)}</span> xT/PJ ·{' '}
-                  <span className="font-mono text-slate-600">{yMed.toFixed(3)}</span>{' '}
+                  Mediana Liga: <span className="font-mono text-slate-600">{fmtNullable(xMed, 3)}</span> xT/PJ ·{' '}
+                  <span className="font-mono text-slate-600">{fmtNullable(yMed, 3)}</span>{' '}
                   {yAxisMode === 'xt_against_pg' ? 'xT concedido/PJ' : 'npxG/PJ'}
                 </span>
               )}

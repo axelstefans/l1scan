@@ -8,7 +8,7 @@ export type TeamSortKey =
   | 'xt_carry_pg'
   | 'xt_net_pg'
   | 'xt_against_pg'
-  | 'npxg_pg';
+  | 'npxg_xt_pg';
 
 export interface EnrichedTeamXt {
   team_id: number;
@@ -17,15 +17,18 @@ export interface EnrichedTeamXt {
   tricode: string;
   primary_color: string | null;
   matches_played: number;
-  xt_matches_played: number;
-  xt_total_pos: number;
-  xt_total_pg: number;
-  xt_pass_pg: number;
-  xt_carry_pg: number;
-  xt_net_pg: number;
-  xt_against_pg: number;
-  npxg_pg: number;
+  xt_matches_played: number | null;
+  xt_total_pos: number | null;
+  xt_total_pg: number | null;
+  xt_pass_pg: number | null;
+  xt_carry_pg: number | null;
+  xt_net_pg: number | null;
+  xt_against_pg: number | null;
+  npxg_xt_pg: number | null;
 }
+
+const fmtMetric = (val: number | null, decimals: number): string =>
+  val !== null && Number.isFinite(val) ? val.toFixed(decimals) : '—';
 
 export interface XtTeamTableProps {
   teams: EnrichedTeamXt[];
@@ -112,9 +115,9 @@ export const XtTeamTable: React.FC<XtTeamTableProps> = ({
               Contra/PJ
             </th>
             <th
-              onClick={() => onSortClick('npxg_pg')}
+              onClick={() => onSortClick('npxg_xt_pg')}
               className={`py-2 pr-2 pl-1.5 text-right cursor-pointer hover:text-slate-900 whitespace-nowrap ${
-                sortKey === 'npxg_pg' ? 'text-slate-900' : ''
+                sortKey === 'npxg_xt_pg' ? 'text-slate-900' : ''
               }`}
             >
               npxG/PJ
@@ -126,7 +129,8 @@ export const XtTeamTable: React.FC<XtTeamTableProps> = ({
             const isSelected = selectedTeamId === t.team_id;
             const isHovered = hoveredTeamId === t.team_id;
             const clubColor = getTeamThemeColor(t.name, t.primary_color, t.team_id);
-            const hasPartialTracking = t.xt_matches_played < t.matches_played;
+            const hasPartialTracking =
+              t.xt_matches_played !== null && t.xt_matches_played < t.matches_played;
             const trackingNotice = hasPartialTracking
               ? `${t.xt_matches_played} PJ con datos de tracking (de ${t.matches_played} PJ)`
               : undefined;
@@ -170,22 +174,22 @@ export const XtTeamTable: React.FC<XtTeamTableProps> = ({
                   </span>
                 </td>
                 <td className={`py-[5px] px-1.5 text-right font-mono ${cellEmphasis('xt_total_pg')}`}>
-                  {t.xt_total_pg.toFixed(3)}
+                  {fmtMetric(t.xt_total_pg, 3)}
                 </td>
                 <td className={`py-[5px] px-1.5 text-right font-mono ${cellEmphasis('xt_pass_pg')}`}>
-                  {t.xt_pass_pg.toFixed(3)}
+                  {fmtMetric(t.xt_pass_pg, 3)}
                 </td>
                 <td className={`py-[5px] px-1.5 text-right font-mono ${cellEmphasis('xt_carry_pg')}`}>
-                  {t.xt_carry_pg.toFixed(3)}
+                  {fmtMetric(t.xt_carry_pg, 3)}
                 </td>
                 <td className={`py-[5px] px-1.5 text-right font-mono ${cellEmphasis('xt_net_pg')}`}>
-                  {t.xt_net_pg.toFixed(3)}
+                  {fmtMetric(t.xt_net_pg, 3)}
                 </td>
                 <td className={`py-[5px] px-1.5 text-right font-mono ${cellEmphasis('xt_against_pg')}`}>
-                  {t.xt_against_pg.toFixed(3)}
+                  {fmtMetric(t.xt_against_pg, 3)}
                 </td>
-                <td className={`py-[5px] pr-2 pl-1.5 text-right font-mono ${cellEmphasis('npxg_pg')}`}>
-                  {t.npxg_pg.toFixed(2)}
+                <td className={`py-[5px] pr-2 pl-1.5 text-right font-mono ${cellEmphasis('npxg_xt_pg')}`}>
+                  {fmtMetric(t.npxg_xt_pg, 2)}
                 </td>
               </tr>
             );

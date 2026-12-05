@@ -268,14 +268,18 @@ export interface PlayerXtZoneCell {
   xt_pass_pos: number;
   xt_carry_pos: number;
   xt_total_pos: number;
+  xt_total_pos_p90?: number | null;
   xt_total_net: number;
   actions_count: number;
+  total_actions?: number;
+  shots_count?: number;
 }
 
 export interface PlayerXtZonesResponse {
   player_id: number;
   season_id: number;
   model_version: string;
+  shrinkage_m?: number;
   minutes_played: number;
   xt_total_pos: number;
   xt_pass_pos: number;
@@ -376,12 +380,14 @@ export const rankingsApi = {
     positionGroup?: string,
     minMinutes?: number,
     roleGroup?: string,
-    tournament?: TournamentFilter
+    tournament?: TournamentFilter,
+    excludeGoalkeepers?: boolean
   ): Promise<PlayerRankingEntry[]> => {
     let url = `/rankings/players?stat=${stat}&limit=${limit}`;
     if (positionGroup) url += `&position_group=${encodeURIComponent(positionGroup)}`;
     if (minMinutes !== undefined) url += `&min_minutes=${minMinutes}`;
     if (roleGroup) url += `&role_group=${encodeURIComponent(roleGroup)}`;
+    if (excludeGoalkeepers) url += `&exclude_goalkeepers=true`;
     const response = await apiClient.get(appendTournament(url, tournament));
     return response.data;
   },

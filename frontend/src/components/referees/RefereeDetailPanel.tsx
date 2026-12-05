@@ -13,6 +13,9 @@ interface RefereeDetailPanelProps {
   onLimitChange: (limit: number) => void;
 }
 
+const fmtNullable = (val: number | null | undefined, decimals: number): string =>
+  typeof val === 'number' && Number.isFinite(val) ? val.toFixed(decimals) : '—';
+
 export const RefereeDetailPanel: React.FC<RefereeDetailPanelProps> = ({
   detail,
   isLoading,
@@ -58,6 +61,9 @@ export const RefereeDetailPanel: React.FC<RefereeDetailPanelProps> = ({
   }
 
   const { referee, recent_matches, total_matches } = detail;
+  const overPct = referee.over_4_5_cards_pct;
+  const isHighRedRate = referee.red_cards_avg !== null && referee.red_cards_avg >= 0.5;
+  const isHighPenRate = referee.penalties_avg !== null && referee.penalties_avg >= 0.5;
 
   return (
     <div className="space-y-4">
@@ -86,14 +92,16 @@ export const RefereeDetailPanel: React.FC<RefereeDetailPanelProps> = ({
             {/* Neutral Market Line Pill */}
             <span
               className={`inline-flex items-center px-2.5 py-1.5 rounded-lg text-xs font-mono font-bold tracking-tight border ${
-                referee.over_4_5_cards_pct >= 60
+                overPct === null
+                  ? 'bg-slate-100 text-slate-500 border-slate-200'
+                  : overPct >= 60
                   ? 'bg-rose-50 text-rose-700 border-rose-200'
-                  : referee.over_4_5_cards_pct >= 40
+                  : overPct >= 40
                   ? 'bg-amber-50 text-amber-800 border-amber-200'
                   : 'bg-emerald-50 text-emerald-800 border-emerald-200'
               }`}
             >
-              Over +4.5: {referee.over_4_5_cards_pct.toFixed(0)}%
+              Over +4.5: {overPct !== null ? `${overPct.toFixed(0)}%` : '—'}
             </span>
 
             {/* Copiar Ficha Arbitral Button */}
@@ -129,10 +137,10 @@ export const RefereeDetailPanel: React.FC<RefereeDetailPanelProps> = ({
               Tarjetas / PJ
             </span>
             <span className="text-lg font-bold font-mono text-slate-900 mt-0.5 block">
-              {referee.cards_avg.toFixed(2)}
+              {fmtNullable(referee.cards_avg, 2)}
             </span>
             <span className="text-[10px] text-slate-400">
-              {referee.yellow_cards_avg.toFixed(2)} Am · {referee.red_cards_avg.toFixed(2)} Ro
+              {fmtNullable(referee.yellow_cards_avg, 2)} Am · {fmtNullable(referee.red_cards_avg, 2)} Ro
             </span>
           </div>
 
@@ -141,8 +149,8 @@ export const RefereeDetailPanel: React.FC<RefereeDetailPanelProps> = ({
             <span className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 block">
               Penales / PJ
             </span>
-            <span className={`text-lg font-bold font-mono mt-0.5 block ${referee.penalties_avg >= 0.5 ? 'text-amber-600' : 'text-slate-900'}`}>
-              {referee.penalties_avg.toFixed(2)}
+            <span className={`text-lg font-bold font-mono mt-0.5 block ${isHighPenRate ? 'text-amber-600' : 'text-slate-900'}`}>
+              {fmtNullable(referee.penalties_avg, 2)}
             </span>
             <span className="text-[10px] text-slate-400">
               {referee.penalties_total} en {referee.matches_count} PJ
@@ -155,7 +163,7 @@ export const RefereeDetailPanel: React.FC<RefereeDetailPanelProps> = ({
               Faltas / PJ
             </span>
             <span className="text-lg font-bold font-mono text-slate-900 mt-0.5 block">
-              {referee.fouls_avg.toFixed(1)}
+              {fmtNullable(referee.fouls_avg, 1)}
             </span>
             <span className="text-[10px] text-slate-400">cobradas x partido</span>
           </div>
@@ -165,11 +173,11 @@ export const RefereeDetailPanel: React.FC<RefereeDetailPanelProps> = ({
             <span className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-500 block">
               Rojas Totales
             </span>
-            <span className={`text-lg font-bold font-mono mt-0.5 block ${referee.red_cards_total >= 5 ? 'text-rose-600' : 'text-slate-900'}`}>
+            <span className={`text-lg font-bold font-mono mt-0.5 block ${isHighRedRate ? 'text-rose-600' : 'text-slate-900'}`}>
               {referee.red_cards_total}
             </span>
             <span className="text-[10px] text-slate-400">
-              {referee.red_cards_avg.toFixed(2)} / partido
+              {fmtNullable(referee.red_cards_avg, 2)} / partido
             </span>
           </div>
 
@@ -179,7 +187,7 @@ export const RefereeDetailPanel: React.FC<RefereeDetailPanelProps> = ({
               Sesgo Local
             </span>
             <span className="text-lg font-bold font-mono text-slate-900 mt-0.5 block">
-              {referee.home_cards_pct.toFixed(0)}%
+              {Number.isFinite(referee.home_cards_pct) ? `${referee.home_cards_pct.toFixed(0)}%` : '—'}
             </span>
             <span className="text-[10px] text-slate-400">tarjetas al local</span>
           </div>
@@ -253,12 +261,18 @@ export const RefereeDetailPanel: React.FC<RefereeDetailPanelProps> = ({
                   {/* Unified Market Badge: Over 4.5 vs Under 4.5 */}
                   <span
                     className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold tracking-tight ${
-                      m.over_4_5_cards
+                      m.over_4_5_cards === null
+                        ? 'bg-slate-100 text-slate-500 border border-slate-200'
+                        : m.over_4_5_cards
                         ? 'bg-rose-50 text-rose-700 border border-rose-200'
                         : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                     }`}
                   >
-                    {m.over_4_5_cards ? 'Over 4.5' : 'Under 4.5'}
+                    {m.over_4_5_cards === null
+                      ? '—'
+                      : m.over_4_5_cards
+                      ? 'Over 4.5'
+                      : 'Under 4.5'}
                   </span>
                 </div>
 
@@ -284,7 +298,7 @@ export const RefereeDetailPanel: React.FC<RefereeDetailPanelProps> = ({
                   {/* Score */}
                   <div className="col-span-1 text-center">
                     <span className="inline-flex items-center justify-center px-2 py-0.5 rounded bg-slate-100 font-mono font-bold text-slate-900 text-xs">
-                      {m.home_score} - {m.away_score}
+                      {m.home_score ?? '—'} - {m.away_score ?? '—'}
                     </span>
                   </div>
 
@@ -312,17 +326,19 @@ export const RefereeDetailPanel: React.FC<RefereeDetailPanelProps> = ({
                   <span className="inline-flex items-center gap-1.5 text-slate-700 text-[11px] font-medium bg-amber-50/70 border border-amber-200/80 px-2 py-0.5 rounded-md">
                     <span className="w-2.5 h-3 bg-amber-400 rounded-xs inline-block shrink-0 shadow-2xs" />
                     <span className="font-bold text-slate-900">
-                      {m.yellow_cards} {m.yellow_cards === 1 ? 'Amarilla' : 'Amarillas'}
+                      {m.yellow_cards !== null
+                        ? `${m.yellow_cards} ${m.yellow_cards === 1 ? 'Amarilla' : 'Amarillas'}`
+                        : '— Amarillas'}
                     </span>
                     {m.yellow_cards_split && (
                       <span className="text-slate-500 font-mono text-[10.5px]">
-                        (1T: {m.yellow_cards_split.first_half} | 2T: {m.yellow_cards_split.second_half})
+                        (1T: {m.yellow_cards_split.first_half ?? '—'} | 2T: {m.yellow_cards_split.second_half ?? '—'})
                       </span>
                     )}
                   </span>
 
                   {/* 2. Red Cards (only if > 0) */}
-                  {m.red_cards > 0 && (
+                  {m.red_cards !== null && m.red_cards > 0 && (
                     <span className="inline-flex items-center gap-1.5 bg-rose-50 text-rose-700 px-2 py-0.5 rounded-md font-bold border border-rose-200 text-[11px]">
                       <span className="w-2.5 h-3 bg-rose-600 rounded-xs inline-block" />
                       <span>{m.red_cards} {m.red_cards === 1 ? 'Roja' : 'Rojas'}</span>
@@ -340,7 +356,7 @@ export const RefereeDetailPanel: React.FC<RefereeDetailPanelProps> = ({
                   {/* 4. Total Fouls */}
                   <span className="inline-flex items-center gap-1 text-slate-600 text-[11px] font-mono ml-auto">
                     <Zap className="w-3 h-3 text-slate-400" />
-                    <span className="font-semibold text-slate-700">{m.fouls}</span>
+                    <span className="font-semibold text-slate-700">{m.fouls !== null ? m.fouls : '—'}</span>
                     <span>{m.fouls === 1 ? 'falta' : 'faltas'}</span>
                   </span>
                 </div>

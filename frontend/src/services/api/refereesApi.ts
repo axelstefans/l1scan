@@ -22,11 +22,19 @@ export const getReferees = async (tournament?: string): Promise<RefereeSummary[]
 
 export const getRefereeDetail = async (
   refereeId: number,
-  limit: number = 5
+  limit: number = 5,
+  tournament?: string,
+  scope?: 'season' | 'all'
 ): Promise<RefereeDetailResponse> => {
-  const params: Record<string, number> = {};
+  const params: Record<string, string | number> = {};
   if (limit !== undefined && limit !== null) {
     params.limit = limit;
+  }
+  if (tournament && tournament !== 'all') {
+    params.tournament = tournament;
+  }
+  if (scope) {
+    params.scope = scope;
   }
   const response = await apiClient.get<RefereeDetailResponse>(`/referees/${refereeId}`, {
     params,
@@ -36,11 +44,19 @@ export const getRefereeDetail = async (
 
 export const getRefereeMatches = async (
   refereeId: number,
-  limit?: number
+  limit?: number,
+  tournament?: string,
+  scope?: 'season' | 'all'
 ): Promise<RefereeMatchItem[]> => {
-  const params: Record<string, number> = {};
+  const params: Record<string, string | number> = {};
   if (limit !== undefined && limit !== null) {
     params.limit = limit;
+  }
+  if (tournament && tournament !== 'all') {
+    params.tournament = tournament;
+  }
+  if (scope) {
+    params.scope = scope;
   }
   const response = await apiClient.get<RefereeMatchItem[]>(`/referees/${refereeId}/matches`, {
     params,

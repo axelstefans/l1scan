@@ -45,10 +45,10 @@ export const RefereeMonitor: React.FC<RefereeMonitorProps> = ({ tournament }) =>
     data: refereeDetail = null,
     isLoading: isDetailLoading,
   } = useQuery<RefereeDetailResponse | null, Error>({
-    queryKey: ['refereeDetail', selectedRefereeId, historyLimit],
+    queryKey: ['refereeDetail', selectedRefereeId, historyLimit, queryTournament],
     queryFn: () => {
       if (!selectedRefereeId) return Promise.resolve(null);
-      return getRefereeDetail(selectedRefereeId, historyLimit);
+      return getRefereeDetail(selectedRefereeId, historyLimit, queryTournament);
     },
     enabled: !!selectedRefereeId,
     staleTime: 5 * 60 * 1000,

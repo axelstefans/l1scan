@@ -76,11 +76,20 @@ export const ExpectedThreatTab: React.FC<ExpectedThreatTabProps> = ({
   }, [teams]);
 
   const roleParam = roleFilter === 'all' ? undefined : roleFilter;
+  const excludeGoalkeepers = roleParam !== 'Goalkeeper';
 
   const { data: rankedPool = [], isLoading: isRankingLoading } = useQuery<PlayerRankingEntry[]>({
-    queryKey: ['xt-player-rankings', rankingStat, roleParam, minMinutes, tournament],
+    queryKey: ['xt-player-rankings', rankingStat, roleParam, minMinutes, tournament, excludeGoalkeepers],
     queryFn: () =>
-      rankingsApi.getTopPlayers(rankingStat, 400, undefined, minMinutes, roleParam, tournament),
+      rankingsApi.getTopPlayers(
+        rankingStat,
+        400,
+        undefined,
+        minMinutes,
+        roleParam,
+        tournament,
+        excludeGoalkeepers
+      ),
     staleTime: 5 * 60 * 1000,
   });
 
@@ -273,7 +282,12 @@ export const ExpectedThreatTab: React.FC<ExpectedThreatTabProps> = ({
                   ) : (
                     filteredTopPlayers.map((player) => {
                       const isSelected = player.player_id === selectedPlayerId;
-                      const numVal = Number(player.value || 0);
+                      const rawVal = player.value;
+                      const parsedVal =
+                        rawVal !== null && rawVal !== undefined && rawVal !== ''
+                          ? Number(rawVal)
+                          : Number.NaN;
+                      const numVal = Number.isFinite(parsedVal) ? parsedVal : null;
                       const shortClub = getShortClubName(undefined, player.team_name);
                       return (
                         <tr
@@ -298,10 +312,10 @@ export const ExpectedThreatTab: React.FC<ExpectedThreatTabProps> = ({
                             {player.role_group || player.position_group || '-'}
                           </td>
                           <td className="py-[7px] px-2 text-right font-mono text-slate-500">
-                            {player.minutes_played ?? 0}
+                            {player.minutes_played !== null ? player.minutes_played : '—'}
                           </td>
                           <td className="py-[7px] pr-3.5 pl-2 text-right font-mono font-bold text-emerald-700">
-                            {numVal.toFixed(3)}
+                            {numVal !== null ? numVal.toFixed(3) : '—'}
                           </td>
                         </tr>
                       );

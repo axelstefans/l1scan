@@ -111,6 +111,15 @@ export const XtModelSurfaceModal: React.FC<XtModelSurfaceModalProps> = ({
                   const isHovered =
                     hoveredCell?.col_idx === cell.col_idx && hoveredCell?.row_idx === cell.row_idx;
 
+                  const totalActionsStr =
+                    cell.total_actions !== undefined && cell.total_actions !== null
+                      ? cell.total_actions.toLocaleString('es-PE')
+                      : '—';
+                  const shotsCountStr =
+                    cell.shots_count !== undefined && cell.shots_count !== null
+                      ? cell.shots_count.toLocaleString('es-PE')
+                      : '—';
+
                   return (
                     <rect
                       key={`modal-xt-cell-${cell.col_idx}-${cell.row_idx}`}
@@ -124,7 +133,13 @@ export const XtModelSurfaceModal: React.FC<XtModelSurfaceModalProps> = ({
                       className="cursor-pointer"
                       onMouseEnter={() => setHoveredCell(cell)}
                       onMouseLeave={() => setHoveredCell(null)}
-                    />
+                    >
+                      <title>
+                        {`Celda (${cell.col_idx},${cell.row_idx}) · Valor base xT: ${cell.grid_xt_value.toFixed(
+                          4
+                        )} · Acciones: ${totalActionsStr} · Remates: ${shotsCountStr}`}
+                      </title>
+                    </rect>
                   );
                 })}
 
@@ -214,7 +229,18 @@ export const XtModelSurfaceModal: React.FC<XtModelSurfaceModalProps> = ({
           {hoveredCell ? (
             <span className="font-mono text-slate-800 text-[10.5px]">
               Celda ({hoveredCell.col_idx},{hoveredCell.row_idx}) · Valor base xT:{' '}
-              <strong>{hoveredCell.grid_xt_value.toFixed(4)}</strong>
+              <strong>{hoveredCell.grid_xt_value.toFixed(4)}</strong> · Acciones:{' '}
+              <strong>
+                {hoveredCell.total_actions !== undefined && hoveredCell.total_actions !== null
+                  ? hoveredCell.total_actions.toLocaleString('es-PE')
+                  : '—'}
+              </strong>{' '}
+              · Remates:{' '}
+              <strong>
+                {hoveredCell.shots_count !== undefined && hoveredCell.shots_count !== null
+                  ? hoveredCell.shots_count.toLocaleString('es-PE')
+                  : '—'}
+              </strong>
             </span>
           ) : (
             <span className="text-slate-400">

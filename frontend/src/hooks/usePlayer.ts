@@ -88,11 +88,21 @@ export const useLeagueRankings = (
   positionGroup?: string,
   minMinutes?: number,
   roleGroup?: string,
-  tournament: TournamentFilter = 'all'
+  tournament: TournamentFilter = 'all',
+  excludeGoalkeepers?: boolean
 ) => {
   return useQuery({
-    queryKey: ['rankings', stat, limit, positionGroup, minMinutes, roleGroup, tournament],
-    queryFn: () => rankingsApi.getTopPlayers(stat, limit, positionGroup, minMinutes, roleGroup, tournament),
+    queryKey: ['rankings', stat, limit, positionGroup, minMinutes, roleGroup, tournament, excludeGoalkeepers],
+    queryFn: () =>
+      rankingsApi.getTopPlayers(
+        stat,
+        limit,
+        positionGroup,
+        minMinutes,
+        roleGroup,
+        tournament,
+        excludeGoalkeepers
+      ),
     enabled: !!stat,
     staleTime: 1000 * 60 * 30,
   });

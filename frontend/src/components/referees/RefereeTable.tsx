@@ -9,6 +9,9 @@ interface RefereeTableProps {
   isLoading?: boolean;
 }
 
+const fmtNullable = (val: number | null | undefined, decimals: number): string =>
+  typeof val === 'number' && Number.isFinite(val) ? val.toFixed(decimals) : '—';
+
 export const RefereeTable: React.FC<RefereeTableProps> = ({
   referees,
   selectedRefereeId,
@@ -62,8 +65,11 @@ export const RefereeTable: React.FC<RefereeTableProps> = ({
             ) : (
               referees.map((ref, idx) => {
                 const isSelected = selectedRefereeId === ref.referee_id;
-                const isOverHigh = ref.over_4_5_cards_pct >= 60.0;
-                const isOverMedium = ref.over_4_5_cards_pct >= 40.0 && ref.over_4_5_cards_pct < 60.0;
+                const overPct = ref.over_4_5_cards_pct;
+                const isOverHigh = overPct !== null && overPct >= 60.0;
+                const isOverMedium = overPct !== null && overPct >= 40.0 && overPct < 60.0;
+                const isHighRedRate = ref.red_cards_avg !== null && ref.red_cards_avg >= 0.5;
+                const isHighPenRate = ref.penalties_avg !== null && ref.penalties_avg >= 0.5;
 
                 return (
                   <tr
@@ -84,8 +90,8 @@ export const RefereeTable: React.FC<RefereeTableProps> = ({
                     <td className="py-2.5 px-3 font-semibold text-slate-900 truncate max-w-[150px] sm:max-w-[180px]">
                       <div className="flex items-center gap-1.5">
                         <span className="truncate">{ref.name}</span>
-                        {ref.red_cards_total >= 10 && (
-                          <span className="inline-block w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" title="Alto índice de expulsiones" />
+                        {isHighRedRate && (
+                          <span className="inline-block w-1.5 h-1.5 rounded-full bg-rose-500 shrink-0" title="Alto índice de expulsiones (≥ 0.50 / PJ)" />
                         )}
                       </div>
                     </td>
@@ -97,41 +103,43 @@ export const RefereeTable: React.FC<RefereeTableProps> = ({
 
                     {/* Yellows / PJ */}
                     <td className="py-2.5 px-2 text-right font-mono tabular-nums text-slate-600">
-                      {ref.yellow_cards_avg.toFixed(2)}
+                      {fmtNullable(ref.yellow_cards_avg, 2)}
                     </td>
 
                     {/* Reds / PJ */}
-                    <td className={`py-2.5 px-2 text-right font-mono tabular-nums ${ref.red_cards_avg >= 0.5 ? 'text-rose-600 font-semibold' : 'text-slate-600'}`}>
-                      {ref.red_cards_avg.toFixed(2)}
+                    <td className={`py-2.5 px-2 text-right font-mono tabular-nums ${isHighRedRate ? 'text-rose-600 font-semibold' : 'text-slate-600'}`}>
+                      {fmtNullable(ref.red_cards_avg, 2)}
                     </td>
 
                     {/* Cards / PJ (Total) */}
                     <td className="py-2.5 px-2 text-right font-mono tabular-nums font-bold text-slate-900 bg-slate-50/50">
-                      {ref.cards_avg.toFixed(2)}
+                      {fmtNullable(ref.cards_avg, 2)}
                     </td>
 
                     {/* Penalties / PJ */}
-                    <td className={`py-2.5 px-2 text-right font-mono tabular-nums ${ref.penalties_avg >= 0.5 ? 'text-amber-600 font-bold' : 'text-slate-600'}`}>
-                      {ref.penalties_avg.toFixed(2)}
+                    <td className={`py-2.5 px-2 text-right font-mono tabular-nums ${isHighPenRate ? 'text-amber-600 font-bold' : 'text-slate-600'}`}>
+                      {fmtNullable(ref.penalties_avg, 2)}
                     </td>
 
                     {/* Fouls / PJ */}
                     <td className="py-2.5 px-2 text-right font-mono tabular-nums text-slate-600">
-                      {ref.fouls_avg.toFixed(1)}
+                      {fmtNullable(ref.fouls_avg, 1)}
                     </td>
 
                     {/* +4.5 Line Pill */}
                     <td className="py-2.5 pr-4 pl-2 text-center">
                       <span
                         className={`inline-flex items-center justify-center px-2 py-0.5 rounded-md text-[11px] font-mono font-bold tracking-tight ${
-                          isOverHigh
+                          overPct === null
+                            ? 'bg-slate-100 text-slate-500 border border-slate-200'
+                            : isOverHigh
                             ? 'bg-rose-100 text-rose-700 border border-rose-200'
                             : isOverMedium
                             ? 'bg-amber-100 text-amber-800 border border-amber-200'
                             : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                         }`}
                       >
-                        {ref.over_4_5_cards_pct.toFixed(0)}%
+                        {overPct !== null ? `${overPct.toFixed(0)}%` : '—'}
                       </span>
                     </td>
                   </tr>
