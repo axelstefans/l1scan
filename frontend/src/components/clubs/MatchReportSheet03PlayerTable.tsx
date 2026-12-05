@@ -23,26 +23,63 @@ export const MatchReportSheet03PlayerTable: React.FC<MatchReportSheet03PlayerTab
 
   const renderPlayerRow = (p: PlayerMatchPerformance, isSub: boolean = false) => {
     const passPct =
-      p.accurate_passes_pct != null
+      p.accurate_passes_pct != null && Number.isFinite(p.accurate_passes_pct)
         ? Math.round(p.accurate_passes_pct)
         : p.passes_total > 0
         ? Math.round((p.passes_completed * 100) / p.passes_total)
-        : 0;
+        : null;
+
+    const subMinuteDisplay =
+      p.subbed_in_minute != null && Number.isFinite(p.subbed_in_minute)
+        ? p.subbed_in_extra_minute != null &&
+          Number.isFinite(p.subbed_in_extra_minute) &&
+          p.subbed_in_extra_minute > 0
+          ? `${p.subbed_in_minute}+${p.subbed_in_extra_minute}'`
+          : `${p.subbed_in_minute}'`
+        : null;
+
+    const subCaption =
+      subMinuteDisplay != null && p.replaced_player_name
+        ? `↳ ${subMinuteDisplay} ${isEs ? 'por' : 'for'} ${p.replaced_player_name}`
+        : subMinuteDisplay != null
+        ? `↳ ${isEs ? 'Entró' : 'In'} ${subMinuteDisplay}`
+        : p.replaced_player_name
+        ? `↳ ${isEs ? 'por' : 'for'} ${p.replaced_player_name}`
+        : null;
+
+    const foulsValid = p.fouls != null && Number.isFinite(p.fouls);
+    const wasFouledValid = p.was_fouled != null && Number.isFinite(p.was_fouled);
+    const foulsDisplay =
+      !foulsValid && !wasFouledValid
+        ? '—'
+        : `${foulsValid ? p.fouls : '—'}/${wasFouledValid ? p.was_fouled : '—'}`;
+
+    const recValid = p.recoveries != null && Number.isFinite(p.recoveries);
+    const tklValid = p.tackles != null && Number.isFinite(p.tackles);
+    const recTklDisplay =
+      !recValid && !tklValid
+        ? '—'
+        : `${recValid ? p.recoveries : '—'}/${tklValid ? p.tackles : '—'}`;
+
+    const passesDisplay =
+      p.passes_completed != null && Number.isFinite(p.passes_completed)
+        ? passPct != null
+          ? `${p.passes_completed} (${passPct}%)`
+          : `${p.passes_completed}`
+        : '—';
 
     return (
       <tr key={p.player_id} className="border-b border-slate-100 hover:bg-slate-50/50 transition-colors">
         <td className="py-1 px-1 font-mono text-[10px] text-slate-400 text-center w-6 shrink-0">
-          {p.jersey_number ?? '-'}
+          {p.jersey_number != null ? p.jersey_number : '—'}
         </td>
         <td className="py-1 px-1.5 text-left">
           <div className="font-semibold text-slate-800 text-xs truncate max-w-[110px]" title={p.name}>
             {p.name}
           </div>
-          {isSub && (
+          {isSub && subCaption && (
             <div className="text-[9px] font-mono text-slate-400 leading-tight">
-              {p.replaced_player_name
-                ? `↳ ${p.subbed_in_minute}' por ${p.replaced_player_name}`
-                : `↳ Entró ${p.subbed_in_minute}'`}
+              {subCaption}
             </div>
           )}
         </td>
@@ -50,28 +87,36 @@ export const MatchReportSheet03PlayerTable: React.FC<MatchReportSheet03PlayerTab
           {p.position}
         </td>
         <td className="py-1 px-1 font-mono text-[10px] text-slate-600 text-center w-8">
-          {p.minutes_played}&apos;
+          {p.minutes_played != null && Number.isFinite(p.minutes_played) ? `${p.minutes_played}'` : '—'}
         </td>
         <td className="py-1 px-1 font-mono text-xs font-bold text-slate-800 text-center w-9">
-          {p.sofascore_rating != null ? p.sofascore_rating.toFixed(1) : '-'}
+          {p.sofascore_rating != null && Number.isFinite(p.sofascore_rating)
+            ? p.sofascore_rating.toFixed(1)
+            : '—'}
         </td>
         <td className="py-1 px-1 font-mono text-xs font-bold text-center w-6">
-          <span className={p.goals > 0 ? 'text-emerald-600' : 'text-slate-300'}>{p.goals}</span>
+          <span className={p.goals != null && p.goals > 0 ? 'text-emerald-600' : 'text-slate-300'}>
+            {p.goals != null && Number.isFinite(p.goals) ? p.goals : '—'}
+          </span>
         </td>
         <td className="py-1 px-1 font-mono text-xs font-bold text-center w-6">
-          <span className={p.assists > 0 ? 'text-sky-600' : 'text-slate-300'}>{p.assists}</span>
+          <span className={p.assists != null && p.assists > 0 ? 'text-sky-600' : 'text-slate-300'}>
+            {p.assists != null && Number.isFinite(p.assists) ? p.assists : '—'}
+          </span>
         </td>
         <td className="py-1 px-1 font-mono text-[11px] text-slate-700 text-right w-10">
-          {p.calculated_xg > 0 ? p.calculated_xg.toFixed(2) : '0.00'}
+          {p.calculated_xg != null && Number.isFinite(p.calculated_xg)
+            ? p.calculated_xg.toFixed(2)
+            : '—'}
         </td>
         <td className="py-1 px-1 font-mono text-[10px] text-slate-600 text-center w-14">
-          {p.passes_completed} ({passPct}%)
+          {passesDisplay}
         </td>
         <td className="py-1 px-1 font-mono text-[10px] text-slate-600 text-center w-12">
-          {p.recoveries}/{p.tackles}
+          {recTklDisplay}
         </td>
         <td className="py-1 px-1 font-mono text-[10px] text-slate-600 text-center w-11">
-          {`${p.fouls ?? 0}/${p.was_fouled ?? 0}`}
+          {foulsDisplay}
         </td>
       </tr>
     );

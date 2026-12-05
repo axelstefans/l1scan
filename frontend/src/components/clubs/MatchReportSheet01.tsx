@@ -2,11 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { Loader2, AlertCircle, RefreshCw, Download } from 'lucide-react';
 import { toPng } from 'html-to-image';
 import { useMatchSheet01Chances } from '../../hooks/useTeam';
-import {
-  MatchSheetModule01GoalItem,
-  MatchSheetShotItem,
-  MatchSheetXgFlowPoint,
-} from '../../services/api';
+import { MatchSheetShotItem } from '../../services/api';
 import { getTeamCrestUrl, getTeamTricode } from '../../utils/teams';
 import { ScoutingLang, useScoutingLanguage } from '../../i18n/scoutingReport';
 import {
@@ -18,14 +14,10 @@ import {
   FP_W,
   HalfPitchShotMapModule,
   ShotOutcomesModule06,
+  XgFlowModule01,
 } from './MatchReportSheet01Modules';
 import {
   EditorialTeamPalette,
-  PlacedGoalLabel,
-  SVG_FONT_MONO,
-  SVG_FONT_SANS,
-  computeGoalLabelLayout,
-  computeNiceXgAxis,
   formatEditorialDate,
   formatNullableDecimal,
   formatNullableInt,
@@ -78,153 +70,44 @@ export const MatchReportSheet01: React.FC<MatchReportSheet01Props> = ({ matchId 
     [data]
   );
 
-  const M01_W = 570;
-  const M01_H = 224;
-  const M01_PAD_L = 44;
-  const M01_PAD_R = 126;
-  const M01_PAD_T = 18;
-  const M01_PAD_B = 36;
-  const M01_PLOT_W = M01_W - M01_PAD_L - M01_PAD_R;
-  const M01_PLOT_H = M01_H - M01_PAD_T - M01_PAD_B;
-
-  const m01Points = useMemo<MatchSheetXgFlowPoint[]>(() => {
-    if (!data) return [];
-    if (data.module_01_xg_flow?.points?.length) return data.module_01_xg_flow.points;
-    return Array.isArray(data.xg_flow) ? data.xg_flow : [];
-  }, [data]);
-
-  const m01Goals = useMemo<MatchSheetModule01GoalItem[]>(() => {
-    if (!data?.module_01_xg_flow?.goals) return [];
-    return data.module_01_xg_flow.goals;
-  }, [data]);
-
-  const m01MaxMin = useMemo(() => {
-    const finalM = data?.final_minute ?? 90;
-    const maxGoalM = m01Goals.reduce((acc, g) => {
-      const eff = g.minute + (g.minute >= 90 && g.added_time ? g.added_time : 0);
-      return Math.max(acc, eff);
-    }, 90);
-    return Math.max(90, finalM, maxGoalM);
-  }, [data, m01Goals]);
-
-  const m01YAxis = useMemo(() => {
-    const maxPointXg = m01Points.reduce((acc, p) => Math.max(acc, p.home_xg, p.away_xg), 0);
-    const maxGoalXg = m01Goals.reduce((acc, g) => Math.max(acc, g.cum_team_xg), 0);
-    return computeNiceXgAxis(Math.max(maxPointXg, maxGoalXg));
-  }, [m01Points, m01Goals]);
-
-  const m01MaxY = m01YAxis.axisMax;
-
-  const m01MinToX = (m: number) =>
-    M01_PAD_L + (Math.min(m01MaxMin, Math.max(0, m)) / m01MaxMin) * M01_PLOT_W;
-  const m01XgToY = (xg: number) =>
-    M01_PAD_T + M01_PLOT_H - (Math.max(0, xg) / m01MaxY) * M01_PLOT_H;
-
-  const {
-    homeStepPath,
-    awayStepPath,
-    homeAreaPath,
-    awayAreaPath,
-    endHomeY,
-    endAwayY,
-    finalHomeXg,
-    finalAwayXg,
-  } = useMemo(() => {
-    if (m01Points.length === 0) {
-      const y0 = m01XgToY(0);
-      return {
-        homeStepPath: '',
-        awayStepPath: '',
-        homeAreaPath: '',
-        awayAreaPath: '',
-        endHomeY: y0,
-        endAwayY: y0,
-        finalHomeXg: 0,
-        finalAwayXg: 0,
-      };
-    }
-    const buildStepAndArea = (key: 'home_xg' | 'away_xg') => {
-      const cmds: string[] = [];
-      const baseY = m01XgToY(0);
-      let prevY = baseY;
-      cmds.push(`M ${m01MinToX(0).toFixed(1)} ${prevY.toFixed(1)}`);
-      for (const pt of m01Points) {
-        const x = m01MinToX(pt.minute);
-        const y = m01XgToY(pt[key]);
-        cmds.push(`L ${x.toFixed(1)} ${prevY.toFixed(1)}`);
-        cmds.push(`L ${x.toFixed(1)} ${y.toFixed(1)}`);
-        prevY = y;
-      }
-      const endX = m01MinToX(m01MaxMin);
-      cmds.push(`L ${endX.toFixed(1)} ${prevY.toFixed(1)}`);
-      const stepPath = cmds.join(' ');
-      const areaPath = `${stepPath} L ${endX.toFixed(1)} ${baseY.toFixed(1)} Z`;
-      return { stepPath, areaPath };
-    };
-    const last = m01Points[m01Points.length - 1];
-    let hEnd = m01XgToY(last.home_xg);
-    let aEnd = m01XgToY(last.away_xg);
-    if (Math.abs(hEnd - aEnd) < 11) {
-      if (hEnd <= aEnd) {
-        hEnd -= 5.5;
-        aEnd += 5.5;
-      } else {
-        aEnd -= 5.5;
-        hEnd += 5.5;
-      }
-    }
-    const homePaths = buildStepAndArea('home_xg');
-    const awayPaths = buildStepAndArea('away_xg');
-    return {
-      homeStepPath: homePaths.stepPath,
-      awayStepPath: awayPaths.stepPath,
-      homeAreaPath: homePaths.areaPath,
-      awayAreaPath: awayPaths.areaPath,
-      endHomeY: hEnd,
-      endAwayY: aEnd,
-      finalHomeXg: last.home_xg,
-      finalAwayXg: last.away_xg,
-    };
-  }, [m01Points, m01MaxMin, m01MaxY]);
-
-  const placedGoals = useMemo<PlacedGoalLabel[]>(() => {
-    if (m01Goals.length === 0) return [];
-    return computeGoalLabelLayout(
-      m01Goals,
-      m01MinToX,
-      m01XgToY,
-      {
-        left: M01_PAD_L,
-        right: M01_PAD_L + M01_PLOT_W,
-        top: M01_PAD_T,
-        bottom: M01_PAD_T + M01_PLOT_H,
-      },
-      { ownGoalTag: ms.module01.ownGoalTag, penTag: ms.module01.penTag }
-    );
-  }, [m01Goals, m01MaxMin, m01MaxY, ms.module01.ownGoalTag, ms.module01.penTag]);
-
   const mappedHomeShots = useMemo(() => {
     const raw = data?.module_03_home_shots?.shots ?? [];
-    return [...raw]
+    return raw
+      .filter((s) => {
+        const sx = s.raw_x ?? s.x;
+        return s.has_coordinates !== false && sx != null && s.y != null && Number.isFinite(sx) && Number.isFinite(s.y);
+      })
       .sort((a, b) => (a.is_goal === b.is_goal ? a.xg - b.xg : a.is_goal ? 1 : -1))
-      .map((s) => ({
-        shot: s,
-        px: FP_LEFT + (Math.max(0, Math.min(100, s.raw_x ?? s.x)) / 100) * FP_W,
-        py: FP_TOP + (Math.max(0, Math.min(100, s.y)) / 100) * FP_H,
-        r: getShotBubbleRadius(s.xg),
-      }));
+      .map((s) => {
+        const sx = (s.raw_x ?? s.x) as number;
+        const sy = s.y as number;
+        return {
+          shot: s,
+          px: FP_LEFT + (Math.max(0, Math.min(100, sx)) / 100) * FP_W,
+          py: FP_TOP + (Math.max(0, Math.min(100, sy)) / 100) * FP_H,
+          r: getShotBubbleRadius(s.xg),
+        };
+      });
   }, [data]);
 
   const mappedAwayShots = useMemo(() => {
     const raw = data?.module_04_away_shots?.shots ?? [];
-    return [...raw]
+    return raw
+      .filter((s) => {
+        const sx = s.raw_x ?? s.x;
+        return s.has_coordinates !== false && sx != null && s.y != null && Number.isFinite(sx) && Number.isFinite(s.y);
+      })
       .sort((a, b) => (a.is_goal === b.is_goal ? a.xg - b.xg : a.is_goal ? 1 : -1))
-      .map((s) => ({
-        shot: s,
-        px: FP_LEFT + (Math.max(0, Math.min(100, s.raw_x ?? s.x)) / 100) * FP_W,
-        py: FP_TOP + (Math.max(0, Math.min(100, s.y)) / 100) * FP_H,
-        r: getShotBubbleRadius(s.xg),
-      }));
+      .map((s) => {
+        const sx = (s.raw_x ?? s.x) as number;
+        const sy = s.y as number;
+        return {
+          shot: s,
+          px: FP_LEFT + (Math.max(0, Math.min(100, sx)) / 100) * FP_W,
+          py: FP_TOP + (Math.max(0, Math.min(100, sy)) / 100) * FP_H,
+          r: getShotBubbleRadius(s.xg),
+        };
+      });
   }, [data]);
 
   const handleExportPNG = async () => {
@@ -467,13 +350,14 @@ export const MatchReportSheet01: React.FC<MatchReportSheet01Props> = ({ matchId 
             {kpiItems.map((kpi) => {
               const hVal = kpi.homeVal;
               const aVal = kpi.awayVal;
-              const hHas = hVal !== null && hVal !== undefined;
-              const aHas = aVal !== null && aVal !== undefined;
-              const hNum = hHas ? Number(hVal) : 0;
-              const aNum = aHas ? Number(aVal) : 0;
-              const kpiMax = Math.max(hNum, aNum, 0.001);
-              const hBarPct = hHas && hNum > 0 ? Math.min(100, (hNum / kpiMax) * 100) : 0;
-              const aBarPct = aHas && aNum > 0 ? Math.min(100, (aNum / kpiMax) * 100) : 0;
+              const hHas = hVal !== null && hVal !== undefined && Number.isFinite(hVal);
+              const aHas = aVal !== null && aVal !== undefined && Number.isFinite(aVal);
+              const validNums: number[] = [];
+              if (hHas) validNums.push(hVal);
+              if (aHas) validNums.push(aVal);
+              const kpiMax = validNums.length > 0 ? Math.max(...validNums, 0.001) : 0;
+              const hBarPct = hHas && hVal > 0 && kpiMax > 0 ? Math.min(100, (hVal / kpiMax) * 100) : 0;
+              const aBarPct = aHas && aVal > 0 && kpiMax > 0 ? Math.min(100, (aVal / kpiMax) * 100) : 0;
 
               return (
                 <div key={kpi.id} className="flex flex-col justify-between">
@@ -536,199 +420,17 @@ export const MatchReportSheet01: React.FC<MatchReportSheet01Props> = ({ matchId 
 
         {/* ROW 1: MODULE 01 (xG FLOW) + MODULE 02 (CHANCE BALANCE) */}
         <div className="grid grid-cols-12 gap-6 pb-3 mb-3 border-b border-slate-100">
-          <div className="col-span-7 pr-6 border-r border-slate-200 flex flex-col justify-between">
-            <div>
-              <div className="border-b border-slate-200 pb-2 mb-2.5">
-                <div className="flex items-baseline gap-2">
-                  <span className="font-mono text-xs font-bold text-slate-400">
-                    {ms.module01.number}
-                  </span>
-                  <h2 className="text-xs font-bold tracking-[0.04em] text-slate-900">
-                    {ms.module01.editorialTitle}
-                  </h2>
-                </div>
-                <p className="font-mono text-[10px] text-slate-500 mt-0.5">
-                  {ms.module01.editorialSubtitle}
-                </p>
-              </div>
-
-              {!module_01_xg_flow || m01Points.length === 0 ? (
-                <div className="h-[200px] flex items-center justify-center font-mono text-xs text-slate-400">
-                  — {ms.module01.empty} —
-                </div>
-              ) : (
-                <svg
-                  viewBox={`0 0 ${M01_W} ${M01_H}`}
-                  className="w-full h-auto block select-none"
-                >
-                  {/* Stoppage time band (>90') */}
-                  {m01MaxMin > 90 && (
-                    <rect
-                      x={m01MinToX(90)}
-                      y={M01_PAD_T}
-                      width={M01_PAD_L + M01_PLOT_W - m01MinToX(90)}
-                      height={M01_PLOT_H}
-                      fill="#f8fafc"
-                    />
-                  )}
-
-                  {/* Y-axis ticks & gridlines (continuous subtle gray slate-100) */}
-                  {m01YAxis.ticks.map((val) => {
-                    const y = m01XgToY(val);
-                    return (
-                      <g key={`ygrid-${val}`}>
-                        <line x1={M01_PAD_L} y1={y} x2={M01_PAD_L + M01_PLOT_W} y2={y} stroke={val === 0 ? '#cbd5e1' : '#f1f5f9'} strokeWidth="1" />
-                        <text
-                          x={M01_PAD_L - 6}
-                          y={y + 3}
-                          textAnchor="end"
-                          fontSize="9.5"
-                          fontFamily={SVG_FONT_MONO}
-                          fontWeight="500"
-                          className="font-mono text-[9.5px] fill-slate-500"
-                        >
-                          {val.toFixed(1)}
-                        </text>
-                      </g>
-                    );
-                  })}
-
-                  {/* Vertical Y-axis Title: Cumulative xG */}
-                  <text
-                    x={13}
-                    y={M01_PAD_T + M01_PLOT_H / 2}
-                    textAnchor="middle"
-                    transform={`rotate(-90 13 ${M01_PAD_T + M01_PLOT_H / 2})`}
-                    fontSize="9.5"
-                    fontFamily={SVG_FONT_SANS}
-                    fontWeight="600"
-                    className="font-mono text-[9.5px] font-semibold fill-slate-600"
-                  >
-                    {ms.module01.yAxisLabel}
-                  </text>
-
-                  {/* X-axis ticks: 0, 20, 40, 60, 80 (+ 90 when match exceeds 80) */}
-                  {[0, 20, 40, 60, 80, ...(m01MaxMin > 80 ? [90] : [])].map((minTick) => {
-                    const x = m01MinToX(minTick);
-                    return (
-                      <g key={`xtick-${minTick}`}>
-                        <line x1={x} y1={M01_PAD_T} x2={x} y2={M01_PAD_T + M01_PLOT_H} stroke={minTick === 90 ? '#cbd5e1' : '#f1f5f9'} strokeWidth={minTick === 90 ? '1' : '0.8'} strokeDasharray={minTick === 90 ? '3 2' : undefined} />
-                        <text
-                          x={x}
-                          y={M01_PAD_T + M01_PLOT_H + 13}
-                          textAnchor="middle"
-                          fontSize="9.5"
-                          fontFamily={SVG_FONT_MONO}
-                          fontWeight="500"
-                          className="font-mono text-[9.5px] fill-slate-500"
-                        >
-                          {minTick}
-                        </text>
-                      </g>
-                    );
-                  })}
-
-                  {/* Stoppage time label at right edge when m01MaxMin > 90 */}
-                  {m01MaxMin > 90 && (
-                    <text
-                      x={M01_PAD_L + M01_PLOT_W}
-                      y={M01_PAD_T + M01_PLOT_H + 13}
-                      textAnchor="end"
-                      fontSize="9"
-                      fontFamily={SVG_FONT_SANS}
-                      fontWeight="600"
-                      className="font-mono text-[9px] fill-slate-500 font-semibold"
-                    >
-                      +{m01MaxMin - 90}&apos; {ms.module01.stoppageSuffix}
-                    </text>
-                  )}
-
-                  {/* X-axis Title: Elapsed minute */}
-                  <text
-                    x={M01_PAD_L + M01_PLOT_W / 2}
-                    y={M01_H - 4}
-                    textAnchor="middle"
-                    fontSize="9.5"
-                    fontFamily={SVG_FONT_SANS}
-                    fontWeight="600"
-                    className="font-mono text-[9.5px] font-semibold fill-slate-600"
-                  >
-                    {ms.module01.xAxisLabel}
-                  </text>
-
-                  {/* Translucent step area fills underneath contour curves */}
-                  <path d={homeAreaPath} fill={homeColor} fillOpacity="0.08" stroke="none" />
-                  <path d={awayAreaPath} fill={awayColor} fillOpacity="0.08" stroke="none" />
-
-                  {/* Step curves */}
-                  <path d={homeStepPath} fill="none" stroke={homeColor} strokeWidth="2.5" />
-                  <path
-                    d={awayStepPath}
-                    fill="none"
-                    stroke={awayColor}
-                    strokeWidth="2.5"
-                    strokeDasharray={areColorsSimilar ? '6 3' : undefined}
-                  />
-
-                  {/* Team names & final xG at right end without clipping (M01_PAD_R = 126) */}
-                  <text
-                    x={M01_PAD_L + M01_PLOT_W + 8}
-                    y={endHomeY + 3}
-                    fontSize="9.5"
-                    fontFamily={SVG_FONT_MONO}
-                    fontWeight="700"
-                    className="font-mono text-[9px] font-bold"
-                    fill={homeColor}
-                  >
-                    {home_team.short_name || home_team.name || homeTri} {finalHomeXg.toFixed(2)}
-                  </text>
-                  <text
-                    x={M01_PAD_L + M01_PLOT_W + 8}
-                    y={endAwayY + 3}
-                    fontSize="9.5"
-                    fontFamily={SVG_FONT_MONO}
-                    fontWeight="700"
-                    className="font-mono text-[9px] font-bold"
-                    fill={awayColor}
-                  >
-                    {away_team.short_name || away_team.name || awayTri} {finalAwayXg.toFixed(2)}
-                  </text>
-
-                  {/* Goal circles & minute-only labels anchored at the step */}
-                  {placedGoals.map((pg, idx) => {
-                    const color = pg.goal.is_home ? homeColor : awayColor;
-                    return (
-                      <g key={`goal-${idx}-${pg.goal.minute}-${pg.goal.player_name}`}>
-                        <circle
-                          cx={pg.gx}
-                          cy={pg.gy}
-                          r="4"
-                          fill={pg.goal.is_home || !areColorsSimilar ? color : '#ffffff'}
-                          stroke={color}
-                          strokeWidth="1.8"
-                        />
-                        <text
-                          x={pg.lx}
-                          y={pg.ly}
-                          textAnchor="middle"
-                          fontSize="9.5"
-                          fontFamily={SVG_FONT_MONO}
-                          fontWeight="700"
-                          className="font-mono text-[9.5px] font-bold"
-                          fill="#0f172a"
-                          stroke="#ffffff"
-                          strokeWidth="2.8"
-                          paintOrder="stroke"
-                        >
-                          {pg.labelText}
-                        </text>
-                      </g>
-                    );
-                  })}
-                </svg>
-              )}
-            </div>
-          </div>
+          <XgFlowModule01
+            module01={module_01_xg_flow}
+            fallbackXgFlow={data.xg_flow}
+            finalMinute={data.final_minute}
+            homeLabel={home_team.short_name || home_team.name || homeTri}
+            awayLabel={away_team.short_name || away_team.name || awayTri}
+            homeColor={homeColor}
+            awayColor={awayColor}
+            areColorsSimilar={areColorsSimilar}
+            ms={ms}
+          />
 
           <ChanceBalanceModule02
             matchId={data.match_id}
@@ -772,12 +474,17 @@ export const MatchReportSheet01: React.FC<MatchReportSheet01Props> = ({ matchId 
         {hoveredShot && (
           <div className="mb-4 px-3 py-1.5 border border-slate-200 bg-slate-50 font-mono text-[11px] flex items-center justify-between export-ignore">
             <span>
-              <strong>{hoveredShot.player}</strong> ({hoveredShot.minute}&apos;) ·{' '}
-              {hoveredShot.outcome.toUpperCase()}
-              {hoveredShot.from_own_half ? " [x'=50 own half]" : ''}
+              <strong>{hoveredShot.player}</strong> (
+              {hoveredShot.minute != null && Number.isFinite(hoveredShot.minute)
+                ? `${hoveredShot.minute_is_estimated ? '~' : ''}${hoveredShot.minute}'`
+                : '—'}
+              ) · {hoveredShot.outcome.toUpperCase()}
             </span>
             <span>
-              xG: <strong>{hoveredShot.xg.toFixed(3)}</strong> · Dist: {hoveredShot.distance_m}m
+              xG: <strong>{Number.isFinite(hoveredShot.xg) ? hoveredShot.xg.toFixed(3) : '—'}</strong> · Dist:{' '}
+              {hoveredShot.distance_m != null && Number.isFinite(hoveredShot.distance_m)
+                ? `${hoveredShot.distance_m}m`
+                : '—'}
             </span>
           </div>
         )}

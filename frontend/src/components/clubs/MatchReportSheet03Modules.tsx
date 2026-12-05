@@ -12,14 +12,29 @@ import {
 import { MatchSheet03Translations } from '../../i18n/scoutingReport';
 import { getTeamCrestUrl } from '../../utils/teams';
 
-// Helper to compute ratio between two positive values
-function computeRatio(h: number | null | undefined, a: number | null | undefined): { hRatio: number; aRatio: number } | null {
-  const numH = h ?? 0;
-  const numA = a ?? 0;
-  const sum = numH + numA;
+// Helper to compute ratio between two non-negative finite values (strict null preservation)
+function computeRatio(
+  h: number | null | undefined,
+  a: number | null | undefined
+): { hRatio: number; aRatio: number } | null {
+  if (h == null || a == null || !Number.isFinite(h) || !Number.isFinite(a)) return null;
+  if (h < 0 || a < 0) return null;
+  const sum = h + a;
   if (sum <= 0) return null;
-  const hRatio = Math.round((numH / sum) * 100);
+  const hRatio = Math.round((h / sum) * 100);
   return { hRatio, aRatio: 100 - hRatio };
+}
+
+function fmtNullableInt(val: number | null | undefined): number | string {
+  return val != null && Number.isFinite(val) ? val : '—';
+}
+
+function fmtNullableFixed(val: number | null | undefined, decimals: number): string {
+  return val != null && Number.isFinite(val) ? val.toFixed(decimals) : '—';
+}
+
+function fmtNullablePct(val: number | null | undefined, decimals: number = 1): string {
+  return val != null && Number.isFinite(val) ? `${val.toFixed(decimals)}%` : '—';
 }
 
 // 1. FRANJA DE CONTEXTO (Sede, Altitud, Superficie, Árbitro)
@@ -39,10 +54,24 @@ export const MatchContextFrieze: React.FC<MatchContextFriezeProps> = ({ venue, r
   const venueText = venueParts.length > 0 ? venueParts.join(' · ') : t.venue.unavailable;
 
   const refereeName = referee?.name?.trim() || null;
-  const sampleMatches = referee?.sample_matches ?? 0;
-  const isSmallSample = referee?.is_small_sample ?? (sampleMatches < 5);
-  const yc = referee?.yellow_cards_per_match != null ? `${referee.yellow_cards_per_match.toFixed(2)} TA/p` : null;
-  const rc = referee?.red_cards_per_match != null ? `${referee.red_cards_per_match.toFixed(2)} TR/p` : null;
+  const sampleMatches =
+    referee?.sample_matches != null && Number.isFinite(referee.sample_matches)
+      ? referee.sample_matches
+      : null;
+  const sampleThreshold =
+    referee?.small_sample_threshold != null && Number.isFinite(referee.small_sample_threshold)
+      ? referee.small_sample_threshold
+      : 10;
+  const isSmallSample =
+    referee?.is_small_sample ?? (sampleMatches != null && sampleMatches < sampleThreshold);
+  const yc =
+    referee?.yellow_cards_per_match != null && Number.isFinite(referee.yellow_cards_per_match)
+      ? `${referee.yellow_cards_per_match.toFixed(2)} TA/p`
+      : null;
+  const rc =
+    referee?.red_cards_per_match != null && Number.isFinite(referee.red_cards_per_match)
+      ? `${referee.red_cards_per_match.toFixed(2)} TR/p`
+      : null;
   const cardStats = [yc, rc].filter(Boolean).join(' · ');
 
   return (
@@ -59,7 +88,9 @@ export const MatchContextFrieze: React.FC<MatchContextFriezeProps> = ({ venue, r
         {refereeName ? (
           <div className="flex items-center gap-1.5">
             <span className="text-slate-800 font-medium">{refereeName}</span>
-            <span className="text-slate-400">({sampleMatches} PJ{cardStats ? ` · ${cardStats}` : ''})</span>
+            <span className="text-slate-400">
+              ({sampleMatches != null ? `${sampleMatches} PJ` : '—'}{cardStats ? ` · ${cardStats}` : ''})
+            </span>
             {isSmallSample && (
               <span className="px-1.5 py-0.2 text-[9px] bg-amber-50 text-amber-700 border border-amber-200 rounded leading-tight font-semibold uppercase">
                 [{t.venue.smallSample}]
@@ -101,13 +132,34 @@ export const GoalsAndGameStateModule: React.FC<GoalsAndGameStateModuleProps> = (
   const homeShort = homeTeam.short_name || homeTeam.name;
   const awayShort = awayTeam.short_name || awayTeam.name;
 
-  const leadPct = gameState?.lead_pct ?? 0;
-  const drawPct = gameState?.draw_pct ?? 100;
-  const trailPct = gameState?.trail_pct ?? 0;
+  const hasGameState = Boolean(
+    gameState &&
+      Number.isFinite(gameState.lead_pct) &&
+      Number.isFinite(gameState.draw_pct) &&
+      Number.isFinite(gameState.trail_pct)
+  );
+  const leadPct = hasGameState && gameState ? gameState.lead_pct : null;
+  const drawPct = hasGameState && gameState ? gameState.draw_pct : null;
+  const trailPct = hasGameState && gameState ? gameState.trail_pct : null;
 
-  const leadMin = gameState?.lead_minutes ?? 0;
-  const drawMin = gameState?.draw_minutes ?? (gameState ? 90 : 0);
-  const trailMin = gameState?.trail_minutes ?? 0;
+  const leadMin =
+    hasGameState && gameState?.lead_minutes != null && Number.isFinite(gameState.lead_minutes)
+      ? gameState.lead_minutes
+      : null;
+  const drawMin =
+    hasGameState && gameState?.draw_minutes != null && Number.isFinite(gameState.draw_minutes)
+      ? gameState.draw_minutes
+      : null;
+  const trailMin =
+    hasGameState && gameState?.trail_minutes != null && Number.isFinite(gameState.trail_minutes)
+      ? gameState.trail_minutes
+      : null;
+  const durationLabel =
+    gameState?.total_duration_minutes != null &&
+    Number.isFinite(gameState.total_duration_minutes) &&
+    gameState.total_duration_minutes > 90
+      ? `90+${gameState.total_duration_minutes - 90}' (${gameState.total_duration_minutes} min)`
+      : t.gameState.regulationTime;
 
   // Pattern style for visual distinction if colors are similar
   const awayStyle = areColorsSimilar
@@ -125,32 +177,32 @@ export const GoalsAndGameStateModule: React.FC<GoalsAndGameStateModuleProps> = (
           {t.gameState.title}
         </span>
         <span className="text-[10px] font-mono text-slate-400">
-          {t.gameState.regulationTime}
+          {durationLabel}
         </span>
       </div>
 
       {/* Barra proporcional de Game State */}
       <div className="flex flex-col gap-1.5">
         <div className="w-full h-3.5 bg-slate-200 flex overflow-hidden rounded-xs border border-slate-300">
-          {leadPct > 0 && (
+          {leadPct != null && leadPct > 0 && (
             <div
               style={{ width: `${leadPct}%`, backgroundColor: homeColor }}
               className="h-full transition-all"
-              title={`${homeShort}: ${leadMin}' (${leadPct}%)`}
+              title={`${homeShort}: ${leadMin ?? '—'}' (${leadPct.toFixed(1)}%)`}
             />
           )}
-          {drawPct > 0 && (
+          {drawPct != null && drawPct > 0 && (
             <div
               style={{ width: `${drawPct}%`, backgroundColor: '#94a3b8' }}
               className="h-full transition-all"
-              title={`${t.gameState.draw}: ${drawMin}' (${drawPct}%)`}
+              title={`${t.gameState.draw}: ${drawMin ?? '—'}' (${drawPct.toFixed(1)}%)`}
             />
           )}
-          {trailPct > 0 && (
+          {trailPct != null && trailPct > 0 && (
             <div
               style={{ width: `${trailPct}%`, ...awayStyle }}
               className="h-full transition-all"
-              title={`${awayShort}: ${trailMin}' (${trailPct}%)`}
+              title={`${awayShort}: ${trailMin ?? '—'}' (${trailPct.toFixed(1)}%)`}
             />
           )}
         </div>
@@ -161,21 +213,27 @@ export const GoalsAndGameStateModule: React.FC<GoalsAndGameStateModuleProps> = (
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full shrink-0 border border-black/10" style={{ backgroundColor: homeColor }} />
             <span className="font-semibold text-slate-800">{homeShort}:</span>
-            <span>{leadMin}&apos; ({leadPct.toFixed(1)}%)</span>
+            <span>
+              {leadMin != null && leadPct != null ? `${leadMin}' (${leadPct.toFixed(1)}%)` : '—'}
+            </span>
           </div>
 
           {/* Tramo Empate */}
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full shrink-0 bg-slate-400" />
             <span className="font-semibold text-slate-800">{t.gameState.draw}:</span>
-            <span>{drawMin}&apos; ({drawPct.toFixed(1)}%)</span>
+            <span>
+              {drawMin != null && drawPct != null ? `${drawMin}' (${drawPct.toFixed(1)}%)` : '—'}
+            </span>
           </div>
 
           {/* Tramo Visitante */}
           <div className="flex items-center gap-1.5">
             <span className="w-2.5 h-2.5 rounded-full shrink-0 border border-black/10" style={awayStyle} />
             <span className="font-semibold text-slate-800">{awayShort}:</span>
-            <span>{trailMin}&apos; ({trailPct.toFixed(1)}%)</span>
+            <span>
+              {trailMin != null && trailPct != null ? `${trailMin}' (${trailPct.toFixed(1)}%)` : '—'}
+            </span>
           </div>
         </div>
       </div>
@@ -201,9 +259,11 @@ export const GoalsAndGameStateModule: React.FC<GoalsAndGameStateModuleProps> = (
                   className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white border border-slate-200 text-xs font-mono text-slate-800 shadow-2xs"
                 >
                   <span className="font-bold text-slate-900">{g.minute_display || `${g.minute}'`}</span>
-                  <span className="px-1 py-0.2 bg-slate-100 text-slate-600 rounded text-[10px] font-bold">
-                    {g.score}
-                  </span>
+                  {g.score && (
+                    <span className="px-1 py-0.2 bg-slate-100 text-slate-600 rounded text-[10px] font-bold">
+                      {g.score}
+                    </span>
+                  )}
                   <img src={teamCrest} alt="" className="w-3.5 h-3.5 object-contain" />
                   <span
                     className="font-bold underline decoration-2 underline-offset-2"
@@ -296,51 +356,51 @@ export const HalvesBreakdownModule: React.FC<HalvesBreakdownModuleProps> = ({
     const metrics = [
       {
         label: t.halves.goals,
-        hVal: half.home_goals,
-        aVal: half.away_goals,
+        hVal: fmtNullableInt(half.home_goals),
+        aVal: fmtNullableInt(half.away_goals),
         ratio: computeRatio(half.home_goals, half.away_goals),
       },
       {
         label: t.halves.xg,
-        hVal: half.home_xg != null ? half.home_xg.toFixed(2) : '—',
-        aVal: half.away_xg != null ? half.away_xg.toFixed(2) : '—',
+        hVal: fmtNullableFixed(half.home_xg, 2),
+        aVal: fmtNullableFixed(half.away_xg, 2),
         ratio: computeRatio(half.home_xg, half.away_xg),
       },
       {
         label: t.halves.shotsTotal || t.halves.shots,
-        hVal: half.home_shots != null ? half.home_shots : '—',
-        aVal: half.away_shots != null ? half.away_shots : '—',
+        hVal: fmtNullableInt(half.home_shots),
+        aVal: fmtNullableInt(half.away_shots),
         ratio: computeRatio(half.home_shots, half.away_shots),
       },
       {
         label: t.halves.shotsOnTarget || 'Tiros a Puerta',
-        hVal: half.home_shots_on_target != null ? half.home_shots_on_target : '—',
-        aVal: half.away_shots_on_target != null ? half.away_shots_on_target : '—',
+        hVal: fmtNullableInt(half.home_shots_on_target),
+        aVal: fmtNullableInt(half.away_shots_on_target),
         ratio: computeRatio(half.home_shots_on_target, half.away_shots_on_target),
       },
       {
         label: t.halves.corners,
-        hVal: half.home_corners,
-        aVal: half.away_corners,
+        hVal: fmtNullableInt(half.home_corners),
+        aVal: fmtNullableInt(half.away_corners),
         ratio: computeRatio(half.home_corners, half.away_corners),
       },
       {
         label: t.halves.fouls,
-        hVal: half.home_fouls,
-        aVal: half.away_fouls,
+        hVal: fmtNullableInt(half.home_fouls),
+        aVal: fmtNullableInt(half.away_fouls),
         ratio: computeRatio(half.home_fouls, half.away_fouls),
       },
       {
         label: t.halves.yellowCards,
-        hVal: half.home_yellow_cards,
-        aVal: half.away_yellow_cards,
+        hVal: fmtNullableInt(half.home_yellow_cards),
+        aVal: fmtNullableInt(half.away_yellow_cards),
         ratio: computeRatio(half.home_yellow_cards, half.away_yellow_cards),
       },
       {
         label: t.halves.possession,
-        hVal: `${half.home_possession.toFixed(1)}%`,
-        aVal: `${half.away_possession.toFixed(1)}%`,
-        ratio: { hRatio: Math.round(half.home_possession), aRatio: Math.round(half.away_possession) },
+        hVal: fmtNullablePct(half.home_possession, 1),
+        aVal: fmtNullablePct(half.away_possession, 1),
+        ratio: computeRatio(half.home_possession, half.away_possession),
       },
     ];
 
@@ -361,12 +421,14 @@ export const HalvesBreakdownModule: React.FC<HalvesBreakdownModuleProps> = ({
               <span className="w-10 text-right font-bold text-slate-800">{m.hVal}</span>
               <div className="flex-1 px-2 text-center flex flex-col items-center">
                 <span className="text-[11px] font-sans text-slate-500">{m.label}</span>
-                {m.ratio && (
-                  <div className="w-16 h-[2px] bg-slate-100 flex overflow-hidden rounded-full mt-0.5">
-                    <div style={{ width: `${m.ratio.hRatio}%`, backgroundColor: homeColor }} className="h-full" />
-                    <div style={{ width: `${m.ratio.aRatio}%`, backgroundColor: awayColor }} className="h-full" />
-                  </div>
-                )}
+                <div className="w-16 h-[2px] bg-slate-100 flex overflow-hidden rounded-full mt-0.5">
+                  {m.ratio && (
+                    <>
+                      <div style={{ width: `${m.ratio.hRatio}%`, backgroundColor: homeColor }} className="h-full" />
+                      <div style={{ width: `${m.ratio.aRatio}%`, backgroundColor: awayColor }} className="h-full" />
+                    </>
+                  )}
+                </div>
               </div>
               <span className="w-10 text-left font-bold text-slate-800">{m.aVal}</span>
             </div>
@@ -417,67 +479,99 @@ export const TacticalChannelsAndTypologyModule: React.FC<TacticalChannelsAndTypo
 }) => {
   // Format attack channels respecting backend coordinates orientation
   const formatChannel = (ch: AttackChannelBreakdown | null | undefined, pos: 'left' | 'center' | 'right') => {
-    if (!ch || ch.total_passes === 0) return '—';
+    if (!ch || ch.total_passes === 0) return { text: '—', title: undefined as string | undefined };
     const comp = pos === 'left' ? ch.left_passes_completed : (pos === 'center' ? ch.center_passes_completed : ch.right_passes_completed);
+    const att = pos === 'left' ? ch.left_passes : (pos === 'center' ? ch.center_passes : ch.right_passes);
     const pct = pos === 'left' ? ch.left_pct : (pos === 'center' ? ch.center_pct : ch.right_pct);
-    if (pct == null) return `${comp}`;
-    return `${comp} (${Math.round(pct)}%)`;
+    if (pct == null || !Number.isFinite(pct)) {
+      return { text: `${comp}`, title: `${comp}/${att}` };
+    }
+    const pctRound = Math.round(pct);
+    return {
+      text: `${comp} (${pctRound}%)`,
+      title: `${comp}/${att} (${pctRound}% precisión en carril)`,
+    };
   };
+
+  const hLeft = formatChannel(homeChannels, 'left');
+  const aLeft = formatChannel(awayChannels, 'left');
+  const hCenter = formatChannel(homeChannels, 'center');
+  const aCenter = formatChannel(awayChannels, 'center');
+  const hRight = formatChannel(homeChannels, 'right');
+  const aRight = formatChannel(awayChannels, 'right');
 
   const channelRows = [
     {
       label: t.attackChannels.left,
-      hVal: formatChannel(homeChannels, 'left'),
-      aVal: formatChannel(awayChannels, 'left'),
-      ratio: computeRatio(homeChannels?.left_passes_completed, awayChannels?.left_passes_completed),
+      hVal: hLeft.text,
+      hTitle: hLeft.title,
+      aVal: aLeft.text,
+      aTitle: aLeft.title,
+      ratio:
+        homeChannels && awayChannels && (homeChannels.total_passes > 0 || awayChannels.total_passes > 0)
+          ? computeRatio(homeChannels.left_passes_completed, awayChannels.left_passes_completed)
+          : null,
     },
     {
       label: t.attackChannels.center,
-      hVal: formatChannel(homeChannels, 'center'),
-      aVal: formatChannel(awayChannels, 'center'),
-      ratio: computeRatio(homeChannels?.center_passes_completed, awayChannels?.center_passes_completed),
+      hVal: hCenter.text,
+      hTitle: hCenter.title,
+      aVal: aCenter.text,
+      aTitle: aCenter.title,
+      ratio:
+        homeChannels && awayChannels && (homeChannels.total_passes > 0 || awayChannels.total_passes > 0)
+          ? computeRatio(homeChannels.center_passes_completed, awayChannels.center_passes_completed)
+          : null,
     },
     {
       label: t.attackChannels.right,
-      hVal: formatChannel(homeChannels, 'right'),
-      aVal: formatChannel(awayChannels, 'right'),
-      ratio: computeRatio(homeChannels?.right_passes_completed, awayChannels?.right_passes_completed),
+      hVal: hRight.text,
+      hTitle: hRight.title,
+      aVal: aRight.text,
+      aTitle: aRight.title,
+      ratio:
+        homeChannels && awayChannels && (homeChannels.total_passes > 0 || awayChannels.total_passes > 0)
+          ? computeRatio(homeChannels.right_passes_completed, awayChannels.right_passes_completed)
+          : null,
     },
   ];
 
   const shotRows = [
     {
       label: t.shotTypology.openPlay,
-      hVal: homeShots?.open_play ?? 0,
-      aVal: awayShots?.open_play ?? 0,
+      hVal: fmtNullableInt(homeShots?.open_play),
+      aVal: fmtNullableInt(awayShots?.open_play),
       ratio: computeRatio(homeShots?.open_play, awayShots?.open_play),
     },
     {
       label: t.shotTypology.setPiece,
-      hVal: homeShots?.set_piece ?? 0,
-      aVal: awayShots?.set_piece ?? 0,
+      hVal: fmtNullableInt(homeShots?.set_piece),
+      aVal: fmtNullableInt(awayShots?.set_piece),
       ratio: computeRatio(homeShots?.set_piece, awayShots?.set_piece),
     },
     {
       label: t.shotTypology.counterAttack,
-      hVal: homeShots?.counter_attack ?? 0,
-      aVal: awayShots?.counter_attack ?? 0,
+      hVal: fmtNullableInt(homeShots?.counter_attack),
+      aVal: fmtNullableInt(awayShots?.counter_attack),
       ratio: computeRatio(homeShots?.counter_attack, awayShots?.counter_attack),
     },
     {
       label: t.shotTypology.penalty,
-      hVal: homeShots?.penalty ?? 0,
-      aVal: awayShots?.penalty ?? 0,
+      hVal: fmtNullableInt(homeShots?.penalty),
+      aVal: fmtNullableInt(awayShots?.penalty),
       ratio: computeRatio(homeShots?.penalty, awayShots?.penalty),
     },
   ];
 
   // Include 'other' if present in either team
-  if ((homeShots?.other ?? 0) > 0 || (awayShots?.other ?? 0) > 0) {
+  if (
+    (homeShots?.other != null && homeShots.other > 0) ||
+    (awayShots?.other != null && awayShots.other > 0)
+  ) {
     shotRows.push({
       label: t.shotTypology.other,
-      hVal: homeShots?.other ?? 0,
-      aVal: awayShots?.other ?? 0,
+      hVal: fmtNullableInt(homeShots?.other),
+      aVal: fmtNullableInt(awayShots?.other),
       ratio: computeRatio(homeShots?.other, awayShots?.other),
     });
   }
@@ -485,8 +579,8 @@ export const TacticalChannelsAndTypologyModule: React.FC<TacticalChannelsAndTypo
   // Total row
   shotRows.push({
     label: t.shotTypology.total,
-    hVal: homeShots?.total ?? 0,
-    aVal: awayShots?.total ?? 0,
+    hVal: fmtNullableInt(homeShots?.total),
+    aVal: fmtNullableInt(awayShots?.total),
     ratio: computeRatio(homeShots?.total, awayShots?.total),
   });
 
@@ -508,17 +602,19 @@ export const TacticalChannelsAndTypologyModule: React.FC<TacticalChannelsAndTypo
           <div className="flex flex-col divide-y divide-slate-100">
             {channelRows.map((r) => (
               <div key={r.label} className="py-1 flex items-center justify-between text-xs font-mono">
-                <span className="w-14 text-right font-bold text-slate-800">{r.hVal}</span>
+                <span className="w-14 text-right font-bold text-slate-800" title={r.hTitle}>{r.hVal}</span>
                 <div className="flex-1 px-2 text-center flex flex-col items-center">
                   <span className="text-[11px] font-sans text-slate-500">{r.label}</span>
-                  {r.ratio && (
-                    <div className="w-16 h-[2px] bg-slate-100 flex overflow-hidden rounded-full mt-0.5">
-                      <div style={{ width: `${r.ratio.hRatio}%`, backgroundColor: homeColor }} className="h-full" />
-                      <div style={{ width: `${r.ratio.aRatio}%`, backgroundColor: awayColor }} className="h-full" />
-                    </div>
-                  )}
+                  <div className="w-16 h-[2px] bg-slate-100 flex overflow-hidden rounded-full mt-0.5">
+                    {r.ratio && (
+                      <>
+                        <div style={{ width: `${r.ratio.hRatio}%`, backgroundColor: homeColor }} className="h-full" />
+                        <div style={{ width: `${r.ratio.aRatio}%`, backgroundColor: awayColor }} className="h-full" />
+                      </>
+                    )}
+                  </div>
                 </div>
-                <span className="w-14 text-left font-bold text-slate-800">{r.aVal}</span>
+                <span className="w-14 text-left font-bold text-slate-800" title={r.aTitle}>{r.aVal}</span>
               </div>
             ))}
           </div>

@@ -173,13 +173,24 @@ export const MatchReportSheet02: React.FC<MatchReportSheet02Props> = ({ matchId 
     'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Set', 'Oct', 'Nov', 'Dic'
   ]);
 
+  const computeKpiMaxScale = (
+    home: number | null | undefined,
+    away: number | null | undefined
+  ): number => {
+    const vals: number[] = [];
+    if (home != null && Number.isFinite(home)) vals.push(home);
+    if (away != null && Number.isFinite(away)) vals.push(away);
+    return vals.length > 0 ? Math.max(...vals, 1) : 1;
+  };
+
   const kpiItems = [
     {
       id: 'field_tilt',
       label: 'FIELD TILT',
       homeVal: kpis.field_tilt.home,
       awayVal: kpis.field_tilt.away,
-      format: (v: number | null) => (v != null ? `${formatNullableDecimal(v, 1)}%` : '—'),
+      format: (v: number | null) =>
+        v != null && Number.isFinite(v) ? `${formatNullableDecimal(v, 1)}%` : '—',
       maxScale: 100,
     },
     {
@@ -188,7 +199,7 @@ export const MatchReportSheet02: React.FC<MatchReportSheet02Props> = ({ matchId 
       homeVal: kpis.progressive_passes.home,
       awayVal: kpis.progressive_passes.away,
       format: (v: number | null) => formatNullableInt(v),
-      maxScale: Math.max(kpis.progressive_passes.home ?? 0, kpis.progressive_passes.away ?? 0, 1),
+      maxScale: computeKpiMaxScale(kpis.progressive_passes.home, kpis.progressive_passes.away),
     },
     {
       id: 'line_breaking_passes',
@@ -196,7 +207,7 @@ export const MatchReportSheet02: React.FC<MatchReportSheet02Props> = ({ matchId 
       homeVal: kpis.line_breaking_passes.home,
       awayVal: kpis.line_breaking_passes.away,
       format: (v: number | null) => formatNullableInt(v),
-      maxScale: Math.max(kpis.line_breaking_passes.home ?? 0, kpis.line_breaking_passes.away ?? 0, 1),
+      maxScale: computeKpiMaxScale(kpis.line_breaking_passes.home, kpis.line_breaking_passes.away),
     },
     {
       id: 'box_entries',
@@ -204,7 +215,7 @@ export const MatchReportSheet02: React.FC<MatchReportSheet02Props> = ({ matchId 
       homeVal: kpis.box_entries.home,
       awayVal: kpis.box_entries.away,
       format: (v: number | null) => formatNullableInt(v),
-      maxScale: Math.max(kpis.box_entries.home ?? 0, kpis.box_entries.away ?? 0, 1),
+      maxScale: computeKpiMaxScale(kpis.box_entries.home, kpis.box_entries.away),
     },
   ];
 
@@ -308,8 +319,14 @@ export const MatchReportSheet02: React.FC<MatchReportSheet02Props> = ({ matchId 
           <div className="grid grid-cols-4 gap-6 pt-3 pb-4 mb-4 border-t border-b border-slate-100">
             {kpiItems.map((kpi) => {
               const maxVal = kpi.maxScale;
-              const hBarPct = kpi.homeVal != null && maxVal > 0 ? Math.min(100, Math.max(0, (kpi.homeVal / maxVal) * 100)) : 0;
-              const aBarPct = kpi.awayVal != null && maxVal > 0 ? Math.min(100, Math.max(0, (kpi.awayVal / maxVal) * 100)) : 0;
+              const hBarPct =
+                kpi.homeVal != null && Number.isFinite(kpi.homeVal) && maxVal > 0
+                  ? Math.min(100, Math.max(0, (kpi.homeVal / maxVal) * 100))
+                  : 0;
+              const aBarPct =
+                kpi.awayVal != null && Number.isFinite(kpi.awayVal) && maxVal > 0
+                  ? Math.min(100, Math.max(0, (kpi.awayVal / maxVal) * 100))
+                  : 0;
 
               return (
                 <div key={kpi.id} className="flex flex-col justify-between">

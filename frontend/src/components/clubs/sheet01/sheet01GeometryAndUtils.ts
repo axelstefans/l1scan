@@ -65,42 +65,29 @@ export function resolveM05LabelOffset(
 
 /**
  * Computes anti-overlap glyph & numeric label coordinates for Module 06 dumbbell pairs.
+ * Preserves exact quantitative X coordinates and resolves ties/overlaps via vertical offset.
  */
 export function resolveM06DumbbellCoords(
-  homeVal: number,
-  awayVal: number,
   hx: number,
   ax: number
 ): {
   renderHx: number;
   renderAx: number;
+  homeOffsetY: number;
+  awayOffsetY: number;
   labelHx: number;
   labelAx: number;
 } {
-  const delta = ax - hx;
-  let renderHx = hx;
-  let renderAx = ax;
+  const isClose = Math.abs(ax - hx) < 9;
+  const homeOffsetY = isClose ? -3.5 : 0;
+  const awayOffsetY = isClose ? 3.5 : 0;
 
-  if (Math.abs(delta) < 9) {
-    const shift = (9 - Math.abs(delta)) / 2;
-    renderHx = hx - (delta >= 0 ? shift : -shift);
-    renderAx = ax + (delta >= 0 ? shift : -shift);
-  }
-
-  let labelHx = renderHx;
-  let labelAx = renderAx;
-  if (Math.abs(delta) < 12) {
-    if (homeVal < awayVal) {
-      labelHx = renderHx - 3;
-      labelAx = renderAx + 3;
-    } else if (homeVal > awayVal) {
-      labelHx = renderHx + 3;
-      labelAx = renderAx - 3;
-    } else {
-      labelHx = renderHx - 4;
-      labelAx = renderAx + 4;
-    }
-  }
-
-  return { renderHx, renderAx, labelHx, labelAx };
+  return {
+    renderHx: hx,
+    renderAx: ax,
+    homeOffsetY,
+    awayOffsetY,
+    labelHx: hx,
+    labelAx: ax,
+  };
 }

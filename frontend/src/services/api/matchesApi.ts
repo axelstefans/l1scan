@@ -26,6 +26,9 @@ export interface MatchSheetTeamMetrics {
 
 export interface MatchSheetXgFlowPoint {
   minute: number;
+  added_time?: number | null;
+  effective_minute?: number;
+  minute_is_estimated?: boolean;
   home_xg: number;
   away_xg: number;
   event_type: 'start' | 'shot' | 'goal' | 'own_goal' | 'end';
@@ -43,10 +46,11 @@ export interface MatchSheetShotItem {
   shot_id: number;
   is_home: boolean;
   team_id: number;
-  x: number;
-  raw_x: number;
-  y: number;
-  distance_m: number;
+  x: number | null;
+  raw_x: number | null;
+  y: number | null;
+  has_coordinates?: boolean;
+  distance_m: number | null;
   xg: number;
   result: 'goal' | 'saved' | 'miss' | 'blocked';
   outcome: MatchSheetShotOutcome;
@@ -61,6 +65,7 @@ export interface MatchSheetShotItem {
   player_jersey: number | null;
   minute: number | null;
   added_time: number | null;
+  minute_is_estimated?: boolean;
   period: '1T' | '2T' | null;
   incident_type: 'regular' | 'penalty' | 'ownGoal' | null;
 }
@@ -92,6 +97,7 @@ export interface MatchSheetModule01GoalItem {
 export interface MatchSheetModule01XgFlow {
   points: MatchSheetXgFlowPoint[];
   goals: MatchSheetModule01GoalItem[];
+  has_exact_shot_minutes?: boolean;
 }
 
 export interface MatchSheetModule02TeamStats {
@@ -134,7 +140,7 @@ export interface MatchSheetDensityCell {
 export interface MatchSheetDensityContourLevel {
   level: number;
   threshold: number;
-  svg_path: string;
+  svg_path: string | null;
   point_count: number;
 }
 
@@ -148,12 +154,14 @@ export interface MatchSheetDensityGrid {
   team_max_count: number;
   total_actions: number;
   density_source: 'full_pitch_ball_actions' | 'opponent_half_ball_actions' | string;
+  density_methodology?: string | null;
   contours?: MatchSheetDensityContourLevel[] | null;
 }
 
 export interface MatchSheetShotMapModule {
   shots: MatchSheetShotItem[];
   own_half_shots_count: number;
+  unmapped_shots_count?: number;
   density: MatchSheetDensityGrid | null;
 }
 
@@ -169,6 +177,9 @@ export interface MatchSheetModule05TeamStats {
 export interface MatchSheetModule05ChanceToGoal {
   home: MatchSheetModule05TeamStats;
   away: MatchSheetModule05TeamStats;
+  xg_source?: string;
+  xgot_source?: string | null;
+  mixed_providers?: boolean;
 }
 
 export interface MatchSheetModule06TeamStats {
@@ -193,6 +204,7 @@ export interface MatchSheet01EditorialResponse {
   season: string;
   has_xgot: boolean;
   has_flashscore_big_chances: boolean;
+  has_exact_shot_minutes?: boolean;
   final_minute: number;
   home_team: MatchSheetTeamInfo;
   away_team: MatchSheetTeamInfo;
@@ -251,8 +263,8 @@ export interface MatchSheet02Kpis {
   progressive_passes: TeamKpiInt;
   line_breaking_passes: TeamKpiInt;
   box_entries: TeamKpiInt;
-  home?: Record<string, number | null>;
-  away?: Record<string, number | null>;
+  home?: Record<string, number | string | null>;
+  away?: Record<string, number | string | null>;
 }
 
 export interface PassingShapeSector {
@@ -264,8 +276,8 @@ export interface PassingShapeSector {
 
 export interface PassingShapeSummary {
   total_passes: number;
-  forward_pct: number;
-  completed_pct: number;
+  forward_pct: number | null;
+  completed_pct: number | null;
 }
 
 export interface PassingShapeModule {
@@ -274,6 +286,7 @@ export interface PassingShapeModule {
   is_home: boolean;
   summary: PassingShapeSummary;
   sectors: PassingShapeSector[];
+  has_passing_data?: boolean;
 }
 
 export interface BoxEntryVector {
@@ -292,18 +305,22 @@ export interface BoxEntriesModule {
   total_entries: number;
   entries: BoxEntryVector[];
   density?: MatchSheetDensityGrid | null;
+  coordinate_convention?: 'opta_y100_left' | 'svg_y0_left' | string;
+  density_coordinate_convention?: 'svg_y0_left' | string;
 }
 
 export interface DumbbellStageRow {
   key: string;
   label: string;
-  home_val: number;
-  away_val: number;
+  home_val: number | null;
+  away_val: number | null;
 }
 
 export interface NestedPossessionStagesModule {
   stages: DumbbellStageRow[];
   max_val: number;
+  methodology?: string;
+  is_nested_possession?: boolean;
 }
 
 export interface EntryOriginLaneModule {
@@ -328,8 +345,8 @@ export interface MatchSheet02Response {
 export interface DataHubMetricRow {
   key: string;
   label: string;
-  home_val: number | string;
-  away_val: number | string;
+  home_val: number | string | null;
+  away_val: number | string | null;
   source: 'sofascore' | 'flashscore' | 'consensus' | 'derived';
   unit?: string | null;
   higher_is_better: boolean;
@@ -343,13 +360,14 @@ export interface PlayerMatchPerformance {
   was_substitute: boolean;
   minutes_played: number;
   subbed_in_minute?: number | null;
+  subbed_in_extra_minute?: number | null;
   replaced_player_name?: string | null;
   sofascore_rating?: number | null;
   goals: number;
   assists: number;
   calculated_xg: number;
-  total_shots: number;
-  shots_on_target: number;
+  total_shots?: number | null;
+  shots_on_target?: number | null;
   key_passes: number;
   passes_completed: number;
   passes_total: number;
@@ -358,10 +376,10 @@ export interface PlayerMatchPerformance {
   interceptions: number;
   recoveries: number;
   clearances: number;
-  saves: number;
-  goals_conceded: number;
-  fouls?: number;
-  was_fouled?: number;
+  saves?: number | null;
+  goals_conceded?: number | null;
+  fouls?: number | null;
+  was_fouled?: number | null;
 }
 
 export interface CardIncident {
@@ -404,6 +422,7 @@ export interface MatchRefereeInfo {
   yellow_cards_per_match?: number | null;
   red_cards_per_match?: number | null;
   is_small_sample?: boolean | null;
+  small_sample_threshold?: number | null;
 }
 
 export interface GoalIncident {
@@ -414,7 +433,7 @@ export interface GoalIncident {
   player_name: string;
   incident_type: string;
   assister_name?: string | null;
-  score: string;
+  score?: string | null;
 }
 
 export interface GameStateSummary {
@@ -430,16 +449,16 @@ export interface GameStateSummary {
 
 export interface HalfPeriodStats {
   period: '1ST' | '2ND' | string;
-  home_goals: number;
-  away_goals: number;
-  home_corners: number;
-  away_corners: number;
+  home_goals: number | null;
+  away_goals: number | null;
+  home_corners: number | null;
+  away_corners: number | null;
   home_fouls?: number | null;
   away_fouls?: number | null;
-  home_yellow_cards: number;
-  away_yellow_cards: number;
-  home_possession: number;
-  away_possession: number;
+  home_yellow_cards: number | null;
+  away_yellow_cards: number | null;
+  home_possession: number | null;
+  away_possession: number | null;
   home_shots?: number | null;
   away_shots?: number | null;
   home_shots_on_target?: number | null;

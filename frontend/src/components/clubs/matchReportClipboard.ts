@@ -3,6 +3,7 @@ import {
   PlayerMatchPerformance,
   CardIncident,
   DataHubMetricRow,
+  GoalIncident,
 } from '../../services/api';
 
 /**
@@ -40,20 +41,68 @@ function getMetricRow(metrics: DataHubMetricRow[] = [], key: string): DataHubMet
 
 /**
  * Sanitizes numeric or string values into clean display strings, replacing
- * empty, null, undefined or phantom unmeasured zeros with "N/D".
+ * empty, null, undefined or non-finite values with "—".
  */
 function sanitizeDisplay(
   val: number | string | null | undefined,
-  fallback: string = 'N/D'
+  fallback: string = '—'
 ): string {
   if (val === null || val === undefined || val === '' || val === '-' || val === 'N/A') {
     return fallback;
   }
   if (typeof val === 'number') {
-    if (Number.isNaN(val)) return fallback;
+    if (!Number.isFinite(val)) return fallback;
     return String(val);
   }
-  return String(val).trim();
+  const trimmed = String(val).trim();
+  if (trimmed === '' || trimmed.toLowerCase() === 'null') return fallback;
+  return trimmed;
+}
+
+function toFiniteNumber(val: number | string | null | undefined): number | null {
+  if (val === null || val === undefined) return null;
+  if (typeof val === 'number') return Number.isFinite(val) ? val : null;
+  const match = val.trim().match(/^([-+]?\d+(?:\.\d+)?)/);
+  if (!match) return null;
+  const parsed = parseFloat(match[1]);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function sumPlayerStat(
+  players: PlayerMatchPerformance[],
+  getter: (p: PlayerMatchPerformance) => number | null | undefined
+): number | null {
+  let total = 0;
+  let hasAny = false;
+  for (const p of players) {
+    const val = getter(p);
+    if (val != null && Number.isFinite(val)) {
+      total += val;
+      hasAny = true;
+    }
+  }
+  return hasAny ? total : null;
+}
+
+function getPeriodRank(period?: string | null, fallbackMinute?: number): number {
+  const p = (period || '').trim().toUpperCase();
+  if (p === '1T' || p === '1ST') return 1;
+  if (p === '2T' || p === '2ND') return 2;
+  if (fallbackMinute != null) return fallbackMinute <= 45 ? 1 : 2;
+  return 3;
+}
+
+function isFirstHalfGoal(g: GoalIncident): boolean {
+  const p = (g.period || '').trim().toUpperCase();
+  if (p === '1T' || p === '1ST') return true;
+  if (p === '2T' || p === '2ND') return false;
+  return g.minute <= 45;
+}
+
+function formatSubMinute(minute: number, extraMinute?: number | null): string {
+  return extraMinute != null && Number.isFinite(extraMinute) && extraMinute > 0
+    ? `${minute}+${extraMinute}'`
+    : `${minute}'`;
 }
 
 /**
@@ -65,48 +114,52 @@ function formatPlayerRow(
   cardIncidents: CardIncident[] = [],
   isEs: boolean = true
 ): string {
-  const dor = p.jersey_number != null ? String(p.jersey_number) : '-';
+  const dor = p.jersey_number != null ? String(p.jersey_number) : '—';
   const name = formatPlayerName(p.name || 'N/A', 20);
   const pos = (p.position || 'N/A').trim().slice(0, 3);
-  const mins = `${p.minutes_played}'`;
-  const rat = p.sofascore_rating != null ? p.sofascore_rating.toFixed(1) : '-';
-  const g = String(p.goals ?? 0);
-  const a = String(p.assists ?? 0);
-  const xg = p.calculated_xg != null ? p.calculated_xg.toFixed(2) : '0.00';
+  const mins = p.minutes_played != null && Number.isFinite(p.minutes_played) ? `${p.minutes_played}'` : '—';
+  const rat = p.sofascore_rating != null && Number.isFinite(p.sofascore_rating) ? p.sofascore_rating.toFixed(1) : '—';
+  const g = p.goals != null && Number.isFinite(p.goals) ? String(p.goals) : '—';
+  const a = p.assists != null && Number.isFinite(p.assists) ? String(p.assists) : '—';
+  const xg = p.calculated_xg != null && Number.isFinite(p.calculated_xg) ? p.calculated_xg.toFixed(2) : '—';
 
   // Tiros: tot(sot)
   const tot = p.total_shots;
   const sot = p.shots_on_target;
-  let sh = '-';
+  let sh = '—';
   if (tot === 0) {
     sh = '0';
-  } else if (tot != null && tot > 0) {
-    sh = sot != null ? `${tot}(${sot})` : `${tot}(-)`;
+  } else if (tot != null && Number.isFinite(tot) && tot > 0) {
+    sh = sot != null && Number.isFinite(sot) ? `${tot}(${sot})` : `${tot}(—)`;
   }
 
   // Pases: comp (pct%)
-  const pComp = p.passes_completed ?? 0;
-  const pTot = p.passes_total ?? 0;
+  const pComp = p.passes_completed != null && Number.isFinite(p.passes_completed) ? p.passes_completed : null;
+  const pTot = p.passes_total != null && Number.isFinite(p.passes_total) ? p.passes_total : null;
   const pct = p.accurate_passes_pct;
-  let pas = '-';
-  if (pTot > 0 && pComp > 0) {
-    const pctVal = pct != null ? Math.round(pct) : Math.round((pComp * 100) / pTot);
+  let pas = '—';
+  if (pTot != null && pTot > 0 && pComp != null && pComp > 0) {
+    const pctVal = pct != null && Number.isFinite(pct) ? Math.round(pct) : Math.round((pComp * 100) / pTot);
     pas = `${pComp} (${pctVal}%)`;
-  } else if (pTot > 0 && pComp === 0) {
+  } else if (pTot != null && pTot > 0 && pComp === 0) {
     pas = '0 (0%)';
-  } else if (pComp > 0) {
+  } else if (pComp != null && pComp > 0) {
     pas = String(pComp);
   }
 
   // Recuperaciones / Entradas
-  const recEnt = `${p.recoveries ?? 0}/${p.tackles ?? 0}`;
+  const recValid = p.recoveries != null && Number.isFinite(p.recoveries);
+  const tklValid = p.tackles != null && Number.isFinite(p.tackles);
+  const recEnt = !recValid && !tklValid ? '—' : `${recValid ? p.recoveries : '—'}/${tklValid ? p.tackles : '—'}`;
 
   // Faltas cometidas / Faltas recibidas (FAL/REC)
-  const falRec = `${p.fouls ?? 0}/${p.was_fouled ?? 0}`;
+  const fValid = p.fouls != null && Number.isFinite(p.fouls);
+  const wfValid = p.was_fouled != null && Number.isFinite(p.was_fouled);
+  const falRec = !fValid && !wfValid ? '—' : `${fValid ? p.fouls : '—'}/${wfValid ? p.was_fouled : '—'}`;
 
   // Distintivo de tarjetas recibidas en el partido (TAR)
   const playerCards = cardIncidents.filter((c) => c.player_id === p.player_id);
-  let tar = '-';
+  let tar = '—';
   if (playerCards.length > 0) {
     tar = playerCards
       .map((c) => {
@@ -123,8 +176,8 @@ function formatPlayerRow(
   let gkSuffix = '';
   if (isGk) {
     const s = p.saves;
-    if (s == null) {
-      gkSuffix = isEs ? '  [- Paradas]' : '  [- Saves]';
+    if (s == null || !Number.isFinite(s)) {
+      gkSuffix = isEs ? '  [— Paradas]' : '  [— Saves]';
     } else if (s === 1) {
       gkSuffix = isEs ? '  [1 Parada]' : '  [1 Save]';
     } else {
@@ -184,11 +237,14 @@ function formatTeamPlayerSection(
   } else {
     for (const p of subs) {
       lines.push(formatPlayerRow(p, cardIncidents, isEs));
-      if (p.subbed_in_minute != null) {
+      if (p.subbed_in_minute != null && Number.isFinite(p.subbed_in_minute)) {
+        const minStr = formatSubMinute(p.subbed_in_minute, p.subbed_in_extra_minute);
         const rep = p.replaced_player_name
           ? (isEs ? ` por ${p.replaced_player_name}` : ` for ${p.replaced_player_name}`)
           : '';
-        lines.push(`     (${isEs ? 'Entró al' : 'Subbed in at'} ${p.subbed_in_minute}'${rep})`);
+        lines.push(`     (${isEs ? 'Entró al' : 'Subbed in at'} ${minStr}${rep})`);
+      } else if (p.replaced_player_name) {
+        lines.push(`     (${isEs ? 'Entró por' : 'Subbed in for'} ${p.replaced_player_name})`);
       }
     }
   }
@@ -210,8 +266,8 @@ export function formatMatchReportText(
   const awayTeam = metadata.away_team;
   const homeName = homeTeam.name;
   const awayName = awayTeam.name;
-  const homeScore = homeTeam.score != null ? String(homeTeam.score) : '-';
-  const awayScore = awayTeam.score != null ? String(awayTeam.score) : '-';
+  const homeScore = homeTeam.score != null ? String(homeTeam.score) : '—';
+  const awayScore = awayTeam.score != null ? String(awayTeam.score) : '—';
 
   const sep52 = '='.repeat(52);
   const sep52Dash = '-'.repeat(52);
@@ -220,125 +276,83 @@ export function formatMatchReportText(
     lbl: string,
     a: string | number | null | undefined
   ) =>
-    `${(h == null ? 'N/D' : String(h)).padStart(8, ' ')}    ${lbl.padEnd(28, ' ')}    ${(a == null ? 'N/D' : String(a)).padStart(8, ' ')}`;
+    `${(h == null ? '—' : String(h)).padStart(8, ' ')}    ${lbl.padEnd(28, ' ')}    ${(a == null ? '—' : String(a)).padStart(8, ' ')}`;
 
-  // 0. AGREGACIONES INDIVIDUALES EN MEMORIA (FALLBACKS MANDATORIOS)
-  // Faltas cometidas sumadas directamente de player_match_stats
-  const homePlayerFoulsSum = home_players.reduce((sum, p) => sum + (p.fouls ?? 0), 0);
-  const awayPlayerFoulsSum = away_players.reduce((sum, p) => sum + (p.fouls ?? 0), 0);
+  // 0. AGREGACIONES INDIVIDUALES EN MEMORIA (ESTRICTAMENTE NULL-SAFE)
+  const homePlayerShotsSum = sumPlayerStat(home_players, (p) => p.total_shots);
+  const homePlayerSotSum = sumPlayerStat(home_players, (p) => p.shots_on_target);
+  const awayPlayerShotsSum = sumPlayerStat(away_players, (p) => p.total_shots);
+  const awayPlayerSotSum = sumPlayerStat(away_players, (p) => p.shots_on_target);
 
-  // Tiros sumados de jugadores
-  const homePlayerShotsSum = home_players.reduce((sum, p) => sum + (p.total_shots ?? 0), 0);
-  const homePlayerSotSum = home_players.reduce((sum, p) => sum + (p.shots_on_target ?? 0), 0);
-  const awayPlayerShotsSum = away_players.reduce((sum, p) => sum + (p.total_shots ?? 0), 0);
-  const awayPlayerSotSum = away_players.reduce((sum, p) => sum + (p.shots_on_target ?? 0), 0);
+  const homePassesTotalSum = sumPlayerStat(home_players, (p) => p.passes_total);
+  const homePassesCompSum = sumPlayerStat(home_players, (p) => p.passes_completed);
+  const awayPassesTotalSum = sumPlayerStat(away_players, (p) => p.passes_total);
+  const awayPassesCompSum = sumPlayerStat(away_players, (p) => p.passes_completed);
 
-  // Pases sumados de jugadores
-  const homePassesTotalSum = home_players.reduce((sum, p) => sum + (p.passes_total ?? 0), 0);
-  const homePassesCompSum = home_players.reduce((sum, p) => sum + (p.passes_completed ?? 0), 0);
-  const awayPassesTotalSum = away_players.reduce((sum, p) => sum + (p.passes_total ?? 0), 0);
-  const awayPassesCompSum = away_players.reduce((sum, p) => sum + (p.passes_completed ?? 0), 0);
+  const homeKeyPassesSum = sumPlayerStat(home_players, (p) => p.key_passes);
+  const awayKeyPassesSum = sumPlayerStat(away_players, (p) => p.key_passes);
 
-  // Paradas del portero sumadas de jugadores
-  const homeGkSaves = home_players.reduce((sum, p) => sum + (p.saves ?? 0), 0);
-  const awayGkSaves = away_players.reduce((sum, p) => sum + (p.saves ?? 0), 0);
+  const homeInterceptionsSum = sumPlayerStat(home_players, (p) => p.interceptions);
+  const awayInterceptionsSum = sumPlayerStat(away_players, (p) => p.interceptions);
 
-  // Pases clave sumados de jugadores
-  const homeKeyPassesSum = home_players.reduce((sum, p) => sum + (p.key_passes ?? 0), 0);
-  const awayKeyPassesSum = away_players.reduce((sum, p) => sum + (p.key_passes ?? 0), 0);
-
-  // Intercepciones sumadas de jugadores
-  const homeInterceptionsSum = home_players.reduce((sum, p) => sum + (p.interceptions ?? 0), 0);
-  const awayInterceptionsSum = away_players.reduce((sum, p) => sum + (p.interceptions ?? 0), 0);
-
-  // Entradas sumadas de jugadores
-  const homeTacklesSum = home_players.reduce((sum, p) => sum + (p.tackles ?? 0), 0);
-  const awayTacklesSum = away_players.reduce((sum, p) => sum + (p.tackles ?? 0), 0);
+  const homeTacklesSum = sumPlayerStat(home_players, (p) => p.tackles);
+  const awayTacklesSum = sumPlayerStat(away_players, (p) => p.tackles);
 
   // 1. ENCABEZADO PRINCIPAL DEL PARTIDO
   const matchDate = (metadata.match_date || '').slice(0, 10);
   const headerLines = [
     `${isEs ? 'REPORTE ESTADÍSTICO' : 'MATCH REPORT'}: ${homeName} ${homeScore} - ${awayScore} ${awayName}`,
-    `${isEs ? 'Competición' : 'Competition'}: ${metadata.tournament || '-'} | ${isEs ? 'Jornada' : 'Round'}: ${metadata.round || '-'} | ${isEs ? 'Fecha' : 'Date'}: ${matchDate}`,
+    `${isEs ? 'Competición' : 'Competition'}: ${metadata.tournament || '—'} | ${isEs ? 'Jornada' : 'Round'}: ${metadata.round ?? '—'} | ${isEs ? 'Fecha' : 'Date'}: ${matchDate || '—'}`,
     data.venue?.stadium
-      ? `${isEs ? 'Sede' : 'Venue'}: ${data.venue.stadium} (${data.venue.city || '-'}, ${data.venue.altitude != null ? `${data.venue.altitude} m` : '-'}, ${data.venue.surface || '-'})`
-      : `${isEs ? 'Sede' : 'Venue'}: -`,
+      ? `${isEs ? 'Sede' : 'Venue'}: ${data.venue.stadium} (${data.venue.city || '—'}, ${data.venue.altitude != null ? `${data.venue.altitude} m` : '—'}, ${data.venue.surface || '—'})`
+      : `${isEs ? 'Sede' : 'Venue'}: —`,
     data.referee?.name
-      ? `${isEs ? 'Árbitro' : 'Referee'}: ${data.referee.name} (${data.referee.sample_matches ?? 0} ${isEs ? 'partidos' : 'matches'}, ${data.referee.yellow_cards_per_match ?? '-'} AM/p, ${data.referee.red_cards_per_match ?? '-'} RO/p)`
-      : `${isEs ? 'Árbitro' : 'Referee'}: -`,
+      ? `${isEs ? 'Árbitro' : 'Referee'}: ${data.referee.name} (${data.referee.sample_matches != null ? data.referee.sample_matches : '—'} ${isEs ? 'partidos' : 'matches'}, ${data.referee.yellow_cards_per_match ?? '—'} AM/p, ${data.referee.red_cards_per_match ?? '—'} RO/p)`
+      : `${isEs ? 'Árbitro' : 'Referee'}: —`,
   ];
 
-  // 2. MÉTRICAS COMPARATIVAS DE EQUIPO CON CUADRE ARITMÉTICO Y SIN CEROS FANTASMA
+  const fmt2 = (val: number | string | null | undefined): string => {
+    const n = toFiniteNumber(val);
+    return n != null ? n.toFixed(2) : '—';
+  };
 
+  // 2. MÉTRICAS COMPARATIVAS DE EQUIPO (PRESERVACIÓN ESTRICTA DE NULL -> '—')
   const xgSofaRow = getMetricRow(data.attack_metrics, 'xg_sofascore') || getMetricRow(data.attack_metrics, 'xg_for');
   const xgFlashRow = getMetricRow(data.attack_metrics, 'xg_flashscore') || getMetricRow(data.attack_metrics, 'xg');
-  const npxgRow = getMetricRow(data.attack_metrics, 'npxg_for');
+  const npxgRow = getMetricRow(data.attack_metrics, 'npxg') || getMetricRow(data.attack_metrics, 'npxg_for');
   const xgotRow = getMetricRow(data.attack_metrics, 'xgot');
-
-  // Tiros Totales (cuadre aritmético)
   const shotsTotalRow = getMetricRow(data.attack_metrics, 'shots_total');
-  const hShotsTot = homePlayerShotsSum > 0 ? homePlayerShotsSum : Number(shotsTotalRow?.home_val || 0);
-  const aShotsTot = awayPlayerShotsSum > 0 ? awayPlayerShotsSum : Number(shotsTotalRow?.away_val || 0);
-
-  // Tiros a Puerta
   const sotRow = getMetricRow(data.attack_metrics, 'shots_on_target');
-  const hSot = homePlayerSotSum > 0 ? homePlayerSotSum : Number(sotRow?.home_val || 0);
-  const aSot = awayPlayerSotSum > 0 ? awayPlayerSotSum : Number(sotRow?.away_val || 0);
-
-  // Tiros Desviados y Bloqueados (verificar si la fuente desglosó o puso ceros fantasma)
   const offTargetRow = getMetricRow(data.attack_metrics, 'shots_off_target');
   const blockedRow = getMetricRow(data.attack_metrics, 'shots_blocked');
-  const hOff = Number(offTargetRow?.home_val ?? -1);
-  const aOff = Number(offTargetRow?.away_val ?? -1);
-  const hBlk = Number(blockedRow?.home_val ?? -1);
-  const aBlk = Number(blockedRow?.away_val ?? -1);
-
-  // Si sot + off + blk == total, el desglose es aritméticamente consistente. De lo contrario, reflejar N/D.
-  const hBreakdownValid = hOff >= 0 && hBlk >= 0 && hSot + hOff + hBlk === hShotsTot;
-  const aBreakdownValid = aOff >= 0 && aBlk >= 0 && aSot + aOff + aBlk === aShotsTot;
-
-  const hOffDisplay = hBreakdownValid ? hOff : 'N/D';
-  const aOffDisplay = aBreakdownValid ? aOff : 'N/D';
-  const hBlkDisplay = hBreakdownValid ? hBlk : 'N/D';
-  const aBlkDisplay = aBreakdownValid ? aBlk : 'N/D';
-
-  // Tiros Dentro / Fuera del Área
   const inBoxRow = getMetricRow(data.attack_metrics, 'shots_inside_box');
   const outBoxRow = getMetricRow(data.attack_metrics, 'shots_outside_box');
-  const hIn = Number(inBoxRow?.home_val ?? 0);
-  const aIn = Number(inBoxRow?.away_val ?? 0);
-  const hOut = Number(outBoxRow?.home_val ?? 0);
-  const aOut = Number(outBoxRow?.away_val ?? 0);
-  const hBoxValid = hIn + hOut === hShotsTot && hShotsTot > 0;
-  const aBoxValid = aIn + aOut === aShotsTot && aShotsTot > 0;
-
-  // xGOT: si no hay tiros a puerta es 0.00; si hay tiros a puerta pero el valor es 0.0 o nulo y no hay feed, reflejar N/D
-  const hasFlashShots = Boolean(data.shots_source === 'flashscore' || (xgotRow && Number(xgotRow.home_val) > 0));
-  const hXgot = hSot === 0 ? '0.00' : hasFlashShots && xgotRow?.home_val != null && Number(xgotRow.home_val) > 0 ? Number(xgotRow.home_val).toFixed(2) : 'N/D';
-  const aXgot = aSot === 0 ? '0.00' : hasFlashShots && xgotRow?.away_val != null && Number(xgotRow.away_val) > 0 ? Number(xgotRow.away_val).toFixed(2) : 'N/D';
-
-  // xG Flashscore: si no está disponible, mostrar N/D en lugar de 0.00 o -
-  const hXgFlash = xgFlashRow?.home_val != null && Number(xgFlashRow.home_val) > 0 ? Number(xgFlashRow.home_val).toFixed(2) : 'N/D';
-  const aXgFlash = xgFlashRow?.away_val != null && Number(xgFlashRow.away_val) > 0 ? Number(xgFlashRow.away_val).toFixed(2) : 'N/D';
-
-  // Distancia promedio de tiro
   const distRow = getMetricRow(data.attack_metrics, 'avg_shot_distance');
-  const hDist = distRow?.home_val != null && Number(distRow.home_val) > 0 ? `${distRow.home_val} m` : 'N/D';
-  const aDist = distRow?.away_val != null && Number(distRow.away_val) > 0 ? `${distRow.away_val} m` : 'N/D';
+
+  const hShotsTot = toFiniteNumber(shotsTotalRow?.home_val) ?? homePlayerShotsSum;
+  const aShotsTot = toFiniteNumber(shotsTotalRow?.away_val) ?? awayPlayerShotsSum;
+  const hSot = toFiniteNumber(sotRow?.home_val) ?? homePlayerSotSum;
+  const aSot = toFiniteNumber(sotRow?.away_val) ?? awayPlayerSotSum;
+  const hOff = toFiniteNumber(offTargetRow?.home_val);
+  const aOff = toFiniteNumber(offTargetRow?.away_val);
+  const hBlk = toFiniteNumber(blockedRow?.home_val);
+  const aBlk = toFiniteNumber(blockedRow?.away_val);
+  const hDist = toFiniteNumber(distRow?.home_val) != null ? `${distRow?.home_val} m` : '—';
+  const aDist = toFiniteNumber(distRow?.away_val) != null ? `${distRow?.away_val} m` : '—';
 
   const chanceLines = [
     isEs ? '-- CALIDAD DE OCASIONES Y REMATE -----------------' : '-- CHANCE QUALITY & SHOOTING --------------------',
-    rFmt(xgSofaRow?.home_val != null ? Number(xgSofaRow.home_val).toFixed(2) : 'N/D', 'xG (Sofascore)', xgSofaRow?.away_val != null ? Number(xgSofaRow.away_val).toFixed(2) : 'N/D'),
-    rFmt(hXgFlash, 'xG (Flashscore)', aXgFlash),
-    rFmt(npxgRow?.home_val != null ? Number(npxgRow.home_val).toFixed(2) : 'N/D', 'npxG (Sin Penales)', npxgRow?.away_val != null ? Number(npxgRow.away_val).toFixed(2) : 'N/D'),
-    rFmt(hXgot, 'xGOT', aXgot),
+    rFmt(fmt2(xgSofaRow?.home_val), 'xG (Sofascore)', fmt2(xgSofaRow?.away_val)),
+    rFmt(fmt2(xgFlashRow?.home_val), 'xG (Flashscore)', fmt2(xgFlashRow?.away_val)),
+    rFmt(fmt2(npxgRow?.home_val), 'npxG (Sin Penales)', fmt2(npxgRow?.away_val)),
+    rFmt(fmt2(xgotRow?.home_val), 'xGOT', fmt2(xgotRow?.away_val)),
     rFmt(homeScore, isEs ? 'Goles Reales' : 'Actual Goals', awayScore),
-    rFmt(hShotsTot, isEs ? 'Tiros Totales' : 'Total Shots', aShotsTot),
-    rFmt(hSot, isEs ? 'Tiros a Puerta' : 'Shots on Target', aSot),
-    rFmt(hOffDisplay, isEs ? 'Tiros Desviados' : 'Shots Off Target', aOffDisplay),
-    rFmt(hBlkDisplay, isEs ? 'Tiros Bloqueados' : 'Shots Blocked', aBlkDisplay),
-    rFmt(hBoxValid ? hIn : 'N/D', isEs ? 'Tiros Dentro del Área' : 'Shots Inside Box', aBoxValid ? aIn : 'N/D'),
-    rFmt(hBoxValid ? hOut : 'N/D', isEs ? 'Tiros Fuera del Área' : 'Shots Outside Box', aBoxValid ? aOut : 'N/D'),
+    rFmt(hShotsTot ?? '—', isEs ? 'Tiros Totales' : 'Total Shots', aShotsTot ?? '—'),
+    rFmt(hSot ?? '—', isEs ? 'Tiros a Puerta' : 'Shots on Target', aSot ?? '—'),
+    rFmt(hOff ?? sanitizeDisplay(offTargetRow?.home_val), isEs ? 'Tiros Desviados' : 'Shots Off Target', aOff ?? sanitizeDisplay(offTargetRow?.away_val)),
+    rFmt(hBlk ?? sanitizeDisplay(blockedRow?.home_val), isEs ? 'Tiros Bloqueados' : 'Shots Blocked', aBlk ?? sanitizeDisplay(blockedRow?.away_val)),
+    rFmt(toFiniteNumber(inBoxRow?.home_val) ?? '—', isEs ? 'Tiros Dentro del Área' : 'Shots Inside Box', toFiniteNumber(inBoxRow?.away_val) ?? '—'),
+    rFmt(toFiniteNumber(outBoxRow?.home_val) ?? '—', isEs ? 'Tiros Fuera del Área' : 'Shots Outside Box', toFiniteNumber(outBoxRow?.away_val) ?? '—'),
     rFmt(sanitizeDisplay(getMetricRow(data.attack_metrics, 'hit_woodwork')?.home_val), isEs ? 'Tiros al Poste' : 'Hit Woodwork', sanitizeDisplay(getMetricRow(data.attack_metrics, 'hit_woodwork')?.away_val)),
     rFmt(hDist, isEs ? 'Distancia Media Tiro' : 'Avg Shot Distance', aDist),
     rFmt(sanitizeDisplay(getMetricRow(data.attack_metrics, 'big_chances')?.home_val), isEs ? 'Grandes Ocasiones' : 'Big Chances', sanitizeDisplay(getMetricRow(data.attack_metrics, 'big_chances')?.away_val)),
@@ -346,123 +360,135 @@ export function formatMatchReportText(
   ];
 
   const possRow = getMetricRow(data.passing_metrics, 'possession');
-  const hPoss = possRow?.home_val != null ? `${Math.round(Number(possRow.home_val))}%` : '50%';
-  const aPoss = possRow?.away_val != null ? `${Math.round(Number(possRow.away_val))}%` : '50%';
+  const hPossNum = toFiniteNumber(possRow?.home_val);
+  const aPossNum = toFiniteNumber(possRow?.away_val);
+  const hPoss = hPossNum != null ? `${Math.round(hPossNum)}%` : '—';
+  const aPoss = aPossNum != null ? `${Math.round(aPossNum)}%` : '—';
 
-  // Pases Totales y Completados con fallback individual obligatorio
+  // Pases Totales y Completados (sin coerción null -> 0)
   const passesTotRow = getMetricRow(data.passing_metrics, 'passes_total');
   const passesCompRow = getMetricRow(data.passing_metrics, 'passes_completed');
 
-  const rawHPassTot = Number(passesTotRow?.home_val || 0);
-  const rawAPassTot = Number(passesTotRow?.away_val || 0);
-  const rawHPassComp = Number(passesCompRow?.home_val || 0);
-  const rawAPassComp = Number(passesCompRow?.away_val || 0);
+  const hPassTot = toFiniteNumber(passesTotRow?.home_val) ?? (homePassesTotalSum != null && homePassesTotalSum > 0 ? homePassesTotalSum : null);
+  const aPassTot = toFiniteNumber(passesTotRow?.away_val) ?? (awayPassesTotalSum != null && awayPassesTotalSum > 0 ? awayPassesTotalSum : null);
+  const hPassComp = toFiniteNumber(passesCompRow?.home_val) ?? (homePassesCompSum != null && homePassesCompSum > 0 ? homePassesCompSum : null);
+  const aPassComp = toFiniteNumber(passesCompRow?.away_val) ?? (awayPassesCompSum != null && awayPassesCompSum > 0 ? awayPassesCompSum : null);
 
-  const hPassTot = homePassesTotalSum > 0 ? homePassesTotalSum : rawHPassTot;
-  const aPassTot = awayPassesTotalSum > 0 ? awayPassesTotalSum : rawAPassTot;
-  const hPassComp = homePassesCompSum > 0 ? homePassesCompSum : rawHPassComp;
-  const aPassComp = awayPassesCompSum > 0 ? awayPassesCompSum : rawAPassComp;
+  const passAccRow = getMetricRow(data.passing_metrics, 'pass_accuracy_pct');
+  const hPassAccNum = toFiniteNumber(passAccRow?.home_val);
+  const aPassAccNum = toFiniteNumber(passAccRow?.away_val);
+  const hPassAcc =
+    hPassAccNum != null
+      ? `${Math.round(hPassAccNum)}%`
+      : hPassTot != null && hPassTot > 0 && hPassComp != null
+      ? `${Math.round((hPassComp * 100) / hPassTot)}%`
+      : '—';
+  const aPassAcc =
+    aPassAccNum != null
+      ? `${Math.round(aPassAccNum)}%`
+      : aPassTot != null && aPassTot > 0 && aPassComp != null
+      ? `${Math.round((aPassComp * 100) / aPassTot)}%`
+      : '—';
 
-  const hPassAcc = hPassTot > 0 ? `${Math.round((hPassComp * 100) / hPassTot)}%` : 'N/D';
-  const aPassAcc = aPassTot > 0 ? `${Math.round((aPassComp * 100) / aPassTot)}%` : 'N/D';
-
-  // Pases clave con fallback a la suma individual si cabecera marca 0
+  // Pases clave
   const keyPassRow = getMetricRow(data.passing_metrics, 'key_passes');
-  const rawHKey = Number(keyPassRow?.home_val || 0);
-  const rawAKey = Number(keyPassRow?.away_val || 0);
-  const hKey = homeKeyPassesSum > 0 ? homeKeyPassesSum : (rawHKey > 0 ? rawHKey : 'N/D');
-  const aKey = awayKeyPassesSum > 0 ? awayKeyPassesSum : (rawAKey > 0 ? rawAKey : 'N/D');
+  const hKey = toFiniteNumber(keyPassRow?.home_val) ?? (homeKeyPassesSum != null && homeKeyPassesSum > 0 ? homeKeyPassesSum : null);
+  const aKey = toFiniteNumber(keyPassRow?.away_val) ?? (awayKeyPassesSum != null && awayKeyPassesSum > 0 ? awayKeyPassesSum : null);
 
   const f3Row = getMetricRow(data.passing_metrics, 'passes_final_third');
-  const hF3Display = f3Row?.home_val && f3Row.home_val !== '0/0' ? f3Row.home_val : 'N/D';
-  const aF3Display = f3Row?.away_val && f3Row.away_val !== '0/0' ? f3Row.away_val : 'N/D';
+  const hF3Display = sanitizeDisplay(f3Row?.home_val);
+  const aF3Display = sanitizeDisplay(f3Row?.away_val);
 
   const crossesRow = getMetricRow(data.passing_metrics, 'crosses_breakdown');
-  const hCrossDisplay = crossesRow?.home_val && crossesRow.home_val !== '0/0' ? crossesRow.home_val : 'N/D';
-  const aCrossDisplay = crossesRow?.away_val && crossesRow.away_val !== '0/0' ? crossesRow.away_val : 'N/D';
+  const hCrossDisplay = sanitizeDisplay(crossesRow?.home_val);
+  const aCrossDisplay = sanitizeDisplay(crossesRow?.away_val);
 
   const longRow = getMetricRow(data.passing_metrics, 'long_balls_breakdown');
-  const hLongDisplay = longRow?.home_val && longRow.home_val !== '0/0' ? longRow.home_val : 'N/D';
-  const aLongDisplay = longRow?.away_val && longRow.away_val !== '0/0' ? longRow.away_val : 'N/D';
+  const hLongDisplay = sanitizeDisplay(longRow?.home_val);
+  const aLongDisplay = sanitizeDisplay(longRow?.away_val);
 
   const passingLines = [
     isEs ? '-- CONSTRUCCIÓN Y DISTRIBUCIÓN -------------------' : '-- BUILDUP & DISTRIBUTION ------------------------',
     rFmt(hPoss, isEs ? 'Posesión' : 'Possession', aPoss),
-    rFmt(hPassTot > 0 ? hPassTot : 'N/D', isEs ? 'Pases Totales' : 'Total Passes', aPassTot > 0 ? aPassTot : 'N/D'),
-    rFmt(hPassComp > 0 ? hPassComp : 'N/D', isEs ? 'Pases Completados' : 'Completed Passes', aPassComp > 0 ? aPassComp : 'N/D'),
+    rFmt(hPassTot ?? '—', isEs ? 'Pases Totales' : 'Total Passes', aPassTot ?? '—'),
+    rFmt(hPassComp ?? '—', isEs ? 'Pases Completados' : 'Completed Passes', aPassComp ?? '—'),
     rFmt(hPassAcc, isEs ? 'Precisión de Pases' : 'Pass Accuracy', aPassAcc),
     rFmt(sanitizeDisplay(getMetricRow(data.passing_metrics, 'forward_passes')?.home_val), isEs ? 'Pases Hacia Adelante' : 'Forward Passes', sanitizeDisplay(getMetricRow(data.passing_metrics, 'forward_passes')?.away_val)),
     rFmt(hF3Display, isEs ? 'Pases Último Tercio (Acc)' : 'Final Third Passes (Acc)', aF3Display),
     rFmt(sanitizeDisplay(getMetricRow(data.passing_metrics, 'passes_into_box')?.home_val), isEs ? 'Pases al Área' : 'Passes into Box', sanitizeDisplay(getMetricRow(data.passing_metrics, 'passes_into_box')?.away_val)),
     rFmt(sanitizeDisplay(getMetricRow(data.passing_metrics, 'progressive_passes')?.home_val), isEs ? 'Pases Progresivos' : 'Progressive Passes', sanitizeDisplay(getMetricRow(data.passing_metrics, 'progressive_passes')?.away_val)),
     rFmt(sanitizeDisplay(getMetricRow(data.passing_metrics, 'progressive_carries')?.home_val), isEs ? 'Conducciones Progresivas' : 'Progressive Carries', sanitizeDisplay(getMetricRow(data.passing_metrics, 'progressive_carries')?.away_val)),
-    rFmt(hKey, isEs ? 'Pases Clave' : 'Key Passes', aKey),
+    rFmt(hKey ?? '—', isEs ? 'Pases Clave' : 'Key Passes', aKey ?? '—'),
     rFmt(sanitizeDisplay(getMetricRow(data.passing_metrics, 'touches_in_box')?.home_val), isEs ? 'Toques en el Área' : 'Touches in Box', sanitizeDisplay(getMetricRow(data.passing_metrics, 'touches_in_box')?.away_val)),
     rFmt(hCrossDisplay, isEs ? 'Centros (Comp/Tot)' : 'Crosses (Comp/Tot)', aCrossDisplay),
     rFmt(hLongDisplay, isEs ? 'Balones Largos (Comp/Tot)' : 'Long Balls (Comp/Tot)', aLongDisplay),
     rFmt(sanitizeDisplay(getMetricRow(data.passing_metrics, 'successful_dribbles')?.home_val), isEs ? 'Regates Exitosos' : 'Successful Dribbles', sanitizeDisplay(getMetricRow(data.passing_metrics, 'successful_dribbles')?.away_val)),
   ];
 
-  // Field Tilt: si existen pases en último tercio en canales de ataque, calcular el porcentaje real.
-  // Si no hay coordenadas espaciales o los pases en último tercio son 0/0, mostrar N/D en lugar del 50%-50% artificial.
-  const hacTot = data.home_attack_channels?.total_passes ?? 0;
-  const aacTot = data.away_attack_channels?.total_passes ?? 0;
-  const hasSpatialChannels = hacTot + aacTot > 0;
+  // Field Tilt: preservar null -> '—'
+  const hacTot = data.home_attack_channels?.total_passes;
+  const aacTot = data.away_attack_channels?.total_passes;
+  const hasSpatialChannels =
+    hacTot != null && aacTot != null && Number.isFinite(hacTot) && Number.isFinite(aacTot) && hacTot + aacTot > 0;
   const tiltRow = getMetricRow(data.defense_metrics, 'field_tilt');
-  let hTiltDisplay = 'N/D';
-  let aTiltDisplay = 'N/D';
-  if (hacTot + aacTot > 0) {
+  const hTiltNum = toFiniteNumber(tiltRow?.home_val);
+  const aTiltNum = toFiniteNumber(tiltRow?.away_val);
+  let hTiltDisplay = '—';
+  let aTiltDisplay = '—';
+  if (hTiltNum != null && aTiltNum != null) {
+    hTiltDisplay = `${hTiltNum}%`;
+    aTiltDisplay = `${aTiltNum}%`;
+  } else if (hasSpatialChannels && hacTot != null && aacTot != null) {
     const hPct = Math.round((hacTot * 100) / (hacTot + aacTot));
     hTiltDisplay = `${hPct}%`;
     aTiltDisplay = `${100 - hPct}%`;
-  } else if (
-    tiltRow?.home_val != null &&
-    tiltRow?.away_val != null &&
-    (Number(tiltRow.home_val) !== 50 || Number(tiltRow.away_val) !== 50)
-  ) {
-    hTiltDisplay = `${tiltRow.home_val}%`;
-    aTiltDisplay = `${tiltRow.away_val}%`;
   }
 
-  // Paradas del Portero: fallback a la ficha individual si cabecera marca 0
+  // Paradas del Portero: respetar Opción B simétrica del backend (nunca coercionar null a 0)
   const savesRow = getMetricRow(data.defense_metrics, 'saves');
-  const rawHSaves = Number(savesRow?.home_val || 0);
-  const rawASaves = Number(savesRow?.away_val || 0);
-  const hSaves = homeGkSaves > 0 ? homeGkSaves : rawHSaves;
-  const aSaves = awayGkSaves > 0 ? awayGkSaves : rawASaves;
+  const hSaves = toFiniteNumber(savesRow?.home_val);
+  const aSaves = toFiniteNumber(savesRow?.away_val);
 
-  // Intercepciones con fallback individual
+  // Intercepciones
   const intRow = getMetricRow(data.defense_metrics, 'interceptions');
-  const rawHInt = Number(intRow?.home_val || 0);
-  const rawAInt = Number(intRow?.away_val || 0);
-  const hInt = homeInterceptionsSum > 0 ? homeInterceptionsSum : (rawHInt > 0 ? rawHInt : 'N/D');
-  const aInt = awayInterceptionsSum > 0 ? awayInterceptionsSum : (rawAInt > 0 ? rawAInt : 'N/D');
+  const hInt = toFiniteNumber(intRow?.home_val) ?? (homeInterceptionsSum != null && homeInterceptionsSum > 0 ? homeInterceptionsSum : null);
+  const aInt = toFiniteNumber(intRow?.away_val) ?? (awayInterceptionsSum != null && awayInterceptionsSum > 0 ? awayInterceptionsSum : null);
 
-  // Entradas con fallback individual
+  // Entradas
   const tacklesRow = getMetricRow(data.defense_metrics, 'tackles_breakdown');
-  const hTackles = homeTacklesSum > 0 ? homeTacklesSum : (tacklesRow?.home_val && tacklesRow.home_val !== '0/0' ? tacklesRow.home_val : 'N/D');
-  const aTackles = awayTacklesSum > 0 ? awayTacklesSum : (tacklesRow?.away_val && tacklesRow.away_val !== '0/0' ? tacklesRow.away_val : 'N/D');
+  const hTackles =
+    tacklesRow?.home_val != null
+      ? sanitizeDisplay(tacklesRow.home_val)
+      : homeTacklesSum != null && homeTacklesSum > 0
+      ? String(homeTacklesSum)
+      : '—';
+  const aTackles =
+    tacklesRow?.away_val != null
+      ? sanitizeDisplay(tacklesRow.away_val)
+      : awayTacklesSum != null && awayTacklesSum > 0
+      ? String(awayTacklesSum)
+      : '—';
 
   const defenseLines = [
     isEs ? '-- PRESIÓN, DUELOS Y PORTERÍA --------------------' : '-- PRESSING, DUELS & GOALKEEPING -----------------',
     rFmt(hTiltDisplay, isEs ? 'Inclinación de Campo' : 'Field Tilt', aTiltDisplay),
     rFmt(sanitizeDisplay(getMetricRow(data.defense_metrics, 'duels_won')?.home_val), isEs ? 'Duelos Ganados' : 'Duels Won', sanitizeDisplay(getMetricRow(data.defense_metrics, 'duels_won')?.away_val)),
     rFmt(hTackles, isEs ? 'Entradas Ganadas (Tot)' : 'Tackles Won (Tot)', aTackles),
-    rFmt(hInt, isEs ? 'Intercepciones' : 'Interceptions', aInt),
+    rFmt(hInt ?? '—', isEs ? 'Intercepciones' : 'Interceptions', aInt ?? '—'),
     rFmt(sanitizeDisplay(getMetricRow(data.defense_metrics, 'clearances')?.home_val), isEs ? 'Despejes' : 'Clearances', sanitizeDisplay(getMetricRow(data.defense_metrics, 'clearances')?.away_val)),
     rFmt(sanitizeDisplay(getMetricRow(data.defense_metrics, 'defensive_actions')?.home_val), isEs ? 'Total Acciones Defensivas' : 'Total Defensive Actions', sanitizeDisplay(getMetricRow(data.defense_metrics, 'defensive_actions')?.away_val)),
     rFmt(sanitizeDisplay(getMetricRow(data.defense_metrics, 'defensive_actions_high')?.home_val), isEs ? 'Acciones Defensivas Altas' : 'High Defensive Actions', sanitizeDisplay(getMetricRow(data.defense_metrics, 'defensive_actions_high')?.away_val)),
     rFmt(sanitizeDisplay(getMetricRow(data.defense_metrics, 'high_recoveries')?.home_val), isEs ? 'Recuperaciones Altas' : 'High Recoveries', sanitizeDisplay(getMetricRow(data.defense_metrics, 'high_recoveries')?.away_val)),
-    rFmt(hSaves, isEs ? 'Paradas del Portero' : 'Goalkeeper Saves', aSaves),
+    rFmt(hSaves ?? '—', isEs ? 'Paradas del Portero' : 'Goalkeeper Saves', aSaves ?? '—'),
     rFmt(sanitizeDisplay(getMetricRow(data.defense_metrics, 'goals_prevented')?.home_val), isEs ? 'Goles Prevenidos' : 'Goals Prevented', sanitizeDisplay(getMetricRow(data.defense_metrics, 'goals_prevented')?.away_val)),
   ];
 
-  // Faltas Cometidas con fallback obligatorio a suma de player_match_stats
+  // Faltas Cometidas: preservar null -> '—' (sin coerción a 0 cuando fouls_source es null)
   const foulsRow = getMetricRow(data.discipline_metrics, 'fouls');
-  const hFouls = homePlayerFoulsSum > 0 ? homePlayerFoulsSum : Number(foulsRow?.home_val || 0);
-  const aFouls = awayPlayerFoulsSum > 0 ? awayPlayerFoulsSum : Number(foulsRow?.away_val || 0);
+  const hFouls = toFiniteNumber(foulsRow?.home_val);
+  const aFouls = toFiniteNumber(foulsRow?.away_val);
 
-  // Faltas Recibidas = Faltas Cometidas por el rival
+  // Faltas Recibidas = Faltas Cometidas por el rival (preservando null -> '—')
   const hWasFouled = aFouls;
   const aWasFouled = hFouls;
 
@@ -472,11 +498,11 @@ export function formatMatchReportText(
 
   const disciplineLines = [
     isEs ? '-- DISCIPLINA Y PELOTA PARADA --------------------' : '-- DISCIPLINE & SET PIECES -----------------------',
-    rFmt(hFouls, isEs ? 'Faltas Cometidas' : 'Fouls Committed', aFouls),
-    rFmt(hWasFouled, isEs ? 'Faltas Recibidas' : 'Fouls Suffered', aWasFouled),
-    rFmt(sanitizeDisplay(yCardsRow?.home_val, '0'), isEs ? 'Tarjetas Amarillas' : 'Yellow Cards', sanitizeDisplay(yCardsRow?.away_val, '0')),
-    rFmt(sanitizeDisplay(rCardsRow?.home_val, '0'), isEs ? 'Tarjetas Rojas' : 'Red Cards', sanitizeDisplay(rCardsRow?.away_val, '0')),
-    rFmt(sanitizeDisplay(cornersRow?.home_val, '0'), isEs ? 'Tiros de Esquina' : 'Corner Kicks', sanitizeDisplay(cornersRow?.away_val, '0')),
+    rFmt(hFouls ?? '—', isEs ? 'Faltas Cometidas' : 'Fouls Committed', aFouls ?? '—'),
+    rFmt(hWasFouled ?? '—', isEs ? 'Faltas Recibidas' : 'Fouls Suffered', aWasFouled ?? '—'),
+    rFmt(sanitizeDisplay(yCardsRow?.home_val), isEs ? 'Tarjetas Amarillas' : 'Yellow Cards', sanitizeDisplay(yCardsRow?.away_val)),
+    rFmt(sanitizeDisplay(rCardsRow?.home_val), isEs ? 'Tarjetas Rojas' : 'Red Cards', sanitizeDisplay(rCardsRow?.away_val)),
+    rFmt(sanitizeDisplay(cornersRow?.home_val), isEs ? 'Tiros de Esquina' : 'Corner Kicks', sanitizeDisplay(cornersRow?.away_val)),
     rFmt(sanitizeDisplay(getMetricRow(data.discipline_metrics, 'offsides')?.home_val), isEs ? 'Fueras de Juego' : 'Offsides', sanitizeDisplay(getMetricRow(data.discipline_metrics, 'offsides')?.away_val)),
     rFmt(sanitizeDisplay(getMetricRow(data.discipline_metrics, 'free_kicks')?.home_val), isEs ? 'Tiros Libres Concedidos' : 'Free Kicks Conceded', sanitizeDisplay(getMetricRow(data.discipline_metrics, 'free_kicks')?.away_val)),
     rFmt(sanitizeDisplay(getMetricRow(data.discipline_metrics, 'throw_ins')?.home_val), isEs ? 'Saques de Banda' : 'Throw-ins', sanitizeDisplay(getMetricRow(data.discipline_metrics, 'throw_ins')?.away_val)),
@@ -498,6 +524,7 @@ export function formatMatchReportText(
   // 3. CRONOLOGÍA PROGRESIVA DE GOLES E INCIDENCIAS (MARCADOR EN TIEMPO REAL)
   interface RawGoalEvent {
     type: 'goal';
+    periodRank: number;
     minute: number;
     extraMinute: number;
     minuteDisplay: string;
@@ -508,6 +535,7 @@ export function formatMatchReportText(
 
   interface RawCardEvent {
     type: 'card';
+    periodRank: number;
     minute: number;
     extraMinute: number;
     minuteDisplay: string;
@@ -528,6 +556,7 @@ export function formatMatchReportText(
       const minDisplay = g.minute_display || `${g.minute}'`;
       rawEvents.push({
         type: 'goal',
+        periodRank: getPeriodRank(g.period, g.minute),
         minute: g.minute,
         extraMinute: 0,
         minuteDisplay: minDisplay,
@@ -541,12 +570,14 @@ export function formatMatchReportText(
   // Recolectar tarjetas
   if (data.card_incidents && data.card_incidents.length > 0) {
     for (const c of data.card_incidents) {
+      const extraMin = c.extra_minute != null && Number.isFinite(c.extra_minute) ? c.extra_minute : 0;
       const minDisplay =
-        c.minute_display || (c.extra_minute ? `${c.minute}+${c.extra_minute}'` : `${c.minute}'`);
+        c.minute_display || (extraMin > 0 ? `${c.minute}+${extraMin}'` : `${c.minute}'`);
       rawEvents.push({
         type: 'card',
+        periodRank: c.minute <= 45 ? 1 : 2,
         minute: c.minute,
-        extraMinute: c.extra_minute || 0,
+        extraMinute: extraMin,
         minuteDisplay: minDisplay,
         team_id: c.team_id,
         player_name: c.player_name,
@@ -557,8 +588,9 @@ export function formatMatchReportText(
     }
   }
 
-  // Ordenar estrictamente por minuto y tiempo extra (goles antes que tarjetas si coinciden)
+  // Ordenar estrictamente por periodo, minuto y tiempo extra (goles antes que tarjetas si coinciden)
   rawEvents.sort((a, b) => {
+    if (a.periodRank !== b.periodRank) return a.periodRank - b.periodRank;
     if (a.minute !== b.minute) return a.minute - b.minute;
     if (a.extraMinute !== b.extraMinute) return a.extraMinute - b.extraMinute;
     return a.type === 'goal' ? -1 : 1;
@@ -617,16 +649,16 @@ export function formatMatchReportText(
   }
   incidentsLines.push(sep52);
 
-  // 4. DESGLOSE TEMPORAL (1T / 2T) SIN GUIONES Y CON GOLES POR TIEMPO
+  // 4. DESGLOSE TEMPORAL (1T / 2T) AGRUPADO POR PERIODO Y PRESERVANDO NULL -> '—'
   const halvesLines: string[] = [];
   if (data.half_period_stats && data.half_period_stats.length > 0) {
     halvesLines.push(isEs ? 'DESGLOSE POR PERIODOS (1T / 2T)' : 'HALF-BY-HALF BREAKDOWN (1H / 2H)', sep52);
 
-    // Calcular goles por tiempo a partir de la lista de goles
-    const goals1THome = (data.goals_chronology || []).filter((g) => g.team_id === homeTeam.team_id && g.minute <= 45).length;
-    const goals1TAway = (data.goals_chronology || []).filter((g) => g.team_id === awayTeam.team_id && g.minute <= 45).length;
-    const goals2THome = (data.goals_chronology || []).filter((g) => g.team_id === homeTeam.team_id && g.minute > 45).length;
-    const goals2TAway = (data.goals_chronology || []).filter((g) => g.team_id === awayTeam.team_id && g.minute > 45).length;
+    const goalsChronology = data.goals_chronology || [];
+    const goals1THome = goalsChronology.filter((g) => g.team_id === homeTeam.team_id && isFirstHalfGoal(g)).length;
+    const goals1TAway = goalsChronology.filter((g) => g.team_id === awayTeam.team_id && isFirstHalfGoal(g)).length;
+    const goals2THome = goalsChronology.filter((g) => g.team_id === homeTeam.team_id && !isFirstHalfGoal(g)).length;
+    const goals2TAway = goalsChronology.filter((g) => g.team_id === awayTeam.team_id && !isFirstHalfGoal(g)).length;
 
     for (const h of data.half_period_stats) {
       const is1T = h.period === '1ST' || h.period === '1T';
@@ -634,22 +666,36 @@ export function formatMatchReportText(
         ? (isEs ? 'PRIMER TIEMPO' : 'FIRST HALF')
         : (isEs ? 'SEGUNDO TIEMPO' : 'SECOND HALF');
 
-      const hGoals = is1T ? goals1THome : goals2THome;
-      const aGoals = is1T ? goals1TAway : goals2TAway;
+      const hGoals =
+        h.home_goals != null && Number.isFinite(h.home_goals)
+          ? h.home_goals
+          : goalsChronology.length > 0
+          ? is1T
+            ? goals1THome
+            : goals2THome
+          : '—';
+      const aGoals =
+        h.away_goals != null && Number.isFinite(h.away_goals)
+          ? h.away_goals
+          : goalsChronology.length > 0
+          ? is1T
+            ? goals1TAway
+            : goals2TAway
+          : '—';
 
-      // xG Flashscore en 1T/2T: si no está disponible, reflejar N/D en lugar de -
-      const hHalfXg = h.home_xg != null && h.home_xg > 0 ? h.home_xg.toFixed(2) : 'N/D';
-      const aHalfXg = h.away_xg != null && h.away_xg > 0 ? h.away_xg.toFixed(2) : 'N/D';
+      const hHalfXg = h.home_xg != null && Number.isFinite(h.home_xg) ? h.home_xg.toFixed(2) : '—';
+      const aHalfXg = h.away_xg != null && Number.isFinite(h.away_xg) ? h.away_xg.toFixed(2) : '—';
 
-      // Tiros totales y a puerta: si no están medidos en el feed de tiempo, reflejar N/D
-      const hHalfShots = h.home_shots != null ? h.home_shots : 'N/D';
-      const aHalfShots = h.away_shots != null ? h.away_shots : 'N/D';
-      const hHalfSot = h.home_shots_on_target != null ? h.home_shots_on_target : 'N/D';
-      const aHalfSot = h.away_shots_on_target != null ? h.away_shots_on_target : 'N/D';
+      const hHalfShots = h.home_shots != null && Number.isFinite(h.home_shots) ? h.home_shots : '—';
+      const aHalfShots = h.away_shots != null && Number.isFinite(h.away_shots) ? h.away_shots : '—';
+      const hHalfSot = h.home_shots_on_target != null && Number.isFinite(h.home_shots_on_target) ? h.home_shots_on_target : '—';
+      const aHalfSot = h.away_shots_on_target != null && Number.isFinite(h.away_shots_on_target) ? h.away_shots_on_target : '—';
 
-      // Faltas de cada tiempo: si no están disponibles, reflejar N/D
-      const hHalfFouls = h.home_fouls != null ? h.home_fouls : 'N/D';
-      const aHalfFouls = h.away_fouls != null ? h.away_fouls : 'N/D';
+      const hHalfFouls = h.home_fouls != null && Number.isFinite(h.home_fouls) ? h.home_fouls : '—';
+      const aHalfFouls = h.away_fouls != null && Number.isFinite(h.away_fouls) ? h.away_fouls : '—';
+
+      const hHalfPoss = h.home_possession != null && Number.isFinite(h.home_possession) ? `${Math.round(h.home_possession)}%` : '—';
+      const aHalfPoss = h.away_possession != null && Number.isFinite(h.away_possession) ? `${Math.round(h.away_possession)}%` : '—';
 
       halvesLines.push(
         `   ${(isEs ? 'LOCAL' : 'HOME').padEnd(8, ' ')}    ${pLabel.padEnd(28, ' ')}    ${(isEs ? 'VISITANTE' : 'AWAY').padStart(8, ' ')}`,
@@ -658,10 +704,10 @@ export function formatMatchReportText(
         rFmt(hGoals, isEs ? 'Goles' : 'Goals', aGoals),
         rFmt(hHalfShots, isEs ? 'Tiros Totales' : 'Total Shots', aHalfShots),
         rFmt(hHalfSot, isEs ? 'Tiros a Puerta' : 'Shots on Target', aHalfSot),
-        rFmt(h.home_corners, isEs ? 'Tiros de Esquina' : 'Corner Kicks', h.away_corners),
+        rFmt(h.home_corners ?? '—', isEs ? 'Tiros de Esquina' : 'Corner Kicks', h.away_corners ?? '—'),
         rFmt(hHalfFouls, isEs ? 'Faltas' : 'Fouls', aHalfFouls),
-        rFmt(h.home_yellow_cards, isEs ? 'Tarjetas Amarillas' : 'Yellow Cards', h.away_yellow_cards),
-        rFmt(h.home_possession != null ? `${Math.round(h.home_possession)}%` : 'N/D', isEs ? 'Posesión' : 'Possession', h.away_possession != null ? `${Math.round(h.away_possession)}%` : 'N/D'),
+        rFmt(h.home_yellow_cards ?? '—', isEs ? 'Tarjetas Amarillas' : 'Yellow Cards', h.away_yellow_cards ?? '—'),
+        rFmt(hHalfPoss, isEs ? 'Posesión' : 'Possession', aHalfPoss),
         sep52Dash
       );
     }
@@ -678,19 +724,19 @@ export function formatMatchReportText(
       `   ${(isEs ? 'LOCAL' : 'HOME').padEnd(8, ' ')}    ${(isEs ? 'ZONA / PASILLO' : 'LANE / ZONE').padEnd(28, ' ')}    ${(isEs ? 'VISITANTE' : 'AWAY').padStart(8, ' ')}`,
       sep52Dash,
       rFmt(
-        hac.left_pct != null ? `${hac.left_passes_completed} (${Math.round(hac.left_pct)}%)` : 'N/D',
+        hac.left_pct != null && Number.isFinite(hac.left_pct) ? `${hac.left_passes_completed} (${Math.round(hac.left_pct)}%)` : '—',
         isEs ? 'Banda Izquierda' : 'Left Wing',
-        aac.left_pct != null ? `${aac.left_passes_completed} (${Math.round(aac.left_pct)}%)` : 'N/D'
+        aac.left_pct != null && Number.isFinite(aac.left_pct) ? `${aac.left_passes_completed} (${Math.round(aac.left_pct)}%)` : '—'
       ),
       rFmt(
-        hac.center_pct != null ? `${hac.center_passes_completed} (${Math.round(hac.center_pct)}%)` : 'N/D',
+        hac.center_pct != null && Number.isFinite(hac.center_pct) ? `${hac.center_passes_completed} (${Math.round(hac.center_pct)}%)` : '—',
         isEs ? 'Pasillo Central' : 'Central Lane',
-        aac.center_pct != null ? `${aac.center_passes_completed} (${Math.round(aac.center_pct)}%)` : 'N/D'
+        aac.center_pct != null && Number.isFinite(aac.center_pct) ? `${aac.center_passes_completed} (${Math.round(aac.center_pct)}%)` : '—'
       ),
       rFmt(
-        hac.right_pct != null ? `${hac.right_passes_completed} (${Math.round(hac.right_pct)}%)` : 'N/D',
+        hac.right_pct != null && Number.isFinite(hac.right_pct) ? `${hac.right_passes_completed} (${Math.round(hac.right_pct)}%)` : '—',
         isEs ? 'Banda Derecha' : 'Right Wing',
-        aac.right_pct != null ? `${aac.right_passes_completed} (${Math.round(aac.right_pct)}%)` : 'N/D'
+        aac.right_pct != null && Number.isFinite(aac.right_pct) ? `${aac.right_passes_completed} (${Math.round(aac.right_pct)}%)` : '—'
       ),
       sep52Dash
     );

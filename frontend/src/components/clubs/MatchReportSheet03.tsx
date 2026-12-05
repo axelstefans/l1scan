@@ -26,42 +26,71 @@ export interface MatchReportSheet03Props {
   matchId: number | null;
 }
 
-function formatDisplayValue(val: number | string, unit?: string | null): string {
+function formatDisplayValue(
+  val: number | string | null | undefined,
+  unit?: string | null
+): string {
+  if (val === null || val === undefined) return '—';
   if (typeof val === 'number') {
+    if (!Number.isFinite(val)) return '—';
     if (unit === '%') return `${val}%`;
     if (unit === 'm') return `${val} m`;
     return String(val);
   }
-  return String(val);
+  const trimmed = val.trim();
+  if (trimmed === '' || trimmed === '-' || trimmed.toLowerCase() === 'null') return '—';
+  return trimmed;
 }
 
+const SLASH_BREAKDOWN_RE = /^\s*(-?\d+(?:\.\d+)?)\s*\/\s*(-?\d+(?:\.\d+)?)\s*$/;
+
 function extractProportionRatio(
-  homeVal: number | string,
-  awayVal: number | string
+  homeVal: number | string | null | undefined,
+  awayVal: number | string | null | undefined,
+  metricKey?: string
 ): { hRatio: number; aRatio: number } | null {
-  const parseNumber = (v: number | string): number => {
-    if (typeof v === 'number') return v;
-    const match = String(v).match(/[-+]?[0-9]*\.?[0-9]+/);
-    return match ? parseFloat(match[0]) : 0;
+  if (homeVal === null || homeVal === undefined || awayVal === null || awayVal === undefined) {
+    return null;
+  }
+
+  const hSlash = typeof homeVal === 'string' ? homeVal.trim().match(SLASH_BREAKDOWN_RE) : null;
+  const aSlash = typeof awayVal === 'string' ? awayVal.trim().match(SLASH_BREAKDOWN_RE) : null;
+
+  // Require symmetric format when comparing composite X/Y strings
+  if (Boolean(hSlash) !== Boolean(aSlash)) return null;
+
+  const parseValue = (
+    v: number | string,
+    slashMatch: RegExpMatchArray | null
+  ): number | null => {
+    if (slashMatch) {
+      const num = parseFloat(slashMatch[1]);
+      const den = parseFloat(slashMatch[2]);
+      if (!Number.isFinite(num) || !Number.isFinite(den) || num < 0 || den < 0) return null;
+      if (metricKey === 'big_chances_breakdown') {
+        const total = num + den;
+        return total > 0 ? num / total : null;
+      }
+      return den > 0 ? num / den : null;
+    }
+    if (typeof v === 'number') {
+      return Number.isFinite(v) ? v : null;
+    }
+    const match = v.trim().match(/^([-+]?\d+(?:\.\d+)?)/);
+    if (!match) return null;
+    const parsed = parseFloat(match[1]);
+    return Number.isFinite(parsed) ? parsed : null;
   };
 
-  const h = parseNumber(homeVal);
-  const a = parseNumber(awayVal);
-  if (isNaN(h) || isNaN(a)) return null;
+  const h = parseValue(homeVal, hSlash);
+  const a = parseValue(awayVal, aSlash);
+  if (h === null || a === null || !Number.isFinite(h) || !Number.isFinite(a)) return null;
+  if (h < 0 || a < 0) return null;
 
-  const minVal = Math.min(h, a);
-  let adjH = h;
-  let adjA = a;
-  if (minVal < 0) {
-    adjH -= minVal;
-    adjA -= minVal;
-  }
+  const sum = h + a;
+  if (sum <= 0) return null;
 
-  const sum = adjH + adjA;
-  if (sum <= 0) {
-    return { hRatio: 50, aRatio: 50 };
-  }
-  const hRatio = Math.round((adjH / sum) * 100);
+  const hRatio = Math.round((h / sum) * 100);
   return { hRatio, aRatio: 100 - hRatio };
 }
 
@@ -73,8 +102,8 @@ interface DataHubRowProps {
 
 const DataHubRow: React.FC<DataHubRowProps> = ({ row, homeColor, awayColor }) => {
   const ratio = useMemo(
-    () => extractProportionRatio(row.home_val, row.away_val),
-    [row.home_val, row.away_val]
+    () => extractProportionRatio(row.home_val, row.away_val, row.key),
+    [row.home_val, row.away_val, row.key]
   );
 
   return (
@@ -100,19 +129,21 @@ const DataHubRow: React.FC<DataHubRowProps> = ({ row, homeColor, awayColor }) =>
           )}
         </div>
 
-        {/* Micro-barra horizontal comparativa (2px) */}
-        {ratio && (
-          <div className="w-24 sm:w-28 h-[2px] bg-slate-100 flex overflow-hidden rounded-full mt-1">
-            <div
-              style={{ width: `${ratio.hRatio}%`, backgroundColor: homeColor }}
-              className="h-full transition-all"
-            />
-            <div
-              style={{ width: `${ratio.aRatio}%`, backgroundColor: awayColor }}
-              className="h-full transition-all"
-            />
-          </div>
-        )}
+        {/* Micro-barra horizontal comparativa (2px); pista neutra vacía si ratio es null */}
+        <div className="w-24 sm:w-28 h-[2px] bg-slate-100 flex overflow-hidden rounded-full mt-1">
+          {ratio && (
+            <>
+              <div
+                style={{ width: `${ratio.hRatio}%`, backgroundColor: homeColor }}
+                className="h-full transition-all"
+              />
+              <div
+                style={{ width: `${ratio.aRatio}%`, backgroundColor: awayColor }}
+                className="h-full transition-all"
+              />
+            </>
+          )}
+        </div>
       </div>
 
       {/* Valor Visitante (derecha) */}

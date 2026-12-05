@@ -39,7 +39,8 @@ export const ShotOutcomesModule06: React.FC<ShotOutcomesModule06Props> = ({
 
   const offTargetRow = m06Rows.find((r) => r.key === 'off_target');
   const hasWoodwork =
-    (offTargetRow?.woodworkHome ?? 0) > 0 || (offTargetRow?.woodworkAway ?? 0) > 0;
+    (offTargetRow != null && offTargetRow.woodworkHome > 0) ||
+    (offTargetRow != null && offTargetRow.woodworkAway > 0);
 
   const maxScale = m06XTicks.length > 0 ? m06XTicks[m06XTicks.length - 1] : Math.max(1, m06MaxCount);
   const safeMax = Math.max(1, maxScale);
@@ -99,20 +100,20 @@ export const ShotOutcomesModule06: React.FC<ShotOutcomesModule06Props> = ({
 
               {m06Rows.map((row, idx) => {
                 const rowY = ROW_START_Y + idx * ROW_STEP_Y;
-                const hNull = row.homeVal === null || row.homeVal === undefined;
-                const aNull = row.awayVal === null || row.awayVal === undefined;
-                const hx = !hNull ? getX(row.homeVal) : getX(0);
-                const ax = !aNull ? getX(row.awayVal) : getX(0);
-                const { renderHx, renderAx, labelHx, labelAx } = resolveM06DumbbellCoords(
-                  row.homeVal ?? 0,
-                  row.awayVal ?? 0,
-                  hx,
-                  ax
-                );
+                const hValid = row.homeVal !== null && row.homeVal !== undefined && Number.isFinite(row.homeVal);
+                const aValid = row.awayVal !== null && row.awayVal !== undefined && Number.isFinite(row.awayVal);
+                const hx = hValid ? getX(row.homeVal) : getX(0);
+                const ax = aValid ? getX(row.awayVal) : getX(0);
+                const { renderHx, renderAx, homeOffsetY, awayOffsetY, labelHx, labelAx } =
+                  hValid && aValid
+                    ? resolveM06DumbbellCoords(hx, ax)
+                    : { renderHx: hx, renderAx: ax, homeOffsetY: 0, awayOffsetY: 0, labelHx: hx, labelAx: ax };
+                const homeY = rowY + homeOffsetY;
+                const awayY = rowY + awayOffsetY;
 
                 return (
                   <g key={`m06-row-${row.key}`}>
-                    {!hNull && !aNull && (
+                    {hValid && aValid && Math.abs(renderAx - renderHx) >= 1 && (
                       <line
                         key={`m06-dumbbell-${row.key}`}
                         x1={Math.min(renderHx, renderAx)}
@@ -124,10 +125,10 @@ export const ShotOutcomesModule06: React.FC<ShotOutcomesModule06Props> = ({
                         strokeLinecap="round"
                       />
                     )}
-                    {!aNull && (
+                    {aValid && (
                       <rect
                         x={renderAx - 4}
-                        y={rowY - 4}
+                        y={awayY - 4}
                         width="8"
                         height="8"
                         fill={areColorsSimilar ? '#ffffff' : awayColor}
@@ -135,10 +136,10 @@ export const ShotOutcomesModule06: React.FC<ShotOutcomesModule06Props> = ({
                         strokeWidth="1.5"
                       />
                     )}
-                    {!hNull && (
+                    {hValid && (
                       <circle
                         cx={renderHx}
-                        cy={rowY}
+                        cy={homeY}
                         r="4.5"
                         fill={homeColor}
                         stroke="#ffffff"
@@ -159,25 +160,25 @@ export const ShotOutcomesModule06: React.FC<ShotOutcomesModule06Props> = ({
                     </text>
                     <text
                       x={labelHx}
-                      y={rowY - 7}
+                      y={homeY - 7}
                       textAnchor="middle"
                       fontSize="10"
                       fontFamily={SVG_FONT_SANS}
                       fontWeight="700"
                       fill={homeColor}
                     >
-                      {hNull ? '—' : row.homeVal}
+                      {hValid ? row.homeVal : '—'}
                     </text>
                     <text
                       x={labelAx}
-                      y={rowY + 13}
+                      y={awayY + 13}
                       textAnchor="middle"
                       fontSize="10"
                       fontFamily={SVG_FONT_SANS}
                       fontWeight="700"
                       fill={awayColor}
                     >
-                      {aNull ? '—' : row.awayVal}
+                      {aValid ? row.awayVal : '—'}
                     </text>
                   </g>
                 );

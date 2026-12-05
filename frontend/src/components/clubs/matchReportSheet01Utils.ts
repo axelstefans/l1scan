@@ -58,12 +58,12 @@ export function buildStarPoints(cx: number, cy: number, outerR: number, innerR: 
 }
 
 export function formatNullableDecimal(val: number | null | undefined, decimals: number = 2): string {
-  if (val === null || val === undefined || Number.isNaN(val)) return '—';
+  if (val === null || val === undefined || !Number.isFinite(val)) return '—';
   return val.toFixed(decimals);
 }
 
 export function formatNullableInt(val: number | null | undefined): string {
-  if (val === null || val === undefined || Number.isNaN(val)) return '—';
+  if (val === null || val === undefined || !Number.isFinite(val)) return '—';
   return String(Math.round(val));
 }
 
@@ -241,25 +241,36 @@ export function computeGoalLabelLayout(
   minToX: (m: number) => number,
   xgToY: (xg: number) => number,
   plotBounds: { left: number; right: number; top: number; bottom: number },
-  _tags?: { ownGoalTag: string; penTag: string }
+  tags?: { ownGoalTag: string; penTag: string }
 ): PlacedGoalLabel[] {
   const minLx = plotBounds.left + 14;
   const maxLx = plotBounds.right - 14;
   const minLy = plotBounds.top + 8;
   const maxLy = plotBounds.bottom - 4;
 
+  const periodRank = (period: string | null | undefined): number => {
+    const p = (period || '').toUpperCase();
+    if (p === '1T' || p === '1ST') return 1;
+    if (p === '2T' || p === '2ND') return 2;
+    return 3;
+  };
+
   const indexed = goals.map((goal, idx) => ({ goal, idx }));
   indexed.sort((a, b) => {
+    const prA = periodRank(a.goal.period);
+    const prB = periodRank(b.goal.period);
+    if (prA !== prB) return prA - prB;
     if (a.goal.minute !== b.goal.minute) return a.goal.minute - b.goal.minute;
-    const addA = a.goal.added_time ?? 0;
-    const addB = b.goal.added_time ?? 0;
+    const addA = a.goal.added_time != null ? a.goal.added_time : 0;
+    const addB = b.goal.added_time != null ? b.goal.added_time : 0;
     if (addA !== addB) return addA - addB;
     return a.idx - b.idx;
   });
 
   const sameMinCounts = new Map<string, number>();
-  let prevLx = -1e9;
-  let prevLy = -1e9;
+  const placedBoxes: Array<{ lx: number; ly: number; halfW: number }> = [];
+  const MIN_GAP_X = 4;
+  const MIN_GAP_Y = 12;
 
   return indexed.map(({ goal }) => {
     const key = `${goal.period || '2T'}-${goal.minute}-${goal.added_time ?? 'null'}`;
@@ -268,8 +279,9 @@ export function computeGoalLabelLayout(
 
     let effectiveMin = goal.minute;
     if (goal.added_time !== null && goal.added_time > 0) {
-      if (goal.minute === 45 && goal.period === '1T') {
-        effectiveMin = 45 + Math.min(goal.added_time, 5) * 0.35;
+      const pUpper = (goal.period || '').toUpperCase();
+      if (goal.minute === 45 && (pUpper === '1T' || pUpper === '1ST')) {
+        effectiveMin = Number((45 + Math.min(goal.added_time, 5) * 0.15).toFixed(2));
       } else {
         effectiveMin = goal.minute + goal.added_time;
       }
@@ -282,30 +294,47 @@ export function computeGoalLabelLayout(
         ? `${goal.minute}+${goal.added_time}'`
         : `${goal.minute}'`;
 
-    const labelText = minuteText;
-
-    const gx = minToX(effectiveMin);
-    const gy = xgToY(goal.cum_team_xg);
-    let lx = Math.max(minLx, Math.min(maxLx, gx));
-
-    // Anchor directly above the step, or below if too close to top
-    let ly = gy - 7;
-    if (ly < minLy) {
-      ly = gy + 14;
+    let labelText = minuteText;
+    if (goal.incident_type === 'ownGoal' && tags?.ownGoalTag) {
+      labelText = `${minuteText} (${tags.ownGoalTag})`;
+    } else if (goal.incident_type === 'penalty' && tags?.penTag) {
+      labelText = `${minuteText} (${tags.penTag})`;
     }
 
-    // If horizontally overlapping with previous goal label (< 22px), alternate position
-    if (Math.abs(lx - prevLx) < 22 && Math.abs(ly - prevLy) < 14) {
-      if (ly <= gy) {
-        ly = gy + 14;
-      } else {
-        lx = Math.max(minLx, Math.min(maxLx, gx + 12));
+    const halfW = Math.max(12, labelText.length * 3.2);
+    const gx = minToX(effectiveMin);
+    const gy = xgToY(goal.cum_team_xg);
+    const lx = Math.max(minLx + halfW - 12, Math.min(maxLx - halfW + 12, gx));
+
+    const candidates: Array<{ ly: number; stepLevel: number; direction: 'up' | 'down' }> = [
+      { ly: gy - 8, stepLevel: 0, direction: 'up' },
+      { ly: gy + 14, stepLevel: 0, direction: 'down' },
+      { ly: gy - 21, stepLevel: 1, direction: 'up' },
+      { ly: gy + 26, stepLevel: 1, direction: 'down' },
+      { ly: gy - 34, stepLevel: 2, direction: 'up' },
+      { ly: gy + 38, stepLevel: 2, direction: 'down' },
+    ];
+
+    const collides = (candLx: number, candLy: number): boolean =>
+      placedBoxes.some(
+        (box) =>
+          Math.abs(candLx - box.lx) < halfW + box.halfW + MIN_GAP_X &&
+          Math.abs(candLy - box.ly) < MIN_GAP_Y
+      );
+
+    let chosen = candidates[0];
+    for (const cand of candidates) {
+      if (cand.ly >= minLy && cand.ly <= maxLy && !collides(lx, cand.ly)) {
+        chosen = cand;
+        break;
       }
     }
 
-    ly = Math.max(minLy, Math.min(maxLy, ly));
-    prevLx = lx;
-    prevLy = ly;
+    const finalLy = Math.max(minLy, Math.min(maxLy, chosen.ly));
+    const finalDirection: 'up' | 'down' = finalLy < gy ? 'up' : 'down';
+    const hasLeaderLine = chosen.stepLevel > 0 || Math.abs(finalLy - gy) > 16;
+
+    placedBoxes.push({ lx, ly: finalLy, halfW });
 
     return {
       goal,
@@ -315,10 +344,10 @@ export function computeGoalLabelLayout(
       gx,
       gy,
       lx,
-      ly,
-      stepLevel: 0,
-      direction: ly < gy ? 'up' : 'down',
-      hasLeaderLine: false,
+      ly: finalLy,
+      stepLevel: chosen.stepLevel,
+      direction: finalDirection,
+      hasLeaderLine,
     };
   });
 }
@@ -365,8 +394,9 @@ export function buildM02Rows(
       label: ms.module02.fieldTiltLabel,
       homeVal: module02?.home?.field_tilt_pct ?? null,
       awayVal: module02?.away?.field_tilt_pct ?? null,
-      format: (v: number | null) => (v === null || v === undefined ? '—' : `${v.toFixed(1)}%`),
-      fixedMax: null as number | null,
+      format: (v: number | null) =>
+        v === null || v === undefined || !Number.isFinite(v) ? '—' : `${v.toFixed(1)}%`,
+      fixedMax: 100 as number | null,
     },
     {
       key: 'deep_completions',

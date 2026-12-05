@@ -41,6 +41,21 @@ export const PassingShapeModule: React.FC<PassingShapeModuleProps> = ({
 
   const sectors: PassingShapeSector[] = moduleData?.sectors ?? [];
   const summary = moduleData?.summary;
+  const hasPassingData = Boolean(
+    moduleData &&
+      moduleData.has_passing_data !== false &&
+      summary != null &&
+      Number.isFinite(summary.total_passes) &&
+      summary.total_passes > 0
+  );
+  const forwardPctText =
+    hasPassingData && summary?.forward_pct != null && Number.isFinite(summary.forward_pct)
+      ? `${summary.forward_pct.toFixed(1)}%`
+      : '—';
+  const completedPctText =
+    hasPassingData && summary?.completed_pct != null && Number.isFinite(summary.completed_pct)
+      ? `${summary.completed_pct.toFixed(1)}%`
+      : '—';
 
   return (
     <div className="flex flex-col justify-between">
@@ -62,7 +77,7 @@ export const PassingShapeModule: React.FC<PassingShapeModuleProps> = ({
       </div>
 
       {/* SVG Polar Rose Chart */}
-      {!moduleData || sectors.length === 0 ? (
+      {!hasPassingData || sectors.length === 0 ? (
         <div className="h-[260px] flex items-center justify-center font-mono text-xs text-slate-400">
           — {isEs ? 'Sin datos de distribución de pases' : 'No passing shape data'} —
         </div>
@@ -149,7 +164,7 @@ export const PassingShapeModule: React.FC<PassingShapeModuleProps> = ({
                     stroke="none"
                   >
                     <title>
-                      {`${angle_deg.toFixed(1)}°: ${pass_count} ${isEs ? 'pases' : 'passes'}, ${completion_pct.toFixed(1)}% ${isEs ? 'precisión' : 'acc'}, ${median_distance_m.toFixed(1)}m`}
+                      {`${Number.isFinite(angle_deg) ? angle_deg.toFixed(1) : '—'}°: ${pass_count} ${isEs ? 'pases' : 'passes'}, ${Number.isFinite(completion_pct) ? completion_pct.toFixed(1) : '—'}% ${isEs ? 'precisión' : 'acc'}, ${Number.isFinite(median_distance_m) ? median_distance_m.toFixed(1) : '—'}m`}
                     </title>
                   </path>
                 );
@@ -243,7 +258,7 @@ export const PassingShapeModule: React.FC<PassingShapeModuleProps> = ({
       {/* Quantitative Summary Below Polar Rose */}
       {summary && (
         <p className="text-center font-mono text-[11px] text-slate-500 mt-1 tabular-nums">
-          {summary.total_passes} {isEs ? 'pases' : 'passes'} · {summary.forward_pct.toFixed(1)}% {isEs ? 'adelante' : 'forward'} · {summary.completed_pct.toFixed(1)}% {isEs ? 'completados' : 'completed'}
+          {hasPassingData ? summary.total_passes : '—'} {isEs ? 'pases' : 'passes'} · {forwardPctText} {isEs ? 'adelante' : 'forward'} · {completedPctText} {isEs ? 'completados' : 'completed'}
         </p>
       )}
     </div>
@@ -409,25 +424,44 @@ export const BoxEntriesPitchModule: React.FC<BoxEntriesPitchModuleProps> = ({
             {/* Capa 3 (Frente): Vectores de Entrada al Área (entries) */}
             <g id={`box-entries-${moduleNumber}`}>
               {entries.map((entry) => {
+                if (
+                  !Number.isFinite(entry.x_start) ||
+                  !Number.isFinite(entry.y_start) ||
+                  !Number.isFinite(entry.x_end) ||
+                  !Number.isFinite(entry.y_end)
+                ) {
+                  return null;
+                }
+                const shouldFlipY = moduleData?.coordinate_convention !== 'svg_y0_left';
+                const yStartNorm = shouldFlipY ? 100 - entry.y_start : entry.y_start;
+                const yEndNorm = shouldFlipY ? 100 - entry.y_end : entry.y_end;
                 const x1 = FP_LEFT + (entry.x_start / 100) * FP_W;
-                const y1 = FP_TOP + (entry.y_start / 100) * FP_H;
+                const y1 = FP_TOP + (yStartNorm / 100) * FP_H;
                 const x2 = FP_LEFT + (entry.x_end / 100) * FP_W;
-                const y2 = FP_TOP + (entry.y_end / 100) * FP_H;
+                const y2 = FP_TOP + (yEndNorm / 100) * FP_H;
+                const isCross = entry.entry_type === 'cross';
+                const isCarry = entry.entry_type === 'carry';
 
                 return (
-                  <line
-                    key={`box-entry-${entry.id}`}
-                    x1={x1.toFixed(1)}
-                    y1={y1.toFixed(1)}
-                    x2={x2.toFixed(1)}
-                    y2={y2.toFixed(1)}
-                    stroke={teamColor}
-                    strokeWidth="1.5"
-                    strokeOpacity="0.85"
-                    markerEnd={`url(#${arrowMarkerId})`}
-                  >
-                    <title>{`${entry.entry_type.toUpperCase()} (#${entry.id})`}</title>
-                  </line>
+                  <g key={`box-entry-${entry.id}`}>
+                    {isCarry && (
+                      <circle cx={x1.toFixed(1)} cy={y1.toFixed(1)} r="1.7" fill={teamColor} fillOpacity="0.85" />
+                    )}
+                    <line
+                      x1={x1.toFixed(1)}
+                      y1={y1.toFixed(1)}
+                      x2={x2.toFixed(1)}
+                      y2={y2.toFixed(1)}
+                      stroke={teamColor}
+                      strokeWidth={isCarry ? '1.7' : isCross ? '1.4' : '1.5'}
+                      strokeOpacity="0.85"
+                      strokeDasharray={isCross ? '4 2.5' : isCarry ? '1.6 2.2' : undefined}
+                      strokeLinecap={isCarry ? 'round' : undefined}
+                      markerEnd={`url(#${arrowMarkerId})`}
+                    >
+                      <title>{`${entry.entry_type.toUpperCase()} (#${entry.id})`}</title>
+                    </line>
+                  </g>
                 );
               })}
             </g>
@@ -477,11 +511,10 @@ function computeDumbbellScale(maxVal: number): { maxScale: number; ticks: number
 }
 
 const STAGE_LABELS_ES: Record<string, string> = {
-  possessions: 'Posesiones',
   reached_third: 'Último tercio',
   then_box: 'Área rival',
-  then_shot: 'Tiro al arco',
-  on_target: 'A puerta',
+  then_shot: 'Tiros en área',
+  on_target: 'A puerta (área)',
 };
 
 const LANE_LABELS_ES: Record<string, string> = { left: 'Izquierda', centre: 'Centro', right: 'Derecha' };
@@ -527,7 +560,8 @@ const DumbbellDotPlotModule: React.FC<DumbbellDotPlotModuleProps> = ({
   const originX = 110;
   const AXIS_Y = axisY;
 
-  const rawMax = maxVal > 0 ? maxVal : Math.max(1, ...rows.map((r) => Math.max(r.home_val, r.away_val)));
+  const finiteRowVals = rows.flatMap((r) => [r.home_val, r.away_val]).filter((v): v is number => v != null && Number.isFinite(v));
+  const rawMax = maxVal > 0 ? maxVal : Math.max(1, ...finiteRowVals);
   const { maxScale, ticks } = computeDumbbellScale(rawMax);
 
   const safeMax = Math.max(1, maxScale);
@@ -570,107 +604,37 @@ const DumbbellDotPlotModule: React.FC<DumbbellDotPlotModuleProps> = ({
             <line x1={originX} y1={rowStartY - 12} x2={originX} y2={AXIS_Y} stroke="#cbd5e1" strokeWidth="1" />
             <line x1={originX} y1={AXIS_Y} x2={endX} y2={AXIS_Y} stroke="#cbd5e1" strokeWidth="1" />
 
-            {/* 3. Conectores Dumbbell, Marcadores y Cifras con Lógica Anti-Colisión */}
+            {/* 3. Conectores Dumbbell, Marcadores y Cifras (desplazamiento vertical en empates) */}
             {rows.map((row, idx) => {
               const rowY = rowStartY + idx * rowStepY;
-              const hx = getX(row.home_val);
-              const ax = getX(row.away_val);
-              const delta = ax - hx;
-
-              // Anti-fusión de glifos: separación mínima de 9 px
-              let renderHx = hx;
-              let renderAx = ax;
-              if (Math.abs(delta) < 9) {
-                const shift = (9 - Math.abs(delta)) / 2;
-                renderHx = hx - (delta >= 0 ? shift : -shift);
-                renderAx = ax + (delta >= 0 ? shift : -shift);
-              }
-
-              // Desvío horizontal de cifras numéricas próximas (< 12 px)
-              let labelHx = renderHx;
-              let labelAx = renderAx;
-              if (Math.abs(delta) < 12) {
-                if (row.home_val < row.away_val) {
-                  labelHx = renderHx - 3;
-                  labelAx = renderAx + 3;
-                } else if (row.home_val > row.away_val) {
-                  labelHx = renderHx + 3;
-                  labelAx = renderAx - 3;
-                } else {
-                  labelHx = renderHx - 4;
-                  labelAx = renderAx + 4;
-                }
-              }
-
+              const hValid = row.home_val != null && Number.isFinite(row.home_val);
+              const aValid = row.away_val != null && Number.isFinite(row.away_val);
+              const hx = hValid ? getX(row.home_val as number) : getX(0);
+              const ax = aValid ? getX(row.away_val as number) : getX(0);
+              const isClose = hValid && aValid && Math.abs(ax - hx) < 9;
+              const homeY = rowY + (isClose ? -3.5 : 0);
+              const awayY = rowY + (isClose ? 3.5 : 0);
               const label = isEs && labelTranslations ? (labelTranslations[row.key] ?? row.label) : row.label;
 
               return (
                 <g key={`${moduleNumber}-row-${row.key}`}>
-                  {/* Barra conectora horizontal */}
-                  <line
-                    x1={Math.min(renderHx, renderAx)}
-                    y1={rowY}
-                    x2={Math.max(renderHx, renderAx)}
-                    y2={rowY}
-                    stroke="#94a3b8"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                  />
-                  {/* Cuadrado visitante (fondo) */}
-                  <rect
-                    x={renderAx - 4}
-                    y={rowY - 4}
-                    width="8"
-                    height="8"
-                    fill={areColorsSimilar ? '#ffffff' : awayColor}
-                    stroke={awayColor}
-                    strokeWidth="1.5"
-                  />
-                  {/* Círculo local (frente) */}
-                  <circle
-                    cx={renderHx}
-                    cy={rowY}
-                    r="4.5"
-                    fill={homeColor}
-                    stroke="#ffffff"
-                    strokeWidth="1"
-                  />
-                  {/* Categoría a la izquierda en originX - 14 */}
-                  <text
-                    x={originX - 14}
-                    y={rowY}
-                    textAnchor="end"
-                    dominantBaseline="middle"
-                    fontSize="11"
-                    fontFamily={SVG_FONT_SANS}
-                    fontWeight="600"
-                    fill="#334155"
-                  >
+                  {hValid && aValid && Math.abs(ax - hx) >= 1 && (
+                    <line x1={Math.min(hx, ax)} y1={rowY} x2={Math.max(hx, ax)} y2={rowY} stroke="#94a3b8" strokeWidth="2" strokeLinecap="round" />
+                  )}
+                  {aValid && (
+                    <rect x={ax - 4} y={awayY - 4} width="8" height="8" fill={areColorsSimilar ? '#ffffff' : awayColor} stroke={awayColor} strokeWidth="1.5" />
+                  )}
+                  {hValid && (
+                    <circle cx={hx} cy={homeY} r="4.5" fill={homeColor} stroke="#ffffff" strokeWidth="1" />
+                  )}
+                  <text x={originX - 14} y={rowY} textAnchor="end" dominantBaseline="middle" fontSize="11" fontFamily={SVG_FONT_SANS} fontWeight="600" fill="#334155">
                     {label}
                   </text>
-                  {/* Cifra local arriba */}
-                  <text
-                    x={labelHx}
-                    y={rowY - 7}
-                    textAnchor="middle"
-                    fontSize="10"
-                    fontFamily={SVG_FONT_SANS}
-                    fontWeight="700"
-                    fill={homeColor}
-                  >
-                    {row.home_val}
+                  <text x={hx} y={homeY - 7} textAnchor="middle" fontSize="10" fontFamily={SVG_FONT_SANS} fontWeight="700" fill={homeColor}>
+                    {hValid ? row.home_val : '—'}
                   </text>
-                  {/* Cifra visitante abajo */}
-                  <text
-                    x={labelAx}
-                    y={rowY + 13}
-                    textAnchor="middle"
-                    fontSize="10"
-                    fontFamily={SVG_FONT_SANS}
-                    fontWeight="700"
-                    fill={awayColor}
-                  >
-                    {row.away_val}
+                  <text x={ax} y={awayY + 13} textAnchor="middle" fontSize="10" fontFamily={SVG_FONT_SANS} fontWeight="700" fill={awayColor}>
+                    {aValid ? row.away_val : '—'}
                   </text>
                 </g>
               );
@@ -707,21 +671,25 @@ export const NestedPossessionStagesModule05: React.FC<NestedPossessionStagesModu
   lang = 'es',
 }) => {
   const isEs = lang === 'es';
+  const stages = moduleData?.stages ?? [];
+  const rowStartY = stages.length <= 2 ? 54 : stages.length <= 4 ? 28 : 22;
+  const rowStepY = stages.length <= 2 ? 52 : stages.length <= 4 ? 38 : 34;
+  const axisY = stages.length <= 4 ? 175 : 190;
   return (
     <DumbbellDotPlotModule
       moduleNumber="05"
       title="Nested possession stages"
       subtitle={
         isEs
-          ? 'Misma posesión en cada etapa; excluye tiros lejanos sin ingreso al área'
-          : 'Same possession at every stage; long shots without box access excluded'
+          ? 'Conteos auditables por etapa; eventos independientes (sin encadenamiento de posesión)'
+          : 'Auditable event counts by stage; independent events (not nested possessions)'
       }
       emptyText={isEs ? 'Sin datos de etapas de posesión' : 'No possession stages data'}
-      rows={moduleData?.stages ?? []}
+      rows={stages}
       maxVal={moduleData?.max_val ?? 1}
-      rowStartY={22}
-      rowStepY={34}
-      axisY={190}
+      rowStartY={rowStartY}
+      rowStepY={rowStepY}
+      axisY={axisY}
       labelTranslations={STAGE_LABELS_ES}
       homeColor={homeColor}
       awayColor={awayColor}

@@ -44,16 +44,25 @@ export const ChanceBalanceModule02: React.FC<ChanceBalanceModule02Props> = ({
         ) : (
           <div className="space-y-2.5">
             {m02Rows.map((row) => {
-              const hNull = row.homeVal === null || row.homeVal === undefined;
-              const aNull = row.awayVal === null || row.awayVal === undefined;
-              const rawMax = Math.max(hNull ? 0 : row.homeVal ?? 0, aNull ? 0 : row.awayVal ?? 0);
+              const hVal = row.homeVal;
+              const aVal = row.awayVal;
+              const hValid = hVal !== null && hVal !== undefined && Number.isFinite(hVal);
+              const aValid = aVal !== null && aVal !== undefined && Number.isFinite(aVal);
+              const validVals: number[] = [];
+              if (hValid) validVals.push(hVal);
+              if (aValid) validVals.push(aVal);
+              const rawMax = validVals.length > 0 ? Math.max(...validVals) : 0;
+              const scaleMax =
+                row.fixedMax !== null && row.fixedMax !== undefined && Number.isFinite(row.fixedMax)
+                  ? row.fixedMax
+                  : rawMax;
               const hWidth =
-                !hNull && rawMax > 0 && (row.homeVal ?? 0) > 0
-                  ? Math.max(3, ((row.homeVal || 0) / rawMax) * BAR_MAX_W)
+                hValid && scaleMax > 0 && hVal > 0
+                  ? Math.max(3, Math.min(1, hVal / scaleMax) * BAR_MAX_W)
                   : 0;
               const aWidth =
-                !aNull && rawMax > 0 && (row.awayVal ?? 0) > 0
-                  ? Math.max(3, ((row.awayVal || 0) / rawMax) * BAR_MAX_W)
+                aValid && scaleMax > 0 && aVal > 0
+                  ? Math.max(3, Math.min(1, aVal / scaleMax) * BAR_MAX_W)
                   : 0;
               const hatchId = `m02-hatch-${matchId}-${row.key}`;
 

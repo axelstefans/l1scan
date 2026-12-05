@@ -31,16 +31,17 @@ export const ChanceToGoalModule05: React.FC<ChanceToGoalModule05Props> = ({
   const PLOT_T = 22;
   const PLOT_H = AXIS_Y - PLOT_T;
 
-  const rawMax = Math.max(
-    m05Home?.created_xg ?? 0,
-    m05Home?.on_frame_xg ?? 0,
-    m05Home?.struck_xgot ?? 0,
-    m05Home?.scored_goals ?? 0,
-    m05Away?.created_xg ?? 0,
-    m05Away?.on_frame_xg ?? 0,
-    m05Away?.struck_xgot ?? 0,
-    m05Away?.scored_goals ?? 0
+  const homeStops: Array<number | null> = m05Home
+    ? [m05Home.created_xg, m05Home.on_frame_xg, m05Home.struck_xgot, m05Home.scored_goals]
+    : [null, null, null, null];
+  const awayStops: Array<number | null> = m05Away
+    ? [m05Away.created_xg, m05Away.on_frame_xg, m05Away.struck_xgot, m05Away.scored_goals]
+    : [null, null, null, null];
+
+  const finiteStops = [...homeStops, ...awayStops].filter(
+    (v): v is number => v !== null && v !== undefined && Number.isFinite(v)
   );
+  const rawMax = finiteStops.length > 0 ? Math.max(...finiteStops) : 0;
   const { axisMax: m05MaxVal, ticks: m05YTicks } = computeNiceXgAxis(rawMax);
 
   const padX = 28;
@@ -50,12 +51,15 @@ export const ChanceToGoalModule05: React.FC<ChanceToGoalModule05Props> = ({
 
   const m05ValToY = (v: number) => AXIS_Y - (Math.max(0, v) / m05MaxVal) * PLOT_H;
 
-  const homeStops: Array<number | null> = m05Home
-    ? [m05Home.created_xg, m05Home.on_frame_xg, m05Home.struck_xgot, m05Home.scored_goals]
-    : [null, null, null, null];
-  const awayStops: Array<number | null> = m05Away
-    ? [m05Away.created_xg, m05Away.on_frame_xg, m05Away.struck_xgot, m05Away.scored_goals]
-    : [null, null, null, null];
+  const homeOwnGoals =
+    m05Home?.own_goals_for != null && Number.isFinite(m05Home.own_goals_for)
+      ? m05Home.own_goals_for
+      : 0;
+  const awayOwnGoals =
+    m05Away?.own_goals_for != null && Number.isFinite(m05Away.own_goals_for)
+      ? m05Away.own_goals_for
+      : 0;
+  const totalOwnGoals = homeOwnGoals + awayOwnGoals;
 
   const stopLabels = [
     ms.module05.editorialStops.created,
@@ -158,7 +162,14 @@ export const ChanceToGoalModule05: React.FC<ChanceToGoalModule05Props> = ({
               for (let i = 0; i < 3; i++) {
                 const v1 = stops[i];
                 const v2 = stops[i + 1];
-                if (v1 !== null && v2 !== null) {
+                if (
+                  v1 !== null &&
+                  v1 !== undefined &&
+                  Number.isFinite(v1) &&
+                  v2 !== null &&
+                  v2 !== undefined &&
+                  Number.isFinite(v2)
+                ) {
                   segments.push([getStageX(i), m05ValToY(v1), getStageX(i + 1), m05ValToY(v2)]);
                 }
               }
@@ -180,7 +191,7 @@ export const ChanceToGoalModule05: React.FC<ChanceToGoalModule05Props> = ({
 
                   {stops.map((val, idx) => {
                     const x = getStageX(idx);
-                    if (val === null) {
+                    if (val === null || val === undefined || !Number.isFinite(val)) {
                       return (
                         <text
                           key={`null-${idx}`}
@@ -198,7 +209,10 @@ export const ChanceToGoalModule05: React.FC<ChanceToGoalModule05Props> = ({
                     }
                     const y = m05ValToY(val);
                     const oppVal = isAway ? homeStops[idx] : awayStops[idx];
-                    const oppY = oppVal !== null && oppVal !== undefined ? m05ValToY(oppVal) : null;
+                    const oppY =
+                      oppVal !== null && oppVal !== undefined && Number.isFinite(oppVal)
+                        ? m05ValToY(oppVal)
+                        : null;
                     const { labelOffsetX, labelOffsetY } = resolveM05LabelOffset(
                       y,
                       oppY,
@@ -237,14 +251,12 @@ export const ChanceToGoalModule05: React.FC<ChanceToGoalModule05Props> = ({
         )}
       </div>
 
-      {(!hasXgot || ((m05Home?.own_goals_for ?? 0) > 0 || (m05Away?.own_goals_for ?? 0) > 0)) && (
+      {(!hasXgot || totalOwnGoals > 0) && (
         <div className="mt-1 pt-1.5 border-t border-slate-100 flex items-center justify-between font-mono text-[9.5px] text-slate-400">
           <span>{!hasXgot ? ms.module05.xgotMissingNote : ''}</span>
-          {((m05Home?.own_goals_for ?? 0) > 0 || (m05Away?.own_goals_for ?? 0) > 0) && (
+          {totalOwnGoals > 0 && (
             <span className="text-slate-600">
-              {ms.module05.ownGoalNote(
-                (m05Home?.own_goals_for ?? 0) + (m05Away?.own_goals_for ?? 0)
-              )}
+              {ms.module05.ownGoalNote(totalOwnGoals)}
             </span>
           )}
         </div>
