@@ -130,10 +130,10 @@ def test_2_and_3_g1_corner_exclusion_and_carry_deduplication(synth_db):
         ],
     )
 
-    # Insert duplicate ball carries + 1 G1 corner carry
+    # Insert duplicate ball carries + 1 G1 corner carry (INSERT OR IGNORE respects Migration 030 UNIQUE index)
     synth_db.executemany(
         """
-        INSERT INTO player_ball_carries (match_id, player_id, season_id, x_start, y_start, x_end, y_end, is_home, created_at)
+        INSERT OR IGNORE INTO player_ball_carries (match_id, player_id, season_id, x_start, y_start, x_end, y_end, is_home, created_at)
         VALUES (?, ?, 88529, ?, ?, ?, ?, 1, '2026-03-01')
         """,
         [

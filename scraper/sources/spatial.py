@@ -171,7 +171,7 @@ def scrape_and_store_spatial_events(conn: sqlite3.Connection, api_client, matche
                         end_y = end_coords.get('y')
                         
                         cursor.execute('''
-                            INSERT INTO player_defensive_actions 
+                            INSERT OR IGNORE INTO player_defensive_actions 
                             (match_id, player_id, x, y, created_at, action_type, end_x, end_y, is_home)
                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ''', (match_id, player_id, x, y, now, action_type, end_x, end_y, is_home))
@@ -184,7 +184,7 @@ def scrape_and_store_spatial_events(conn: sqlite3.Connection, api_client, matche
                         is_successful = True if outcome in (True, 'Successful', 'successful', 1) else False
                         
                         cursor.execute('''
-                            INSERT INTO player_dribbles 
+                            INSERT OR IGNORE INTO player_dribbles 
                             (match_id, player_id, x, y, is_successful, created_at)
                             VALUES (?, ?, ?, ?, ?, ?)
                         ''', (match_id, player_id, x, y, is_successful, now))
@@ -201,7 +201,7 @@ def scrape_and_store_spatial_events(conn: sqlite3.Connection, api_client, matche
                         is_home = True if bc.get('isHome') in (True, 1, 'true', 'True') else False
                         
                         cursor.execute('''
-                            INSERT INTO player_ball_carries 
+                            INSERT OR IGNORE INTO player_ball_carries 
                             (match_id, player_id, season_id, x_start, y_start, x_end, y_end, is_home, created_at)
                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ''', (match_id, player_id, season_id, x_start, y_start, x_end, y_end, is_home, now))

@@ -112,6 +112,106 @@ ALL_STAT_COLUMNS = [
     "yellow_cards", "red_cards"
 ]
 
+# Columns checked to detect corrupt all-zero Flashscore ALL rows when a match has goals
+CORRUPT_ZERO_CHECK_COLUMNS = (
+    "xg",
+    "xgot",
+    "xgot_faced",
+    "goals_conceded",
+    "saves",
+)
+
+# Columns nullified when a corrupt all-zero Flashscore ALL row is detected
+CORRUPT_ZERO_NULLIFY_COLUMNS = (
+    "xg",
+    "xgot",
+    "xgot_faced",
+    "goals_conceded",
+    "goals_prevented",
+    "saves",
+)
+
+
+def _is_explicit_zero(val: Any) -> bool:
+    """Returns True iff val is a non-None numeric value equal to zero."""
+    if val is None or isinstance(val, bool):
+        return False
+    try:
+        return float(val) == 0.0
+    except (ValueError, TypeError):
+        return False
+
+
+def sanitize_corrupt_all_rows(
+    db_conn: Optional[sqlite3.Connection],
+    rows: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """
+    Validates Flashscore 'ALL' rows against official scores in `matches`.
+    If a match has registered goals (home_score + away_score > 0) and an 'ALL' row
+    reports 0.0/0 across (xg, xgot, xgot_faced, goals_conceded, saves), converts
+    (xg, xgot, xgot_faced, goals_conceded, goals_prevented, saves) to None so
+    synthetic zeros never pollute team/GK aggregates.
+    """
+    if db_conn is None or not rows:
+        return rows
+
+    all_match_ids = sorted(
+        {
+            int(r["match_id"])
+            for r in rows
+            if r.get("period") == "ALL" and r.get("match_id") is not None
+        }
+    )
+    if not all_match_ids:
+        return rows
+
+    match_total_goals: Dict[int, int] = {}
+    try:
+        placeholders = ", ".join(["?"] * len(all_match_ids))
+        score_rows = db_conn.execute(
+            f"""
+            SELECT match_id, home_score, away_score
+            FROM matches
+            WHERE match_id IN ({placeholders})
+            """,
+            tuple(all_match_ids),
+        ).fetchall()
+        for sr in score_rows:
+            mid = sr[0]
+            hs = sr[1]
+            aw = sr[2]
+            if hs is not None and aw is not None:
+                match_total_goals[int(mid)] = int(hs) + int(aw)
+    except Exception as exc:
+        logger.debug("Skipping Flashscore zero-row score validation: %s", exc)
+        return rows
+
+    sanitized: List[Dict[str, Any]] = []
+    for row in rows:
+        if row.get("period") == "ALL" and row.get("match_id") is not None:
+            mid = int(row["match_id"])
+            total_goals = match_total_goals.get(mid, 0)
+            if total_goals > 0 and all(
+                _is_explicit_zero(row.get(col)) for col in CORRUPT_ZERO_CHECK_COLUMNS
+            ):
+                cleaned_row = dict(row)
+                for col in CORRUPT_ZERO_NULLIFY_COLUMNS:
+                    cleaned_row[col] = None
+                logger.warning(
+                    "Sanitized corrupt all-zero Flashscore ALL row for match_id=%s "
+                    "team_id=%s (official match goals=%s): set %s to NULL",
+                    mid,
+                    row.get("team_id"),
+                    total_goals,
+                    ", ".join(CORRUPT_ZERO_NULLIFY_COLUMNS),
+                )
+                sanitized.append(cleaned_row)
+                continue
+        sanitized.append(row)
+
+    return sanitized
+
 
 def _parse_entry_value(entry: Dict[str, Any], is_float: bool = False) -> Optional[Any]:
     """
@@ -364,8 +464,9 @@ def parse_flashscore_team_stats(
             parsed_val = _parse_entry_value(entry, is_float=is_float)
             grouped_stats[group_key][col_name] = parsed_val
 
-    # Return list of mapped records
-    return list(grouped_stats.values())
+    # Return list of mapped records (sanitizing corrupt all-zero ALL rows if db_conn is provided)
+    parsed_rows = list(grouped_stats.values())
+    return sanitize_corrupt_all_rows(db_conn, parsed_rows)
 
 
 def insert_flashscore_team_stats(
@@ -404,7 +505,8 @@ def insert_flashscore_team_stats(
     placeholders = ", ".join(["?"] * len(cols))
     sql = f"INSERT OR REPLACE INTO flashscore_match_team_stats ({col_names}) VALUES ({placeholders})"
 
-    records = [[r.get(c) for c in cols] for r in rows]
+    sanitized_rows = sanitize_corrupt_all_rows(db_conn, rows)
+    records = [[r.get(c) for c in cols] for r in sanitized_rows]
     cursor = db_conn.cursor()
     try:
         db_conn.execute("BEGIN TRANSACTION")
