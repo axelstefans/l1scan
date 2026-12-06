@@ -82,13 +82,15 @@ def scrape_and_store_shotmaps(conn, api_client, test_mode=True) -> int:
                 if not player_id or player_id not in valid_players:
                     continue
                 
-                coords = shot.get('playerCoordinates', {})
-                x_raw = coords.get('x', 0)
-                y_raw = coords.get('y', 0)
-                is_home = shot.get('isHome', True)
-                
-                # ¡Magia matemática en acción!
-                distance_m, angle_rad = calculate_shot_features(x_raw, y_raw, is_home)
+                coords = shot.get("playerCoordinates") or {}
+                x_raw = coords.get("x")
+                y_raw = coords.get("y")
+                is_home = shot.get("isHome", True)
+
+                if x_raw is not None and y_raw is not None:
+                    distance_m, angle_rad = calculate_shot_features(float(x_raw), float(y_raw), is_home)
+                else:
+                    distance_m, angle_rad = None, None
                 
                 goal_mouth_coords = shot.get('goalMouthCoordinates', {})
                 goal_mouth_x = goal_mouth_coords.get('x') if goal_mouth_coords else None
@@ -142,13 +144,16 @@ def scrape_and_store_shotmaps(conn, api_client, test_mode=True) -> int:
 
 
 PENALTY_XG = 0.79
-MODEL_VERSION = "v1.0-pipeline"
+MODEL_VERSION = "v1.1-pipeline"
 
 
 def group_shot_situation(sit: str | None) -> str | None:
-    """Normaliza la situación de tiro al vocabulario esperado por xg_model_pipeline.pkl."""
-    if sit == "fast-break":
-        return "regular"
+    """Normaliza la situación de tiro al vocabulario esperado por xg_model_pipeline.pkl.
+
+    Conserva 'fast-break' como categoría propia (sin colapsarla en 'regular').
+    """
+    if sit is None:
+        return None
     if sit == "throw-in-set-piece":
         return "set-piece"
     return sit
@@ -160,75 +165,111 @@ def calculate_and_store_pending_xg(
     force_all: bool = False,
 ) -> int:
     """
-    Calculate and store expected goals (xG) for shots in player_shots.
-    If force_all is True, recalculates all shots in player_shots; otherwise only
-    processes shots that lack an entry in player_shots_xg.
-    Open-play/set-piece shots are evaluated with xg_model_pipeline.pkl and penalties
-    receive the standard fixed value of 0.79 xG.
+    Calculate and store expected goals (xG) for shots in player_shots belonging
+    to played matches (`m.status = 'played'`).
+    If force_all is True, recalculates all played shots in player_shots;
+    otherwise only processes shots that lack an entry in player_shots_xg.
+    Own goals receive 0.0 xG explicitly; non-own-goal penalties receive
+    PENALTY_XG (0.79); non-penalty shots with missing geometry receive NULL;
+    valid open-play/set-piece shots are scored with xg_model_pipeline.pkl
+    rounded to 4 decimals.
+    """
+    base_select = """
+        SELECT
+            ps.shot_id,
+            ps.distance_m,
+            ps.angle_rad,
+            ps.body_part,
+            ps.situation,
+            CASE
+                WHEN (ps.is_home = 1 AND pms.team_id = m.away_team_id)
+                  OR (ps.is_home = 0 AND pms.team_id = m.home_team_id)
+                THEN 1 ELSE 0
+            END AS is_own_goal
+        FROM player_shots ps
+        JOIN matches m ON ps.match_id = m.match_id
+        LEFT JOIN player_match_stats pms
+               ON ps.match_id = pms.match_id
+              AND ps.player_id = pms.player_id
     """
     if force_all:
-        query = """
-            SELECT ps.shot_id, ps.distance_m, ps.angle_rad, ps.body_part, ps.situation
-            FROM player_shots ps;
-        """
+        query = base_select + " WHERE m.status = 'played';"
     else:
-        query = """
-            SELECT ps.shot_id, ps.distance_m, ps.angle_rad, ps.body_part, ps.situation
-            FROM player_shots ps
-            LEFT JOIN player_shots_xg psx ON ps.shot_id = psx.shot_id
-            WHERE psx.shot_id IS NULL;
-        """
+        query = (
+            base_select
+            + " LEFT JOIN player_shots_xg psx ON ps.shot_id = psx.shot_id"
+            + " WHERE m.status = 'played' AND psx.shot_id IS NULL;"
+        )
     rows = conn.execute(query).fetchall()
 
     if not rows:
-        logger.info("All shots in player_shots already have calculated xG. No pending shots.")
+        logger.info("All played shots in player_shots already have calculated xG. No pending shots.")
         return 0
 
     import os
-    if not os.path.exists(model_path):
-        # Also check relative to workspace/project root if running from a different working directory
-        project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-        alt_model_path = os.path.join(project_root, "xg_model_pipeline.pkl")
-        if os.path.exists(alt_model_path):
-            model_path = alt_model_path
-        else:
-            logger.warning(f"xG model file not found at '{model_path}' or '{alt_model_path}'. Skipping xG calculation.")
+    import joblib
+    import pandas as pd
+
+    df = pd.DataFrame([dict(r) for r in rows])
+    df["situation_grouped"] = df["situation"].apply(group_shot_situation)
+
+    is_own_goal_mask = df["is_own_goal"].fillna(0).astype(int) == 1
+    is_penalty_mask = (~is_own_goal_mask) & (
+        df["situation"].fillna("").astype(str).str.lower() == "penalty"
+    )
+    valid_geom_mask = df["distance_m"].notna() & df["angle_rad"].notna()
+    predict_mask = (~is_own_goal_mask) & (~is_penalty_mask) & valid_geom_mask
+
+    calculated_xg = pd.Series([None] * len(df), index=df.index, dtype="object")
+    calculated_xg.loc[is_own_goal_mask] = 0.0
+    calculated_xg.loc[is_penalty_mask] = round(float(PENALTY_XG), 4)
+
+    if predict_mask.any():
+        if not os.path.exists(model_path):
+            project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+            alt_model_path = os.path.join(project_root, "xg_model_pipeline.pkl")
+            if os.path.exists(alt_model_path):
+                model_path = alt_model_path
+            else:
+                logger.warning(
+                    f"xG model file not found at '{model_path}' or '{alt_model_path}'. Skipping xG calculation."
+                )
+                return 0
+
+        logger.info(f"Calculating xG for {len(rows)} shots using {model_path} (force_all={force_all})...")
+        try:
+            model = joblib.load(model_path)
+            X_pred = df.loc[
+                predict_mask,
+                ["distance_m", "angle_rad", "body_part", "situation_grouped"],
+            ]
+            probs = model.predict_proba(X_pred)[:, 1]
+            calculated_xg.loc[predict_mask] = [round(float(p), 4) for p in probs]
+        except Exception as e:
+            logger.error(f"Failed to calculate xG for shots: {e}")
             return 0
+    else:
+        logger.info(f"Calculating deterministic xG for {len(rows)} shots (no ML inference required).")
 
-    logger.info(f"Calculating xG for {len(rows)} shots using {model_path} (force_all={force_all})...")
+    now = datetime.utcnow().isoformat()
+    records = [
+        (
+            int(shot_id),
+            None if pd.isna(xg_val) else round(float(xg_val), 4),
+            MODEL_VERSION,
+            now,
+        )
+        for shot_id, xg_val in zip(df["shot_id"], calculated_xg)
+    ]
 
-    try:
-        import joblib
-        import pandas as pd
+    with conn:
+        conn.executemany(
+            """
+            INSERT OR REPLACE INTO player_shots_xg (shot_id, calculated_xg, model_version, calculated_at)
+            VALUES (?, ?, ?, ?);
+            """,
+            records,
+        )
 
-        model = joblib.load(model_path)
-        df = pd.DataFrame([dict(r) for r in rows])
-
-        df["situation_grouped"] = df["situation"].apply(group_shot_situation)
-        df["calculated_xg"] = 0.0
-
-        non_penalty_mask = df["situation"] != "penalty"
-        if non_penalty_mask.any():
-            X_pred = df.loc[non_penalty_mask, ["distance_m", "angle_rad", "body_part", "situation_grouped"]]
-            df.loc[non_penalty_mask, "calculated_xg"] = model.predict_proba(X_pred)[:, 1].round(3)
-
-        df.loc[~non_penalty_mask, "calculated_xg"] = PENALTY_XG
-        now = datetime.utcnow().isoformat()
-
-        records = [
-            (int(row["shot_id"]), float(row["calculated_xg"]), MODEL_VERSION, now)
-            for _, row in df.iterrows()
-        ]
-
-        with conn:
-            conn.executemany("""
-                INSERT OR REPLACE INTO player_shots_xg (shot_id, calculated_xg, model_version, calculated_at)
-                VALUES (?, ?, ?, ?);
-            """, records)
-
-        logger.info(f"Successfully calculated and stored xG for {len(records)} shots in player_shots_xg.")
-        return len(records)
-
-    except Exception as e:
-        logger.error(f"Failed to calculate xG for shots: {e}")
-        return 0
+    logger.info(f"Successfully calculated and stored xG for {len(records)} shots in player_shots_xg.")
+    return len(records)

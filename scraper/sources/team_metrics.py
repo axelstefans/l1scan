@@ -1,9 +1,24 @@
 import logging
 import sqlite3
-from typing import Optional
+from typing import Dict, List, Optional, Tuple
 from scraper import config
 
 logger = logging.getLogger(__name__)
+
+# FIFA standard pitch & penalty box constants (aligned with api/repositories/team_repo.py)
+PITCH_LENGTH_M = 105.0
+PITCH_WIDTH_M = 68.0
+PENALTY_BOX_LENGTH_M = 16.5
+PENALTY_BOX_HALF_WIDTH_M = 20.16  # 40.32m total width
+
+XT_PRESERVED_COLUMNS: Tuple[str, ...] = (
+    "xt_pass_pos",
+    "xt_carry_pos",
+    "xt_total_pos",
+    "xt_total_net",
+    "xt_against_pos",
+    "xt_against_net",
+)
 
 def build_team_metrics_aggregation_sql(match_filter: str) -> str:
     """
@@ -50,14 +65,37 @@ def build_team_metrics_aggregation_sql(match_filter: str) -> str:
             ps.is_home,
             count(*) as shots,
             sum(case when ps.shot_type IN ('goal', 'save') then 1 else 0 end) as shots_on_target,
-            sum(case when ps.distance_m <= 16.5 then 1 else 0 end) as shots_inside_box,
-            sum(case when ps.distance_m > 16.5 then 1 else 0 end) as shots_outside_box,
-            sum(coalesce(psx.calculated_xg, 0.0)) as xg,
-            sum(case when ps.situation != 'penalty' then coalesce(psx.calculated_xg, 0.0) else 0.0 end) as npxg,
+            sum(case
+                when ps.coord_x is not null and ps.coord_y is not null
+                 and (ps.coord_x * 1.05) <= 16.5
+                 and abs((ps.coord_y * 0.68) - 34.0) <= 20.16
+                then 1 else 0
+            end) as shots_inside_box,
+            sum(case
+                when ps.coord_x is not null and ps.coord_y is not null
+                 and not ((ps.coord_x * 1.05) <= 16.5 and abs((ps.coord_y * 0.68) - 34.0) <= 20.16)
+                then 1 else 0
+            end) as shots_outside_box,
+            round(sum(case
+                when coalesce((ps.is_home = 1 and pms.team_id = m.away_team_id)
+                           or (ps.is_home = 0 and pms.team_id = m.home_team_id), 0) = 0
+                then coalesce(psx.calculated_xg, 0.0)
+                else 0.0
+            end), 4) as xg,
+            round(sum(case
+                when coalesce((ps.is_home = 1 and pms.team_id = m.away_team_id)
+                           or (ps.is_home = 0 and pms.team_id = m.home_team_id), 0) = 0
+                 and lower(coalesce(ps.situation, '')) != 'penalty'
+                then coalesce(psx.calculated_xg, 0.0)
+                else 0.0
+            end), 4) as npxg,
             sum(coalesce(ps.distance_m, 0.0)) as shot_dist_sum,
             sum(case when ps.distance_m is not null then 1 else 0 end) as shot_dist_count
         FROM player_shots ps
+        JOIN matches m ON ps.match_id = m.match_id
         LEFT JOIN player_shots_xg psx ON ps.shot_id = psx.shot_id
+        LEFT JOIN player_match_stats pms ON ps.match_id = pms.match_id AND ps.player_id = pms.player_id
+        WHERE {match_filter} AND m.status = 'played'
         GROUP BY ps.match_id, ps.is_home
     ),
     passes_agg AS (
@@ -69,7 +107,15 @@ def build_team_metrics_aggregation_sql(match_filter: str) -> str:
             sum(case when pp.x_end > pp.x_start then 1 else 0 end) as forward_passes,
             sum(case when pp.is_successful = 1 AND ((100.0 - pp.x_end)*(100.0 - pp.x_end) + (50.0 - pp.y_end)*(50.0 - pp.y_end)) <= 0.5625 * ((100.0 - pp.x_start)*(100.0 - pp.x_start) + (50.0 - pp.y_start)*(50.0 - pp.y_start)) then 1 else 0 end) as prog_passes,
             sum(case when pp.is_successful = 1 AND pp.x_end >= 66.7 then 1 else 0 end) as final_third_passes,
-            sum(case when pp.is_successful = 1 AND pp.x_end >= 83.5 AND pp.y_end BETWEEN 21.1 AND 78.9 then 1 else 0 end) as passes_into_box,
+            sum(case
+                when pp.is_successful = 1
+                 and pp.x_start is not null and pp.y_start is not null
+                 and pp.x_end is not null and pp.y_end is not null
+                 and (pp.x_start < 83.5 or pp.y_start < 21.1 or pp.y_start > 78.9)
+                 and pp.x_end >= 83.5
+                 and pp.y_end BETWEEN 21.1 AND 78.9
+                then 1 else 0
+            end) as passes_into_box,
             sum(case when pp.is_successful = 1 AND (pp.y_start < 21.1 OR pp.y_start > 78.9) AND pp.x_start >= 60.0 AND pp.x_end >= 83.5 AND pp.y_end BETWEEN 21.1 AND 78.9 then 1 else 0 end) as crosses_completed,
             sum(case when pp.x_start <= 60.0 then 1 else 0 end) as passes_own_half
         FROM player_passes pp
@@ -149,36 +195,75 @@ def build_team_metrics_aggregation_sql(match_filter: str) -> str:
     LEFT JOIN def_agg d_for ON ms.match_id = d_for.match_id AND ms.team_id = d_for.team_id;
     """
 
+def _existing_xt_columns(conn: sqlite3.Connection) -> List[str]:
+    existing = {row[1] for row in conn.execute("PRAGMA table_info(team_match_metrics)").fetchall()}
+    return [col for col in XT_PRESERVED_COLUMNS if col in existing]
+
+
+def _recompute_team_metrics_scope(
+    conn: sqlite3.Connection,
+    tmm_filter: str,
+    match_filter: str,
+    scope_param: int,
+) -> int:
+    """
+    Atomically recomputes team_match_metrics rows matching the given scope while
+    preserving all existing xt_* column values (including NULLs).
+    """
+    xt_cols = _existing_xt_columns(conn)
+    query = build_team_metrics_aggregation_sql(match_filter)
+
+    with conn:
+        cursor = conn.cursor()
+        xt_snapshot: Dict[Tuple[int, int], Tuple[Optional[float], ...]] = {}
+        if xt_cols:
+            cols_sql = ", ".join(xt_cols)
+            snap_rows = cursor.execute(
+                f"SELECT match_id, team_id, {cols_sql} FROM team_match_metrics WHERE {tmm_filter}",
+                (scope_param,),
+            ).fetchall()
+            for r in snap_rows:
+                xt_snapshot[(int(r[0]), int(r[1]))] = tuple(r[2:])
+
+        cursor.execute(f"DELETE FROM team_match_metrics WHERE {tmm_filter}", (scope_param,))
+        cursor.execute(query, (scope_param, scope_param, scope_param))
+
+        if xt_cols and xt_snapshot:
+            set_sql = ", ".join(f"{col} = ?" for col in xt_cols)
+            restore_params = [
+                (*vals, match_id, team_id)
+                for (match_id, team_id), vals in xt_snapshot.items()
+            ]
+            cursor.executemany(
+                f"UPDATE team_match_metrics SET {set_sql} WHERE match_id = ? AND team_id = ?",
+                restore_params,
+            )
+
+        count = cursor.execute(
+            f"SELECT COUNT(*) FROM team_match_metrics WHERE {tmm_filter}",
+            (scope_param,),
+        ).fetchone()[0]
+
+    return int(count)
+
+
 def recompute_all_team_metrics(conn: sqlite3.Connection, season_id: int = config.SEASON_ID) -> int:
     """
-    Purges and recalculates all team_match_metrics rows for the specified season.
-    Returns total rows inserted.
+    Recomputes all team_match_metrics rows for the specified season while preserving
+    existing xt_* columns. Returns total rows present.
     """
     logger.info(f"Recalculating team_match_metrics for entire season {season_id}...")
-    cursor = conn.cursor()
-    cursor.execute("DELETE FROM team_match_metrics WHERE season_id = ?", (season_id,))
-    
-    query = build_team_metrics_aggregation_sql("m.season_id = ?")
-    cursor.execute(query, (season_id, season_id))
-    conn.commit()
-    
-    count = cursor.execute("SELECT COUNT(*) FROM team_match_metrics WHERE season_id = ?", (season_id,)).fetchone()[0]
+    count = _recompute_team_metrics_scope(conn, "season_id = ?", "m.season_id = ?", season_id)
     logger.info(f"Successfully recomputed team_match_metrics: {count} rows present for season {season_id}.")
     return count
 
+
 def recompute_match_team_metrics(conn: sqlite3.Connection, match_id: int) -> int:
     """
-    Incrementally recalculates team_match_metrics for a single fixture (2 rows: home and away).
-    Returns total rows inserted for this match.
+    Incrementally recalculates team_match_metrics for a single fixture (2 rows: home and away)
+    while preserving existing xt_* columns. Returns total rows present for this match.
     """
     logger.info(f"Incrementally calculating team_match_metrics for match {match_id}...")
-    cursor = conn.cursor()
-    cursor.execute("DELETE FROM team_match_metrics WHERE match_id = ?", (match_id,))
-    
-    query = build_team_metrics_aggregation_sql("m.match_id = ?")
-    cursor.execute(query, (match_id, match_id))
-    conn.commit()
-    
-    count = cursor.execute("SELECT COUNT(*) FROM team_match_metrics WHERE match_id = ?", (match_id,)).fetchone()[0]
+    count = _recompute_team_metrics_scope(conn, "match_id = ?", "m.match_id = ?", match_id)
     logger.info(f"Match {match_id} team_match_metrics updated ({count} rows).")
     return count

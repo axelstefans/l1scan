@@ -9,6 +9,7 @@ at least 60 minutes and conceded 0 goals during their on-pitch interval.
 import logging
 import sqlite3
 from typing import Optional, Set, Tuple
+from scraper import config
 
 logger = logging.getLogger(__name__)
 
@@ -82,17 +83,36 @@ def _resolve_on_pitch_interval(
     return (max(0, 90 - int(minutes_played)), 999)
 
 
+def _resolve_target_season_id(
+    conn: sqlite3.Connection,
+    season_id: Optional[int] = None,
+) -> Optional[int]:
+    if season_id is not None:
+        return int(season_id)
+    row = conn.execute(
+        "SELECT MAX(season_id) FROM matches WHERE status = 'played'"
+    ).fetchone()
+    if row and row[0] is not None:
+        return int(row[0])
+    return int(config.SEASON_ID)
+
+
 def compute_gk_clean_sheets_for_player(
     conn: sqlite3.Connection,
     player_id: int,
     tables: Optional[Set[str]] = None,
+    season_id: Optional[int] = None,
 ) -> int:
     """
     Compute deterministic clean sheets count for a single goalkeeper across all
-    played matches in `player_match_stats`.
+    played matches of the target season in `player_match_stats`.
     """
     tbls = tables if tables is not None else _existing_tables(conn)
     if not {"player_match_stats", "matches"}.issubset(tbls):
+        return 0
+
+    target_season = _resolve_target_season_id(conn, season_id)
+    if target_season is None:
         return 0
 
     mrows = conn.execute(
@@ -111,8 +131,9 @@ def compute_gk_clean_sheets_for_player(
         WHERE pms.player_id = ?
           AND COALESCE(pms.minutes_played, 0) >= ?
           AND m.status = 'played'
+          AND m.season_id = ?
         """,
-        (player_id, MIN_CLEAN_SHEET_MINUTES),
+        (player_id, MIN_CLEAN_SHEET_MINUTES, target_season),
     ).fetchall()
 
     clean_sheets = 0
@@ -166,9 +187,13 @@ def compute_gk_clean_sheets_for_player(
     return clean_sheets
 
 
-def compute_and_store_gk_clean_sheets(conn: sqlite3.Connection) -> int:
+def compute_and_store_gk_clean_sheets(
+    conn: sqlite3.Connection,
+    season_id: Optional[int] = None,
+) -> int:
     """
-    Idempotently derive and persist `player_season_stats.clean_sheets` for all goalkeepers.
+    Idempotently derive and persist `player_season_stats.clean_sheets` for all goalkeepers
+    for the target season (`season_id` or latest played season).
     Returns the number of goalkeeper rows updated.
     """
     if not isinstance(conn, sqlite3.Connection):
@@ -178,6 +203,8 @@ def compute_and_store_gk_clean_sheets(conn: sqlite3.Connection) -> int:
     if not {"players", "player_season_stats", "player_match_stats", "matches"}.issubset(tables):
         logger.debug("Skipping GK clean_sheets derivation: required tables not present.")
         return 0
+
+    target_season = _resolve_target_season_id(conn, season_id)
 
     gk_rows = conn.execute(
         """
@@ -194,7 +221,9 @@ def compute_and_store_gk_clean_sheets(conn: sqlite3.Connection) -> int:
     updates = []
     for row in gk_rows:
         pid = int(row[0])
-        cs = compute_gk_clean_sheets_for_player(conn, pid, tables=tables)
+        cs = compute_gk_clean_sheets_for_player(
+            conn, pid, tables=tables, season_id=target_season
+        )
         updates.append((cs, pid))
 
     cursor = conn.cursor()
@@ -203,5 +232,9 @@ def compute_and_store_gk_clean_sheets(conn: sqlite3.Connection) -> int:
         updates,
     )
     conn.commit()
-    logger.info("Derived and stored deterministic clean_sheets for %d goalkeepers.", len(updates))
+    logger.info(
+        "Derived and stored deterministic clean_sheets for %d goalkeepers (season_id=%s).",
+        len(updates),
+        target_season,
+    )
     return len(updates)
