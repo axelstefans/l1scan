@@ -643,7 +643,7 @@ def test_xt_zones_p90_and_grid_metadata_plus_rankings_psx_minutes_and_gk_filter(
                 INSERT INTO xt_grid_cells (
                     season_id, model_version, col_idx, row_idx, x_min, x_max, y_min, y_max,
                     shots_count, total_actions, xt_value, calculated_at
-                ) VALUES (88529, 'v1.0-xt', ?, ?, ?, ?, ?, ?, ?, ?, ?, '2026-01-01')
+                ) VALUES (88529, 'v1.1-xt', ?, ?, ?, ?, ?, ?, ?, ?, ?, '2026-01-01')
                 """,
                 (col, row, x_min, x_max, y_min, y_max, col * 10 + row, 500 + col * 100 + row, 0.01 * col),
             )
@@ -672,7 +672,7 @@ def test_xt_zones_p90_and_grid_metadata_plus_rankings_psx_minutes_and_gk_filter(
         ],
     )
     cur.executemany(
-        "INSERT INTO player_season_xt VALUES (?, 88529, 1, ?, 1.0, 0.9, 0.1, 0.5, 0.4, 1.5, 1.3, ?, 0.30, 0.15, 0.40, 10, 5, 'v1.0-xt', '2026-01-01')",
+        "INSERT INTO player_season_xt VALUES (?, 88529, 1, ?, 1.0, 0.9, 0.1, 0.5, 0.4, 1.5, 1.3, ?, 0.30, 0.15, 0.40, 10, 5, 'v1.1-xt', '2026-01-01')",
         [
             (10, 450, 0.450),
             (11, 360, 0.900),

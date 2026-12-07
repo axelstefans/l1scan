@@ -11,6 +11,7 @@ if PROJECT_ROOT not in sys.path:
 
 from scraper.db import get_connection, run_migrations
 from scraper.sources.team_metrics import recompute_all_team_metrics
+from scraper.sources.xt_model import compute_geometric_shot_prior
 from scraper.sources.xt_aggregation import (
     GRID_COLS,
     GRID_ROWS,
@@ -88,17 +89,17 @@ def synth_db(tmp_path):
 
 
 def test_1_shot_rotation_180_and_boundary_clipping():
-    """1. Rotación 180° de tiros (10,20 → 90,80) y clip de índices en los bordes (0, 100)."""
+    """1. Rotación 180° de tiros (10,20 → 90,80), bordes exactos (0, 100) y rechazo None fuera de [0, 100]."""
     x_al, y_al = align_shot_coords(10.0, 20.0)
     assert x_al == pytest.approx(90.0)
     assert y_al == pytest.approx(80.0)
     assert coord_to_cell(x_al, y_al) == (10, 6)
 
-    # Exact boundaries 0 and 100, and slight out-of-range values
+    # Exact boundaries 0 and 100 remain valid; out-of-range coordinates return None (no silent clipping)
     assert coord_to_cell(0.0, 0.0) == (0, 0)
     assert coord_to_cell(100.0, 100.0) == (11, 7)
-    assert coord_to_cell(-2.0, -5.0) == (0, 0)
-    assert coord_to_cell(102.0, 105.0) == (11, 7)
+    assert coord_to_cell(-2.0, -5.0) is None
+    assert coord_to_cell(102.0, 105.0) is None
 
 
 def test_2_and_3_g1_corner_exclusion_and_carry_deduplication(synth_db):
@@ -181,12 +182,10 @@ def test_2_and_3_g1_corner_exclusion_and_carry_deduplication(synth_db):
 
 
 def test_4_empirical_bayes_shrinkage():
-    """4. Shrinkage: con n_z = 0 → V_shot = μ_col; columna sin tiros → 0.0."""
+    """4. Shrinkage geométrico (v1.1-xt): con n_z = 0 → V_shot = mu_geom(c, r), simétrico y sin inflación en banderines."""
     counts = np.zeros((GRID_COLS, GRID_ROWS), dtype=int)
     xg_sums = np.zeros((GRID_COLS, GRID_ROWS), dtype=float)
 
-    # Column 11 has 10 shots in row 3 (total xG = 2.0) and 10 shots in row 4 (total xG = 4.0)
-    # Column mean mu_col = (2.0 + 4.0) / 20 = 0.30
     counts[11, 3] = 10
     xg_sums[11, 3] = 2.0  # cell mean 0.20
     counts[11, 4] = 10
@@ -194,17 +193,18 @@ def test_4_empirical_bayes_shrinkage():
 
     v_shot = compute_shot_values_eb(counts, xg_sums, m=10.0)
 
-    # Column 0..10 have 0 shots -> V_shot == 0.0 everywhere
-    assert np.all(v_shot[:11, :] == 0.0)
+    # Zero-shot cells fall back to symmetric geometric prior mu_geom(c, r)
+    mu_11_0 = compute_geometric_shot_prior(11, 0)
+    mu_11_2 = compute_geometric_shot_prior(11, 2)
+    mu_11_3 = compute_geometric_shot_prior(11, 3)
+    assert v_shot[11, 0] == pytest.approx(mu_11_0)
+    assert v_shot[11, 7] == pytest.approx(mu_11_0)
+    assert v_shot[11, 0] < v_shot[11, 2] == pytest.approx(mu_11_2)
+    assert v_shot[11, 0] < 0.05
 
-    # Row 0 in col 11 has n_z = 0 -> V_shot[11, 0] == mu_col == 0.30
-    assert v_shot[11, 0] == pytest.approx(0.30)
-
-    # Row 3 in col 11 has n_z = 10 -> (2.0 + 10 * 0.30) / (10 + 10) = 5.0 / 20 = 0.25
-    assert v_shot[11, 3] == pytest.approx(0.25)
-
-    # Row 4 in col 11 has n_z = 10 -> (4.0 + 10 * 0.30) / (10 + 10) = 7.0 / 20 = 0.35
-    assert v_shot[11, 4] == pytest.approx(0.35)
+    # Shrinkage toward cell geometric prior mu_geom(11, 3) == mu_geom(11, 4)
+    assert v_shot[11, 3] == pytest.approx((2.0 + 10.0 * mu_11_3) / 20.0)
+    assert v_shot[11, 4] == pytest.approx((4.0 + 10.0 * mu_11_3) / 20.0)
 
 
 def test_5_and_6_xt_bounds_96_cells_monotonicity_and_solver_fallback(synth_db):
@@ -478,15 +478,15 @@ def test_8_and_9_idempotency_and_non_spatial_match_team_metrics(synth_db):
     assert t2_1001["xt_against_pos"] == pytest.approx(t1_1001["xt_total_pos"])
     assert t1_1001["xt_against_net"] == pytest.approx(t2_1001["xt_total_net"])
 
-    # Check non-spatial match 16281112 has 0.0 across all xt_* columns
+    # Check non-spatial match 16281112 has NULL across all xt_* columns (v1.1-xt / ML-22)
     non_spatial_rows = synth_db.execute(
         "SELECT * FROM team_match_metrics WHERE match_id = 16281112"
     ).fetchall()
     assert len(non_spatial_rows) == 2
     for r in non_spatial_rows:
-        assert r["xt_pass_pos"] == 0.0
-        assert r["xt_carry_pos"] == 0.0
-        assert r["xt_total_pos"] == 0.0
-        assert r["xt_total_net"] == 0.0
-        assert r["xt_against_pos"] == 0.0
-        assert r["xt_against_net"] == 0.0
+        assert r["xt_pass_pos"] is None
+        assert r["xt_carry_pos"] is None
+        assert r["xt_total_pos"] is None
+        assert r["xt_total_net"] is None
+        assert r["xt_against_pos"] is None
+        assert r["xt_against_net"] is None

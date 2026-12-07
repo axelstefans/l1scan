@@ -17,6 +17,10 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from api.core.roles import (
+    refresh_player_role_groups,
+    refresh_player_tournament_role_groups,
+)
 from .. import config
 from .gk_metrics import MIN_CLEAN_SHEET_MINUTES, _existing_tables, _resolve_on_pitch_interval
 from .match_lineups_backfill import (
@@ -32,6 +36,21 @@ logger = logging.getLogger(__name__)
 
 TOURNAMENTS: Tuple[str, ...] = ("Apertura", "Clausura")
 FINAL_THIRD_X_THRESHOLD: float = 200.0 / 3.0
+
+# FIFA standard pitch & penalty box constants (aligned with scraper/sources/team_metrics.py)
+PITCH_LENGTH_M: float = 105.0
+PITCH_WIDTH_M: float = 68.0
+PENALTY_BOX_LENGTH_M: float = 16.5
+PENALTY_BOX_HALF_WIDTH_M: float = 20.16  # 40.32m total width
+
+
+def is_shot_inside_fifa_box(coord_x: Optional[float], coord_y: Optional[float]) -> bool:
+    """Return True if raw Sofascore shot coordinates fall inside the FIFA 16.5 x 40.32m penalty box."""
+    if coord_x is None or coord_y is None:
+        return False
+    x_m = float(coord_x) * (PITCH_LENGTH_M / 100.0)
+    y_m = float(coord_y) * (PITCH_WIDTH_M / 100.0)
+    return x_m <= PENALTY_BOX_LENGTH_M and abs(y_m - (PITCH_WIDTH_M / 2.0)) <= PENALTY_BOX_HALF_WIDTH_M
 
 GK_ONLY_LINEUP_COLS: Tuple[str, ...] = (
     "saves", "saved_shots_inside_box", "high_claims",
@@ -406,7 +425,7 @@ def _compute_gk_tournament_conceded_and_cs(
         shots = goal_shots_map.get((mid, opp_is_home), [])
         if mins >= 90:
             for cx, cy in shots:
-                if cx is not None and cy is not None and float(cx) <= 16.5 and 21.1 <= float(cy) <= 78.9:
+                if is_shot_inside_fifa_box(cx, cy):
                     acc[1] += 1
                 else:
                     acc[2] += 1
@@ -433,7 +452,7 @@ def _compute_gk_tournament_conceded_and_cs(
         for idx in on_pitch_idx:
             if idx < len(shots):
                 cx, cy = shots[idx]
-                if cx is not None and cy is not None and float(cx) <= 16.5 and 21.1 <= float(cy) <= 78.9:
+                if is_shot_inside_fifa_box(cx, cy):
                     acc[1] += 1
                 else:
                     acc[2] += 1
@@ -543,9 +562,30 @@ def aggregate_player_tournament_stats(
     xg_map = {
         int(xr["player_id"]): float(xr["xg_sum"] or 0.0)
         for xr in conn.execute(
-            f"SELECT ps.player_id, SUM(psx.calculated_xg) AS xg_sum "
-            f"FROM player_shots ps JOIN player_shots_xg psx ON psx.shot_id = ps.shot_id "
-            f"WHERE ps.match_id IN ({ph}) AND psx.calculated_xg IS NOT NULL GROUP BY ps.player_id",
+            f"""
+            SELECT
+                ps.player_id,
+                SUM(
+                    CASE
+                        WHEN COALESCE(
+                            (ps.is_home = 1 AND pms.team_id = m.away_team_id)
+                            OR (ps.is_home = 0 AND pms.team_id = m.home_team_id),
+                            0
+                        ) = 0
+                        THEN psx.calculated_xg
+                        ELSE 0.0
+                    END
+                ) AS xg_sum
+            FROM player_shots ps
+            JOIN matches m ON m.match_id = ps.match_id
+            JOIN player_shots_xg psx ON psx.shot_id = ps.shot_id
+            LEFT JOIN player_match_stats pms
+                   ON pms.match_id = ps.match_id AND pms.player_id = ps.player_id
+            WHERE ps.match_id IN ({ph})
+              AND m.status = 'played'
+              AND psx.calculated_xg IS NOT NULL
+            GROUP BY ps.player_id
+            """,
             tuple(match_ids),
         ).fetchall()
     }
@@ -621,19 +661,57 @@ def compute_all_tournament_tables(
     conn: sqlite3.Connection,
     season_id: int = config.SEASON_ID,
     cache_dir: Path = DEFAULT_CACHE_DIR,
+    require_lineups_cache: bool = True,
 ) -> Dict[str, Any]:
     """Run gate check, NULL-vs-0 normalization, and full Apertura/Clausura aggregation."""
+    if not isinstance(conn, sqlite3.Connection):
+        return {"season_id": None, "skipped": True, "tournaments": {}}
+
     conn.row_factory = sqlite3.Row
     calculated_at = datetime.now(timezone.utc).isoformat()
-    payloads = verify_lineups_cache_gate(conn, season_id=season_id, cache_dir=cache_dir)
-    total_season_matches = len(payloads)
-    null_zero_audit = apply_lineups_null_zero_rule(conn, season_id=season_id, payloads=payloads)
+
+    null_zero_audit: Dict[str, Any]
+    if require_lineups_cache:
+        payloads = verify_lineups_cache_gate(conn, season_id=season_id, cache_dir=cache_dir)
+        total_season_matches = len(payloads)
+        null_zero_audit = apply_lineups_null_zero_rule(conn, season_id=season_id, payloads=payloads)
+    else:
+        try:
+            payloads = verify_lineups_cache_gate(conn, season_id=season_id, cache_dir=cache_dir)
+            total_season_matches = len(payloads)
+            null_zero_audit = apply_lineups_null_zero_rule(conn, season_id=season_id, payloads=payloads)
+        except RuntimeError as exc:
+            logger.warning(
+                "Lineups cache gate incomplete (%s); refreshing tournament aggregates without NULL-vs-0 backfill.",
+                exc,
+            )
+            row = conn.execute(
+                "SELECT COUNT(*) FROM matches WHERE season_id = ? AND status = 'played'",
+                (season_id,),
+            ).fetchone()
+            total_season_matches = int(row[0] or 0) if row else 0
+            null_zero_audit = {"skipped": True, "reason": str(exc)}
+            if total_season_matches == 0:
+                return {
+                    "season_id": season_id,
+                    "total_season_matches": 0,
+                    "null_zero_audit": null_zero_audit,
+                    "tournaments": {},
+                }
 
     tournament_reports: Dict[str, Any] = {}
     for tournament in TOURNAMENTS:
         match_ids = _get_tournament_match_ids(conn, season_id, tournament)
         if not match_ids:
-            raise RuntimeError(f"Tournament '{tournament}' has 0 played matches for season_id={season_id}.")
+            if require_lineups_cache:
+                raise RuntimeError(f"Tournament '{tournament}' has 0 played matches for season_id={season_id}.")
+            logger.info(
+                "Tournament '%s' has 0 played matches for season_id=%d; skipping.",
+                tournament,
+                season_id,
+            )
+            tournament_reports[tournament] = {"matches": 0, "skipped": True}
+            continue
 
         conn.execute("PRAGMA foreign_keys = OFF")
         try:
@@ -663,11 +741,22 @@ def compute_all_tournament_tables(
             "percentiles": pct_report,
         }
 
+    roles_refreshed: Dict[str, Any] = {}
+    objects = {
+        str(r[0])
+        for r in conn.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')").fetchall()
+    }
+    if {"player_role_groups", "player_role_groups_v"}.issubset(objects):
+        roles_refreshed["annual"] = refresh_player_role_groups(conn)
+    if {"player_tournament_role_groups", "player_tournament_role_groups_v"}.issubset(objects):
+        roles_refreshed["tournament"] = refresh_player_tournament_role_groups(conn, season_id=season_id)
+
     return {
         "season_id": season_id,
         "total_season_matches": total_season_matches,
         "null_zero_audit": null_zero_audit,
         "tournaments": tournament_reports,
+        "roles_refreshed": roles_refreshed,
     }
 
 

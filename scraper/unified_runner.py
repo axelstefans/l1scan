@@ -20,6 +20,10 @@ PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
+from api.core.roles import (
+    refresh_player_role_groups,
+    refresh_player_tournament_role_groups,
+)
 from scraper.db import get_connection
 from scraper.http_client import SofaScoreAPIClient
 from scraper.sources.matches import scrape_and_store_matches
@@ -27,6 +31,9 @@ from scraper.sources.match_period_stats import scrape_and_store_match_period_sta
 from scraper.sources.shotmap import scrape_and_store_shotmaps
 from scraper.sources.referees import scrape_and_store_referees
 from scraper.sources.team_metrics import recompute_match_team_metrics
+from scraper.sources.xt_aggregation import compute_and_store_xt
+from scraper.sources.xt_percentiles import compute_and_store_xt_percentiles
+from scraper.sources.tournament_stats import compute_all_tournament_tables
 from scraper.sources.flashscore import (
     get_pending_flashscore_matches,
     sync_single_match_by_event_id,
@@ -220,6 +227,14 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
         parser.error("Argument --recent DIAS must be a positive integer (> 0)")
 
     return args
+
+
+def _existing_tables(conn: sqlite3.Connection) -> Set[str]:
+    """Returns the set of table names currently present in the SQLite database."""
+    rows = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type IN ('table', 'view')"
+    ).fetchall()
+    return {str(r[0]) for r in rows}
 
 
 def query_scoped_matches(
@@ -483,7 +498,22 @@ def run_pipeline(args: argparse.Namespace) -> int:
                     "affected_matches_count": len(played_matches),
                     "affected_matches": [m["match_id"] for m in played_matches],
                     "team_metrics_action": f"Would recompute {len(played_matches) * 2} team_match_metrics rows via recompute_match_team_metrics",
-                    "percentiles_note": "Player percentiles require full distribution recalculation; not triggered in incremental scope",
+                    "xt_action": (
+                        "Would refresh xT grid, player_*_xt, team_match_metrics.xt_*, and xT percentiles"
+                        if played_matches
+                        else "Skipped (no played matches in scope)"
+                    ),
+                    "tournament_stats_action": (
+                        "Would refresh player_tournament_xt, player_tournament_stats, and tournament percentiles"
+                        if played_matches
+                        else "Skipped (no played matches in scope)"
+                    ),
+                    "roles_action": (
+                        "Would refresh player_role_groups and player_tournament_role_groups"
+                        if played_matches
+                        else "Skipped (no played matches in scope)"
+                    ),
+                    "percentiles_note": "Base season percentiles require full distribution run; xT and tournament tables chain automatically when played matches are updated",
                     "duration": round(time.time() - t_agg, 3),
                 })
             else:
@@ -494,6 +524,62 @@ def run_pipeline(args: argparse.Namespace) -> int:
                     except Exception as e:
                         logger.error(f"Error recomputing metrics for match {m['match_id']}: {e}")
                         agg_phase["errors"].append(f"Match {m['match_id']}: {e}")
+
+                if played_matches:
+                    tables = _existing_tables(conn)
+                    xt_required = {"xt_grid_cells", "player_passes", "player_match_xt", "player_season_xt"}
+                    if xt_required.issubset(tables):
+                        try:
+                            agg_phase["xt"] = compute_and_store_xt(conn)
+                            if {"player_season_percentiles", "player_season_role_percentiles", "player_season_stats"}.issubset(tables):
+                                agg_phase["xt_percentiles"] = compute_and_store_xt_percentiles(conn)
+                        except Exception as e:
+                            logger.error(f"Error refreshing xT aggregates: {e}")
+                            agg_phase["errors"].append(f"xT error: {e}")
+                    else:
+                        agg_phase["xt"] = {"skipped": True, "reason": "xT tables not present in database"}
+
+                    tourn_required = {
+                        "player_tournament_stats",
+                        "player_tournament_xt",
+                        "player_tournament_percentiles",
+                        "player_tournament_role_percentiles",
+                        "player_match_stats",
+                        "player_match_xt",
+                        "players",
+                    }
+                    if tourn_required.issubset(tables):
+                        try:
+                            agg_phase["tournament_stats"] = compute_all_tournament_tables(
+                                conn, require_lineups_cache=False
+                            )
+                        except Exception as e:
+                            logger.error(f"Error refreshing tournament tables: {e}")
+                            agg_phase["errors"].append(f"Tournament stats error: {e}")
+                    else:
+                        agg_phase["tournament_stats"] = {
+                            "skipped": True,
+                            "reason": "tournament tables not present in database",
+                        }
+
+                    roles_result: Dict[str, Any] = {}
+                    if {"player_role_groups", "player_role_groups_v"}.issubset(tables):
+                        try:
+                            roles_result["annual"] = refresh_player_role_groups(conn)
+                        except Exception as e:
+                            logger.error(f"Error refreshing player_role_groups: {e}")
+                            agg_phase["errors"].append(f"Annual roles error: {e}")
+                    if {"player_tournament_role_groups", "player_tournament_role_groups_v"}.issubset(tables):
+                        try:
+                            roles_result["tournament"] = refresh_player_tournament_role_groups(conn, season_id=88529)
+                        except Exception as e:
+                            logger.error(f"Error refreshing player_tournament_role_groups: {e}")
+                            agg_phase["errors"].append(f"Tournament roles error: {e}")
+                    agg_phase["roles"] = (
+                        roles_result
+                        if roles_result
+                        else {"skipped": True, "reason": "role tables/views not present in database"}
+                    )
 
                 agg_phase["recomputed_matches"] = len(played_matches)
                 agg_phase["rows_recomputed"] = recomputed_count
@@ -587,9 +673,33 @@ def print_runner_report(summary: Dict[str, Any]) -> None:
     if p3.get("status") == "dry_run":
         print(f"     Target Fixtures  : {p3.get('affected_matches_count', 0)}")
         print(f"     Team Metrics     : {p3.get('team_metrics_action')}")
+        if p3.get("xt_action"):
+            print(f"     xT Chaining      : {p3.get('xt_action')}")
+        if p3.get("tournament_stats_action"):
+            print(f"     Tournament Stats : {p3.get('tournament_stats_action')}")
+        if p3.get("roles_action"):
+            print(f"     Tactical Roles   : {p3.get('roles_action')}")
         print(f"     Player Percentile: {p3.get('percentiles_note')}")
     else:
         print(f"     Metrics Updated  : {p3.get('recomputed_matches', 0)} matches ({p3.get('rows_recomputed', 0)} rows)")
+        if "xt" in p3:
+            xt_info = p3["xt"]
+            if xt_info.get("skipped"):
+                print(f"     xT Chaining      : SKIPPED ({xt_info.get('reason')})")
+            else:
+                print(f"     xT Chaining      : OK ({xt_info.get('cells', 0)} cells, {xt_info.get('player_seasons', 0)} players)")
+        if "tournament_stats" in p3:
+            ts_info = p3["tournament_stats"]
+            if ts_info.get("skipped"):
+                print(f"     Tournament Stats : SKIPPED ({ts_info.get('reason')})")
+            else:
+                print(f"     Tournament Stats : OK ({len(ts_info.get('tournaments', {}))} tournaments)")
+        if "roles" in p3:
+            r_info = p3["roles"]
+            if r_info.get("skipped"):
+                print(f"     Tactical Roles   : SKIPPED ({r_info.get('reason')})")
+            else:
+                print(f"     Tactical Roles   : OK (annual={r_info.get('annual', 0)}, tournament={r_info.get('tournament', 0)})")
 
     print("-" * 65)
     print(f" Total Duration       : {summary['total_duration']}s")

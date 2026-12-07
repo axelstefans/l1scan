@@ -84,7 +84,7 @@ def _seed_player(
             xt_carry_pos, xt_carry_net, xt_total_pos, xt_total_net,
             xt_total_pos_p90, xt_pass_pos_p90, xt_carry_pos_p90, xt_total_net_p90,
             prog_xt_passes, prog_xt_carries, model_version, calculated_at
-        ) VALUES (?, ?, 1, ?, ?, ?, 0.0, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 'v1.0-xt', '2026-03-01')
+        ) VALUES (?, ?, 1, ?, ?, ?, 0.0, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 'v1.1-xt', '2026-03-01')
         """,
         (
             player_id,

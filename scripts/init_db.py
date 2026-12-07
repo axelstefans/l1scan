@@ -1,6 +1,7 @@
 """
-Inicializa el esquema de la base de datos SQLite de L1Scan y aplica todas
-las migraciones secuenciales de migrations/ (001 a 024) de forma idempotente.
+Inicializa el esquema de la base de datos SQLite de L1Scan, aplica todas las
+migraciones secuenciales de migrations/ de forma idempotente y sincroniza el
+esquema de roles tácticos (position_role_map, vistas y tablas materializadas).
 """
 
 import logging
@@ -15,7 +16,7 @@ if str(PROJECT_ROOT) not in sys.path:
 
 load_dotenv(PROJECT_ROOT / ".env")
 
-from scraper.db import get_connection, run_migrations
+from scraper.db import get_connection, run_migrations, sync_roles_schema
 
 logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
@@ -35,6 +36,7 @@ def init_database(db_path: str | None = None) -> int:
     conn = get_connection(target_db)
     try:
         run_migrations(conn, migrations_dir)
+        sync_roles_schema(conn)
         version_row = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()
         final_version = int(version_row[0]) if version_row and version_row[0] is not None else 0
         tables_count = conn.execute(

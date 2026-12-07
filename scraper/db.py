@@ -14,6 +14,23 @@ def get_connection(db_path: str) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     return conn
 
+def sync_roles_schema(conn: sqlite3.Connection) -> bool:
+    """Synchronizes position_role_map and role views/tables in batch mode when core tables exist."""
+    existing_tables = {
+        row[0]
+        for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        ).fetchall()
+    }
+    if not {"players", "player_match_stats", "matches"}.issubset(existing_tables):
+        return False
+
+    from api.core.roles import init_roles_schema
+
+    init_roles_schema(conn)
+    return True
+
+
 def run_migrations(conn: sqlite3.Connection, migrations_dir: str):
     """Discovers and runs SQL migrations in numerical order."""
     conn.execute('''
@@ -51,6 +68,8 @@ def run_migrations(conn: sqlite3.Connection, migrations_dir: str):
             except Exception as e:
                 logger.error(f"Error applying migration {filename}: {e}")
                 raise
+
+    sync_roles_schema(conn)
 
 def log_scrape(conn: sqlite3.Connection, resource_type: str, resource_key: str, status: str, http_status_code: int = None, error_message: str = None, response_size_bytes: int = None):
     """Logs an attempted HTTP/browser fetch."""

@@ -1,27 +1,43 @@
 """
-Pure mathematical primitives for the Markovian 12x8 Expected Threat (xT) model (v1.0-xt).
+Pure mathematical primitives for the Markovian 12x8 Expected Threat (xT) model (v1.1-xt).
 No database or I/O dependencies.
 """
 
 import logging
-from typing import Tuple
+import math
+from typing import Optional, Tuple
 import numpy as np
 
 logger = logging.getLogger(__name__)
 
-MODEL_VERSION = "v1.0-xt"
+MODEL_VERSION = "v1.1-xt"
 GRID_COLS = 12
 GRID_ROWS = 8
 NUM_CELLS = GRID_COLS * GRID_ROWS
 SHRINKAGE_M = 10.0
 OPEN_PLAY_SHOT_SITUATIONS = ("assisted", "regular", "fast-break")
 
+# FIFA pitch dimensions and empirically calibrated logistic geometric shot prior
+# (fitted on Liga 1 2023-2026 open-play non-own-goal shots under xG v1.1-pipeline).
+PITCH_LENGTH_M = 105.0
+PITCH_WIDTH_M = 68.0
+GOAL_WIDTH_M = 7.32
+PRIOR_INTERCEPT = -1.6781
+PRIOR_DIST_COEF = -0.0761
+PRIOR_ANGLE_COEF = 1.5199
+
 
 def is_corner_g1(x_start: float, y_start: float) -> bool:
-    """Returns True if (x_start, y_start) falls in the G1 corner region."""
+    """
+    Returns True if (x_start, y_start) falls in an excluded corner region:
+      - Defensive corner (G1): x <= 1.0 and (y <= 1.0 or y >= 99.0)
+      - Attacking corner (expanded v1.1): x >= 98.0 and (y <= 2.0 or y >= 98.0)
+    """
     x = float(x_start)
     y = float(y_start)
-    return (x <= 1.0 or x >= 99.0) and (y <= 1.0 or y >= 99.0)
+    in_def_corner = x <= 1.0 and (y <= 1.0 or y >= 99.0)
+    in_atk_corner = x >= 98.0 and (y <= 2.0 or y >= 98.0)
+    return in_def_corner or in_atk_corner
 
 
 def align_shot_coords(coord_x: float, coord_y: float) -> Tuple[float, float]:
@@ -29,10 +45,21 @@ def align_shot_coords(coord_x: float, coord_y: float) -> Tuple[float, float]:
     return 100.0 - float(coord_x), 100.0 - float(coord_y)
 
 
-def coord_to_cell(x: float, y: float) -> Tuple[int, int]:
-    """Maps (x, y) in [0, 100] to (col_idx in 0..11, row_idx in 0..7)."""
-    col_idx = int(np.clip(np.floor(float(x) / 100.0 * GRID_COLS), 0, GRID_COLS - 1))
-    row_idx = int(np.clip(np.floor(float(y) / 100.0 * GRID_ROWS), 0, GRID_ROWS - 1))
+def coord_to_cell(x: float, y: float) -> Optional[Tuple[int, int]]:
+    """
+    Maps (x, y) strictly inside [0, 100] to (col_idx in 0..11, row_idx in 0..7).
+    Returns None if either coordinate is None, non-finite, or outside [0, 100].
+    """
+    if x is None or y is None:
+        return None
+    xf = float(x)
+    yf = float(y)
+    if not (math.isfinite(xf) and math.isfinite(yf)):
+        return None
+    if xf < 0.0 or xf > 100.0 or yf < 0.0 or yf > 100.0:
+        return None
+    col_idx = min(int(math.floor(xf / 100.0 * GRID_COLS)), GRID_COLS - 1)
+    row_idx = min(int(math.floor(yf / 100.0 * GRID_ROWS)), GRID_ROWS - 1)
     return col_idx, row_idx
 
 
@@ -46,6 +73,33 @@ def flat_idx_to_cell(flat_idx: int) -> Tuple[int, int]:
     return int(flat_idx) // GRID_ROWS, int(flat_idx) % GRID_ROWS
 
 
+def compute_geometric_shot_prior(col_idx: int, row_idx: int) -> float:
+    """
+    Computes a symmetric geometric open-play xG prior for the center of cell
+    (col_idx, row_idx) using FIFA pitch distance and visible goal angle.
+    """
+    x_center = ((float(col_idx) + 0.5) / float(GRID_COLS)) * 100.0
+    y_center = ((float(row_idx) + 0.5) / float(GRID_ROWS)) * 100.0
+    dx = (100.0 - x_center) * (PITCH_LENGTH_M / 100.0)
+    dy = abs(y_center - 50.0) * (PITCH_WIDTH_M / 100.0)
+    distance_m = math.hypot(dx, dy)
+    goal_half = GOAL_WIDTH_M / 2.0
+    angle_rad = math.atan2(GOAL_WIDTH_M * dx, dx * dx + dy * dy - goal_half * goal_half)
+    if angle_rad < 0.0:
+        angle_rad += math.pi
+    logit = PRIOR_INTERCEPT + PRIOR_DIST_COEF * distance_m + PRIOR_ANGLE_COEF * angle_rad
+    return 1.0 / (1.0 + math.exp(-logit))
+
+
+def compute_geometric_shot_prior_grid() -> np.ndarray:
+    """Returns the full (GRID_COLS, GRID_ROWS) geometric shot-value prior matrix."""
+    prior = np.zeros((GRID_COLS, GRID_ROWS), dtype=float)
+    for c in range(GRID_COLS):
+        for r in range(GRID_ROWS):
+            prior[c, r] = compute_geometric_shot_prior(c, r)
+    return prior
+
+
 def compute_shot_values_eb(
     hist_shot_counts: np.ndarray,
     hist_shot_xg_sums: np.ndarray,
@@ -53,22 +107,22 @@ def compute_shot_values_eb(
 ) -> np.ndarray:
     """
     Computes Empirical Bayes shot value V_shot(z) on a (GRID_COLS, GRID_ROWS) grid:
-        V_shot(z) = (n_z * xG_mean_z + m * mu_col(z)) / (n_z + m)
-    where mu_col(z) is the mean calculated_xg across all historical open-play shots
-    in column col_idx (0.0 if the column has 0 shots).
+        V_shot(z) = (xg_sum_z + m * mu_geom(z)) / (n_z + m)
+    where mu_geom(z) is the cell-center geometric prior based on FIFA distance
+    and goal angle, preserving left-right symmetry and avoiding corner inflation.
     """
+    prior_grid = compute_geometric_shot_prior_grid()
     v_shot = np.zeros((GRID_COLS, GRID_ROWS), dtype=float)
+    m_val = float(m)
     for c in range(GRID_COLS):
-        col_shots = float(np.sum(hist_shot_counts[c, :]))
-        col_xg_sum = float(np.sum(hist_shot_xg_sums[c, :]))
-        mu_col = (col_xg_sum / col_shots) if col_shots > 0.0 else 0.0
-        if col_shots == 0.0 and m > 0.0:
-            v_shot[c, :] = 0.0
-            continue
         for r in range(GRID_ROWS):
             n_z = float(hist_shot_counts[c, r])
             xg_sum_z = float(hist_shot_xg_sums[c, r])
-            v_shot[c, r] = (xg_sum_z + m * mu_col) / (n_z + m)
+            denom = n_z + m_val
+            if denom > 0.0:
+                v_shot[c, r] = (xg_sum_z + m_val * float(prior_grid[c, r])) / denom
+            else:
+                v_shot[c, r] = 0.0
     return v_shot
 
 

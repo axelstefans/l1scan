@@ -27,7 +27,11 @@ from scraper.sources.percentiles import compute_and_store_percentiles
 from scraper.sources.role_percentiles import compute_and_store_role_percentiles
 from scraper.sources.xt_aggregation import compute_and_store_xt
 from scraper.sources.xt_percentiles import compute_and_store_xt_percentiles
-from api.core.roles import refresh_player_role_groups
+from scraper.sources.tournament_stats import compute_all_tournament_tables
+from api.core.roles import (
+    refresh_player_role_groups,
+    refresh_player_tournament_role_groups,
+)
 from scraper.sources.heatmap import scrape_and_store_heatmaps
 from scraper.sources.match_period_stats import scrape_and_store_match_period_stats
 from scraper.sources.team_metrics import recompute_all_team_metrics, recompute_match_team_metrics
@@ -51,6 +55,7 @@ def main(argv=None):
     parser.add_argument("--shotmap-only", action="store_true", help="Run only the shotmap pipeline step")
     parser.add_argument("--percentiles-only", action="store_true", help="Run only the percentiles calculation pipeline step")
     parser.add_argument("--xt-only", action="store_true", help="Run only the Expected Threat (xT) calculation pipeline step")
+    parser.add_argument("--tournament-stats-only", action="store_true", help="Run only the Apertura/Clausura tournament stats, xT, and percentiles step")
     parser.add_argument("--heatmaps-only", action="store_true", help="Run only the heatmaps pipeline step")
     parser.add_argument("--period-stats-only", action="store_true", help="Run only the match period stats pipeline step")
     parser.add_argument("--team-metrics-only", action="store_true", help="Run only the team match metrics calculation pipeline step")
@@ -109,6 +114,7 @@ def main(argv=None):
     if args.match_stats_only or args.full:
         scrape_and_store_match_stats(conn, api_client.sofascore, matches)
         refresh_player_role_groups(conn)
+        refresh_player_tournament_role_groups(conn)
 
     if args.period_stats_only or args.full:
         scrape_and_store_match_period_stats(conn, api_client, matches, test_mode=args.test_mode)
@@ -125,6 +131,7 @@ def main(argv=None):
     if args.spatial_only or args.full:
         scrape_and_store_spatial_events(conn, api_client, matches)
         refresh_player_role_groups(conn)
+        refresh_player_tournament_role_groups(conn)
 
     if args.shotmap_only or args.full:
         scrape_and_store_shotmaps(conn, api_client, test_mode=False)
@@ -135,13 +142,21 @@ def main(argv=None):
         else:
             recompute_all_team_metrics(conn)
 
+    if args.xt_only or args.full or args.team_metrics_only:
+        compute_and_store_xt(conn)
+
     if args.percentiles_only or args.full:
         compute_and_store_percentiles(conn)
         compute_and_store_role_percentiles(conn)
-
-    if args.xt_only or args.full:
-        compute_and_store_xt(conn)
         compute_and_store_xt_percentiles(conn)
+    elif args.xt_only:
+        compute_and_store_xt_percentiles(conn)
+
+    if args.tournament_stats_only or args.full:
+        compute_all_tournament_tables(
+            conn,
+            require_lineups_cache=bool(args.tournament_stats_only),
+        )
 
     if args.heatmaps_only or args.full:
         scrape_and_store_heatmaps(conn, api_client)

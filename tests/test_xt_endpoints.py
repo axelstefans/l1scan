@@ -243,7 +243,7 @@ def _create_synthetic_xt_db() -> sqlite3.Connection:
             x_min, x_max = col * (100.0 / 12.0), (col + 1) * (100.0 / 12.0)
             y_min, y_max = row * 12.5, (row + 1) * 12.5
             cur.execute(
-                "INSERT INTO xt_grid_cells (season_id, model_version, col_idx, row_idx, x_min, x_max, y_min, y_max, xt_value, calculated_at) VALUES (88529, 'v1.0-xt', ?, ?, ?, ?, ?, ?, ?, '2026-01-01')",
+                "INSERT INTO xt_grid_cells (season_id, model_version, col_idx, row_idx, x_min, x_max, y_min, y_max, xt_value, calculated_at) VALUES (88529, 'v1.1-xt', ?, ?, ?, ?, ?, ?, ?, '2026-01-01')",
                 (col, row, x_min, x_max, y_min, y_max, 0.01 * col),
             )
 
@@ -259,8 +259,8 @@ def _create_synthetic_xt_db() -> sqlite3.Connection:
     cur.execute("INSERT INTO player_season_stats VALUES (20, 900, 85.0)")
     cur.execute("INSERT INTO player_season_percentiles VALUES (10, 95.0, 90.0, 92.0)")
     cur.execute("INSERT INTO player_season_percentiles VALUES (20, 60.0, 65.0, 50.0)")
-    cur.execute("INSERT INTO player_season_xt VALUES (10, 88529, 1, 900, 4.0, 3.5, 0.2, 2.0, 1.9, 6.0, 5.4, 0.600, 0.400, 0.200, 0.540, 25, 12, 'v1.0-xt', '2026-01-01')")
-    cur.execute("INSERT INTO player_season_xt VALUES (20, 88529, 2, 900, 2.0, 1.5, 0.1, 1.0, 0.9, 3.0, 2.4, 0.300, 0.200, 0.100, 0.240, 14, 7, 'v1.0-xt', '2026-01-01')")
+    cur.execute("INSERT INTO player_season_xt VALUES (10, 88529, 1, 900, 4.0, 3.5, 0.2, 2.0, 1.9, 6.0, 5.4, 0.600, 0.400, 0.200, 0.540, 25, 12, 'v1.1-xt', '2026-01-01')")
+    cur.execute("INSERT INTO player_season_xt VALUES (20, 88529, 2, 900, 2.0, 1.5, 0.1, 1.0, 0.9, 3.0, 2.4, 0.300, 0.200, 0.100, 0.240, 14, 7, 'v1.1-xt', '2026-01-01')")
     cur.execute("INSERT INTO player_match_stats VALUES (501, 10, 1, 90)")
 
     # Spatial events for Player 10 in match 501 (col 6 -> col 9: +0.03 pass; col 5 -> col 8: +0.03 carry; corner at x=99, y=1 excluded)
@@ -351,7 +351,7 @@ def test_live_xt_rankings_zones_and_season_stats_invariants():
     rz = client.get(f"/api/v1/players/{leader_id}/xt-zones")
     assert rz.status_code == 200
     zdata = rz.json()
-    assert zdata["model_version"] == "v1.0-xt"
+    assert zdata["model_version"] == "v1.1-xt"
     assert len(zdata["cells"]) == 96
     assert [(c["col_idx"], c["row_idx"]) for c in zdata["cells"]] == sorted((c["col_idx"], c["row_idx"]) for c in zdata["cells"])
     assert abs(sum(c["xt_total_pos"] for c in zdata["cells"]) - zdata["xt_total_pos"]) < 1e-5

@@ -1,5 +1,5 @@
 """
-SQL extraction, batch aggregation, and persistence for Markovian Expected Threat (v1.0-xt).
+SQL extraction, batch aggregation, and persistence for Markovian Expected Threat (v1.1-xt).
 Note: Verified via PRAGMA table_info(player_match_xt) and PRAGMA table_info(player_season_xt)
 that xt_received_pos and xt_received_net were omitted in migration 025; insertions omit them.
 """
@@ -173,22 +173,23 @@ def compute_and_store_xt(
     calculated_at = datetime.now(timezone.utc).isoformat()
     cursor = conn.cursor()
 
-    # 0. Idempotent cleanup for target season
+    # 0. Idempotent cleanup for target season (purge any prior model_version in xt_grid_cells
+    #    and initialize non-spatial matches in team_match_metrics.xt_* to NULL)
     cursor.execute(
-        "DELETE FROM xt_grid_cells WHERE season_id = ? AND model_version = ?",
-        (target_season, model_version),
+        "DELETE FROM xt_grid_cells WHERE season_id = ?",
+        (target_season,),
     )
     cursor.execute("DELETE FROM player_match_xt WHERE season_id = ?", (target_season,))
     cursor.execute("DELETE FROM player_season_xt WHERE season_id = ?", (target_season,))
     cursor.execute(
         """
         UPDATE team_match_metrics
-        SET xt_pass_pos = 0.0,
-            xt_carry_pos = 0.0,
-            xt_total_pos = 0.0,
-            xt_total_net = 0.0,
-            xt_against_pos = 0.0,
-            xt_against_net = 0.0
+        SET xt_pass_pos = NULL,
+            xt_carry_pos = NULL,
+            xt_total_pos = NULL,
+            xt_total_net = NULL,
+            xt_against_pos = NULL,
+            xt_against_net = NULL
         WHERE season_id = ?
         """,
         (target_season,),
@@ -216,7 +217,7 @@ def compute_and_store_xt(
     hist_shot_counts = np.zeros((GRID_COLS, GRID_ROWS), dtype=int)
     hist_shot_xg_sums = np.zeros((GRID_COLS, GRID_ROWS), dtype=float)
 
-    # 2. Load historical open-play shots + season spatial shots
+    # 2. Load historical open-play non-own-goal shots + season spatial shots
     shot_rows = cursor.execute(
         """
         SELECT
@@ -229,17 +230,28 @@ def compute_and_store_xt(
         FROM player_shots ps
         JOIN player_shots_xg psx ON ps.shot_id = psx.shot_id
         JOIN matches m ON ps.match_id = m.match_id
+        LEFT JOIN player_match_stats pms
+               ON ps.match_id = pms.match_id
+              AND ps.player_id = pms.player_id
         WHERE m.status = 'played'
           AND ps.situation IN ('assisted', 'regular', 'fast-break')
           AND ps.coord_x IS NOT NULL
           AND ps.coord_y IS NOT NULL
           AND psx.calculated_xg IS NOT NULL
+          AND COALESCE(
+              (ps.is_home = 1 AND pms.team_id = m.away_team_id)
+              OR (ps.is_home = 0 AND pms.team_id = m.home_team_id),
+              0
+          ) = 0
         """
     ).fetchall()
 
     for sr in shot_rows:
         x_al, y_al = align_shot_coords(sr["coord_x"], sr["coord_y"])
-        c_idx, r_idx = coord_to_cell(x_al, y_al)
+        cell = coord_to_cell(x_al, y_al)
+        if cell is None:
+            continue
+        c_idx, r_idx = cell
         xg_val = float(sr["calculated_xg"])
         hist_shot_counts[c_idx, r_idx] += 1
         hist_shot_xg_sums[c_idx, r_idx] += xg_val
@@ -268,10 +280,16 @@ def compute_and_store_xt(
             xs, ys = float(pr["x_start"]), float(pr["y_start"])
             if is_corner_g1(xs, ys):
                 continue
-            c_start, r_start = coord_to_cell(xs, ys)
+            origin = coord_to_cell(xs, ys)
+            if origin is None:
+                continue
+            c_start, r_start = origin
             is_succ = bool(pr["is_successful"])
             if is_succ and pr["x_end"] is not None and pr["y_end"] is not None:
-                c_end, r_end = coord_to_cell(float(pr["x_end"]), float(pr["y_end"]))
+                dest = coord_to_cell(float(pr["x_end"]), float(pr["y_end"]))
+                if dest is None:
+                    continue
+                c_end, r_end = dest
                 move_succ_count[c_start, r_start] += 1
                 move_transitions[
                     cell_to_flat_idx(c_start, r_start),
@@ -304,8 +322,12 @@ def compute_and_store_xt(
             xs, ys = float(cr["x_start"]), float(cr["y_start"])
             if is_corner_g1(xs, ys):
                 continue
-            c_start, r_start = coord_to_cell(xs, ys)
-            c_end, r_end = coord_to_cell(float(cr["x_end"]), float(cr["y_end"]))
+            origin = coord_to_cell(xs, ys)
+            dest = coord_to_cell(float(cr["x_end"]), float(cr["y_end"]))
+            if origin is None or dest is None:
+                continue
+            c_start, r_start = origin
+            c_end, r_end = dest
             move_succ_count[c_start, r_start] += 1
             move_transitions[
                 cell_to_flat_idx(c_start, r_start),

@@ -144,7 +144,8 @@ def test_migration_030_dedup_indexes_and_dead_objects():
         run_migrations(conn, MIGRATIONS_DIR)
 
         max_ver = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
-        assert max_ver == 30
+        assert max_ver >= 30
+        assert conn.execute("SELECT 1 FROM schema_version WHERE version = 30").fetchone() is not None
 
         # Verificar conservacion exacta de MIN(id) tras deduplicacion
         pbc_ids = [r[0] for r in conn.execute("SELECT id FROM player_ball_carries ORDER BY id").fetchall()]
@@ -201,7 +202,7 @@ def test_migration_030_dedup_indexes_and_dead_objects():
 
         # Idempotencia en segunda corrida
         run_migrations(conn, MIGRATIONS_DIR)
-        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 30
+        assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == max_ver
     finally:
         conn.close()
 
