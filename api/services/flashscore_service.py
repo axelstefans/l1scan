@@ -7,7 +7,13 @@ import sqlite3
 import logging
 
 from scraper.flashscore_parser import ALL_STAT_COLUMNS
-from api.repositories.team_repo import ACTIVE_SEASON_ID, _build_context_clause
+from api.repositories.team_repo import (
+    ACTIVE_SEASON_ID,
+    _build_context_clause,
+    _build_flashscore_valid_row_clause,
+    _build_tournament_expr,
+    _table_has_columns,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -51,12 +57,15 @@ def get_match_flashscore_stats(
         (match_id,)
     ).fetchone()
 
-    # 2. Query flashscore_match_team_stats by match_id
+    # 2. Query flashscore_match_team_stats by match_id (excluding corrupt all-zeros / zero-coverage rows)
+    valid_row_clause = _build_flashscore_valid_row_clause(db_conn, alias="t", match_alias="m")
     stats_rows = cursor.execute(
-        """
-        SELECT *
-        FROM flashscore_match_team_stats
-        WHERE match_id = ?
+        f"""
+        SELECT t.*
+        FROM flashscore_match_team_stats t
+        LEFT JOIN matches m ON t.match_id = m.match_id
+        WHERE t.match_id = ?
+          {valid_row_clause}
         """,
         (match_id,)
     ).fetchall()
@@ -67,10 +76,12 @@ def get_match_flashscore_stats(
         for col_name in ("flashscore_event_id", "flashscore_id"):
             if col_name in keys and match_row[col_name]:
                 stats_rows = cursor.execute(
-                    """
-                    SELECT *
-                    FROM flashscore_match_team_stats
-                    WHERE flashscore_event_id = ?
+                    f"""
+                    SELECT t.*
+                    FROM flashscore_match_team_stats t
+                    LEFT JOIN matches m ON t.match_id = m.match_id
+                    WHERE t.flashscore_event_id = ?
+                      {valid_row_clause}
                     """,
                     (match_row[col_name],)
                 ).fetchall()
@@ -183,13 +194,14 @@ def get_team_flashscore_summary(
 
     team_name = team_row["name"]
 
-    # Tournament filter clause
+    # Tournament filter clause (prefer team_match_metrics.tournament, fallback to match_date month)
     norm_tourn = tournament.strip().lower() if tournament else "all"
     tourn_clause = ""
     tourn_params: List[Any] = []
     if norm_tourn in ("apertura", "clausura"):
         target_tourn = "Apertura" if norm_tourn == "apertura" else "Clausura"
-        tourn_clause = "AND CASE WHEN strftime('%m', m.match_date) >= '06' THEN 'Clausura' ELSE 'Apertura' END = ?"
+        tourn_expr = _build_tournament_expr(db_conn, match_alias="m")
+        tourn_clause = f"AND {tourn_expr} = ?"
         tourn_params = [target_tourn]
 
     # Venue filter clause
@@ -211,8 +223,53 @@ def get_team_flashscore_summary(
         norm_cf = "all"
     ctx_clause, ctx_params = _build_context_clause(norm_cf, team_id=team_id, table_alias="m")
 
+    # Data-driven exclusion of corrupt all-zeros / zero-coverage Flashscore rows
+    valid_row_clause = _build_flashscore_valid_row_clause(db_conn, alias="t", match_alias="m")
+
+    # Own goals conceded per match/team (discount own goals from ALL goals_prevented, matching build_gk_xgot_cte)
+    has_own_goal_incidents = _table_has_columns(
+        db_conn, "match_goal_incidents", ("match_id", "team_id", "incident_type")
+    )
+    if has_own_goal_incidents:
+        og_cte = """
+    WITH own_goals_against AS (
+        SELECT
+            mgi.match_id,
+            CASE
+                WHEN mgi.team_id = m.home_team_id THEN m.away_team_id
+                ELSE m.home_team_id
+            END AS team_id,
+            COUNT(*) AS og_against
+        FROM match_goal_incidents mgi
+        JOIN matches m ON m.match_id = mgi.match_id
+        WHERE LOWER(COALESCE(mgi.incident_type, '')) = 'owngoal'
+          AND m.status = 'played'
+        GROUP BY
+            mgi.match_id,
+            CASE
+                WHEN mgi.team_id = m.home_team_id THEN m.away_team_id
+                ELSE m.home_team_id
+            END
+    )
+        """
+        og_join = """
+    LEFT JOIN own_goals_against oga
+        ON oga.match_id = t.match_id
+       AND oga.team_id = t.team_id
+        """
+        effective_gc_expr = (
+            "CASE WHEN t.period = 'ALL' "
+            "THEN MAX(0, t.goals_conceded - COALESCE(oga.og_against, 0)) "
+            "ELSE t.goals_conceded END"
+        )
+    else:
+        og_cte = ""
+        og_join = ""
+        effective_gc_expr = "t.goals_conceded"
+
     # 2. Query aggregated metrics grouped by period, joining opponent's metrics
     agg_query = f"""
+    {og_cte}
     SELECT
         t.period,
         COUNT(DISTINCT t.flashscore_event_id) AS match_count,
@@ -228,6 +285,14 @@ def get_team_flashscore_summary(
         AVG(t.touches_in_box) AS avg_touches_in_box,
         AVG(t.crosses_total) AS avg_crosses_total,
         AVG(t.crosses_completed) AS avg_crosses_completed,
+        SUM(
+            CASE WHEN t.crosses_total IS NOT NULL AND t.crosses_completed IS NOT NULL
+            THEN t.crosses_total ELSE NULL END
+        ) AS sum_crosses_total,
+        SUM(
+            CASE WHEN t.crosses_total IS NOT NULL AND t.crosses_completed IS NOT NULL
+            THEN t.crosses_completed ELSE NULL END
+        ) AS sum_crosses_completed,
         COUNT(t.headed_goals) AS headed_goals_nn,
         SUM(t.headed_goals) AS total_headed_goals,
         COUNT(t.big_chances) AS big_chances_nn,
@@ -247,16 +312,22 @@ def get_team_flashscore_summary(
         SUM(
             CASE WHEN COALESCE(t.xgot_faced, opp.xgot) IS NOT NULL AND t.goals_conceded IS NOT NULL
             THEN t.goals_conceded ELSE NULL END
-        ) AS total_goals_conceded
+        ) AS total_goals_conceded,
+        SUM(
+            CASE WHEN COALESCE(t.xgot_faced, opp.xgot) IS NOT NULL AND t.goals_conceded IS NOT NULL
+            THEN {effective_gc_expr} ELSE NULL END
+        ) AS total_effective_goals_conceded
     FROM flashscore_match_team_stats t
     JOIN matches m ON t.match_id = m.match_id
     LEFT JOIN flashscore_match_team_stats opp
         ON t.flashscore_event_id = opp.flashscore_event_id
        AND t.period = opp.period
        AND t.flashscore_team_id != opp.flashscore_team_id
+    {og_join}
     WHERE t.team_id = ?
       AND m.status = 'played'
       AND m.season_id = ?
+      {valid_row_clause}
       {tourn_clause}
       {venue_clause}
       {ctx_clause}
@@ -334,7 +405,12 @@ def get_team_flashscore_summary(
         if gk_valid > 0 and r["total_xgot_faced"] is not None and r["total_goals_conceded"] is not None:
             total_xgot: Optional[float] = round(float(r["total_xgot_faced"]), 4)
             total_gc: Optional[int] = int(r["total_goals_conceded"])
-            goals_prev: Optional[float] = round(total_xgot - total_gc, 4)
+            total_eff_gc = float(
+                r["total_effective_goals_conceded"]
+                if r["total_effective_goals_conceded"] is not None
+                else total_gc
+            )
+            goals_prev: Optional[float] = round(total_xgot - total_eff_gc, 4)
         else:
             total_xgot = None
             total_gc = None
@@ -342,9 +418,11 @@ def get_team_flashscore_summary(
 
         crosses_tot = _opt_round(r["avg_crosses_total"], 1)
         crosses_comp = _opt_round(r["avg_crosses_completed"], 1)
+        sum_crosses_tot = r["sum_crosses_total"]
+        sum_crosses_comp = r["sum_crosses_completed"]
         cross_acc = (
-            round((crosses_comp * 100.0) / crosses_tot, 1)
-            if (crosses_tot is not None and crosses_comp is not None and crosses_tot > 0)
+            round((float(sum_crosses_comp) * 100.0) / float(sum_crosses_tot), 1)
+            if (sum_crosses_tot is not None and sum_crosses_comp is not None and float(sum_crosses_tot) > 0)
             else None
         )
         headed_g = _opt_int(r["total_headed_goals"], r["headed_goals_nn"])

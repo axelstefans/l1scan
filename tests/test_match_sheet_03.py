@@ -141,7 +141,8 @@ def test_match_sheet_03_real_match_16280844_direct():
     xg_sofa = attack_by_key["xg_sofascore"]
     xg_flash = attack_by_key["xg_flashscore"]
 
-    assert xg_sofa["source"] == "sofascore"
+    assert xg_sofa["source"] == "derived"
+    assert xg_sofa["label"] == "Goles Esperados (xG - L1Scan)"
     assert xg_flash["source"] == "flashscore"
 
     # Home xG: Sofascore ~ 1.37 vs Flashscore ~ 1.39
@@ -158,7 +159,7 @@ def test_match_sheet_03_real_match_16280844_direct():
     assert clipboard
     assert len(clipboard) > 100
     assert "REPORTE ESTADISTICO:" in clipboard
-    assert "xG (Sofascore)" in clipboard
+    assert "xG (L1Scan)" in clipboard
     assert "xG (Flashscore)" in clipboard
     assert "-- CALIDAD DE OCASIONES Y REMATE -----------------" in clipboard
     assert "-- CONSTRUCCION Y DISTRIBUCION -------------------" in clipboard
@@ -181,7 +182,7 @@ def test_match_sheet_03_real_match_16280844_direct():
     assert "========================================================================\n========================================================================" not in clipboard
 
     # Assert fixed decimal formatting and no 0 (XX%) pass bug
-    assert " 1.37    xG (Sofascore)" in clipboard or "xG (Sofascore)" in clipboard
+    assert " 1.37    xG (L1Scan)" in clipboard
     assert not re.search(r"\b0 \([1-9]\d*%\)", clipboard), "No player should have '0 (XX%)' pass bug"
 
     # Assert footer is NOT present

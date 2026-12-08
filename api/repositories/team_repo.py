@@ -66,6 +66,11 @@ PITCH_LENGTH_M = 105.0
 PITCH_WIDTH_M = 68.0
 PENALTY_BOX_LENGTH_M = 16.5
 PENALTY_BOX_HALF_WIDTH_M = 20.16
+FINAL_THIRD_X = 66.67
+HIGH_RECOVERY_X = 60.0
+PENALTY_BOX_X_MIN = 83.5
+PENALTY_BOX_Y_MIN = 21.1
+PENALTY_BOX_Y_MAX = 78.9
 
 
 def _table_exists(db: sqlite3.Connection, table_name: str) -> bool:
@@ -81,6 +86,65 @@ def _table_has_columns(db: sqlite3.Connection, table_name: str, columns: Tuple[s
         return False
     existing = {r["name"] for r in db.execute(f"PRAGMA table_info({table_name})").fetchall()}
     return all(col in existing for col in columns)
+
+
+def _build_tournament_expr(db: sqlite3.Connection, match_alias: str = "m") -> str:
+    """Resolve tournament preferring team_match_metrics.tournament with match_date month fallback."""
+    date_fallback = (
+        f"CASE WHEN strftime('%m', {match_alias}.match_date) >= '06' THEN 'Clausura' ELSE 'Apertura' END"
+    )
+    if _table_has_columns(db, "team_match_metrics", ("match_id", "tournament")):
+        return (
+            f"COALESCE("
+            f"(SELECT tmm.tournament FROM team_match_metrics tmm WHERE tmm.match_id = {match_alias}.match_id LIMIT 1), "
+            f"{date_fallback})"
+        )
+    return date_fallback
+
+
+def _build_flashscore_valid_row_clause(
+    db: sqlite3.Connection,
+    alias: str = "t",
+    match_alias: str = "m",
+) -> str:
+    """Data-driven SQL predicate excluding corrupt all-zeros / zero-coverage Flashscore rows."""
+    if not _table_exists(db, "flashscore_match_team_stats"):
+        return ""
+    existing = {
+        r["name"]
+        for r in db.execute("PRAGMA table_info(flashscore_match_team_stats)").fetchall()
+    }
+    zero_cols = [
+        col
+        for col in (
+            "xg",
+            "xgot",
+            "xgot_faced",
+            "goals_prevented",
+            "shots_total",
+            "fouls",
+            "possession",
+            "passes_completed",
+            "crosses_total",
+            "corner_kicks",
+        )
+        if col in existing
+    ]
+    if not zero_cols or ("shots_total" not in existing and "possession" not in existing):
+        return ""
+    zero_checks = " AND ".join(f"COALESCE({alias}.{c}, 0.0) = 0.0" for c in zero_cols)
+    score_check = (
+        f"(COALESCE({match_alias}.home_score, 0) + COALESCE({match_alias}.away_score, 0)) > 0"
+    )
+    explicit_zero_parts = []
+    if "possession" in existing and "shots_total" in existing:
+        explicit_zero_parts.append(f"({alias}.possession = 0.0 AND {alias}.shots_total = 0)")
+    corrupt_trigger = (
+        f"({score_check} OR {' OR '.join(explicit_zero_parts)})"
+        if explicit_zero_parts
+        else score_check
+    )
+    return f"AND NOT ({zero_checks} AND {corrupt_trigger})"
 
 def _build_context_clause(
     context_filter: Optional[str],
@@ -182,10 +246,11 @@ def get_team_next_match(db: sqlite3.Connection, team_id: int) -> Optional[Dict[s
         JOIN teams away_t ON m.away_team_id = away_t.team_id
         WHERE (m.home_team_id = ? OR m.away_team_id = ?)
           AND m.status = 'scheduled'
+          AND m.season_id = ?
         ORDER BY m.match_date ASC
         LIMIT 1
     """
-    row = db.execute(query, (team_id, team_id, team_id, team_id, team_id)).fetchone()
+    row = db.execute(query, (team_id, team_id, team_id, team_id, team_id, ACTIVE_SEASON_ID)).fetchone()
     return dict(row) if row else None
 
 def get_team_metrics(
@@ -199,8 +264,8 @@ def get_team_metrics(
     venue (all | home | away), and context_filter (all | vs_elite | vs_rest | altitude | sea_level).
     Returns metrics calculated from pre-aggregated team_match_metrics table under 10ms.
     """
-    where_clauses = ["tmm.season_id = ?"]
-    params: List[Any] = [ACTIVE_SEASON_ID]
+    where_clauses = ["tmm.season_id = ?", "m.season_id = ?", "m.status = 'played'"]
+    params: List[Any] = [ACTIVE_SEASON_ID, ACTIVE_SEASON_ID]
 
     if tournament and tournament.strip().lower() in ('apertura', 'clausura'):
         normalized_tourn = 'Apertura' if tournament.strip().lower() == 'apertura' else 'Clausura'
@@ -300,42 +365,49 @@ def get_team_metrics(
             SUM(tmm.shots_for) as _raw_shots_for,
             SUM(tmm.npxg_for) as _raw_npxg_for,
 
-            -- Expected Threat (xT v1.0-xt)
+            -- Expected Threat (xT v1.1-xt, strict NULL preservation when xt_matches_played == 0)
             SUM(CASE WHEN tmm.xt_total_pos > 0 OR tmm.xt_against_pos > 0 THEN 1 ELSE 0 END) as xt_matches_played,
-            ROUND(COALESCE(SUM(tmm.xt_pass_pos), 0.0), 3) as xt_pass_pos,
-            ROUND(COALESCE(SUM(tmm.xt_carry_pos), 0.0), 3) as xt_carry_pos,
-            ROUND(COALESCE(SUM(tmm.xt_total_pos), 0.0), 3) as xt_total_pos,
-            ROUND(COALESCE(SUM(tmm.xt_total_net), 0.0), 3) as xt_total_net,
-            ROUND(COALESCE(SUM(tmm.xt_against_pos), 0.0), 3) as xt_against_pos,
-            ROUND(COALESCE(SUM(tmm.xt_against_net), 0.0), 3) as xt_against_net,
+            CASE WHEN SUM(CASE WHEN tmm.xt_total_pos > 0 OR tmm.xt_against_pos > 0 THEN 1 ELSE 0 END) > 0
+                THEN ROUND(SUM(tmm.xt_pass_pos), 3) ELSE NULL END as xt_pass_pos,
+            CASE WHEN SUM(CASE WHEN tmm.xt_total_pos > 0 OR tmm.xt_against_pos > 0 THEN 1 ELSE 0 END) > 0
+                THEN ROUND(SUM(tmm.xt_carry_pos), 3) ELSE NULL END as xt_carry_pos,
+            CASE WHEN SUM(CASE WHEN tmm.xt_total_pos > 0 OR tmm.xt_against_pos > 0 THEN 1 ELSE 0 END) > 0
+                THEN ROUND(SUM(tmm.xt_total_pos), 3) ELSE NULL END as xt_total_pos,
+            CASE WHEN SUM(CASE WHEN tmm.xt_total_pos > 0 OR tmm.xt_against_pos > 0 THEN 1 ELSE 0 END) > 0
+                THEN ROUND(SUM(tmm.xt_total_net), 3) ELSE NULL END as xt_total_net,
+            CASE WHEN SUM(CASE WHEN tmm.xt_total_pos > 0 OR tmm.xt_against_pos > 0 THEN 1 ELSE 0 END) > 0
+                THEN ROUND(SUM(tmm.xt_against_pos), 3) ELSE NULL END as xt_against_pos,
+            CASE WHEN SUM(CASE WHEN tmm.xt_total_pos > 0 OR tmm.xt_against_pos > 0 THEN 1 ELSE 0 END) > 0
+                THEN ROUND(SUM(tmm.xt_against_net), 3) ELSE NULL END as xt_against_net,
             ROUND(
-                COALESCE(SUM(tmm.xt_pass_pos), 0.0) /
+                SUM(tmm.xt_pass_pos) /
                 NULLIF(SUM(CASE WHEN tmm.xt_total_pos > 0 OR tmm.xt_against_pos > 0 THEN 1 ELSE 0 END), 0),
                 3
             ) as xt_pass_pos_pg,
             ROUND(
-                COALESCE(SUM(tmm.xt_carry_pos), 0.0) /
+                SUM(tmm.xt_carry_pos) /
                 NULLIF(SUM(CASE WHEN tmm.xt_total_pos > 0 OR tmm.xt_against_pos > 0 THEN 1 ELSE 0 END), 0),
                 3
             ) as xt_carry_pos_pg,
             ROUND(
-                COALESCE(SUM(tmm.xt_total_pos), 0.0) /
+                SUM(tmm.xt_total_pos) /
                 NULLIF(SUM(CASE WHEN tmm.xt_total_pos > 0 OR tmm.xt_against_pos > 0 THEN 1 ELSE 0 END), 0),
                 3
             ) as xt_total_pos_pg,
             ROUND(
-                COALESCE(SUM(tmm.xt_total_net), 0.0) /
+                SUM(tmm.xt_total_net) /
                 NULLIF(SUM(CASE WHEN tmm.xt_total_pos > 0 OR tmm.xt_against_pos > 0 THEN 1 ELSE 0 END), 0),
                 3
             ) as xt_total_net_pg,
             ROUND(
-                COALESCE(SUM(tmm.xt_against_pos), 0.0) /
+                SUM(tmm.xt_against_pos) /
                 NULLIF(SUM(CASE WHEN tmm.xt_total_pos > 0 OR tmm.xt_against_pos > 0 THEN 1 ELSE 0 END), 0),
                 3
             ) as xt_against_pos_pg
 
         FROM teams t
         JOIN team_match_metrics tmm ON t.team_id = tmm.team_id
+        JOIN matches m ON tmm.match_id = m.match_id
         {where_sql}
         GROUP BY t.team_id, t.name, t.short_name, t.primary_color, t.logo_url
         ORDER BY points DESC, goal_difference DESC, goals_scored DESC
@@ -349,9 +421,10 @@ def get_team_metrics(
         "m.season_id = ?",
     ]
     sp_params: List[Any] = list(SET_PIECE_SITUATIONS) + [ACTIVE_SEASON_ID]
+    tourn_expr = _build_tournament_expr(db, match_alias="m")
     if tournament and tournament.strip().lower() in ('apertura', 'clausura'):
         target_tourn = 'Apertura' if tournament.strip().lower() == 'apertura' else 'Clausura'
-        sp_where.append("CASE WHEN strftime('%m', m.match_date) >= '06' THEN 'Clausura' ELSE 'Apertura' END = ?")
+        sp_where.append(f"{tourn_expr} = ?")
         sp_params.append(target_tourn)
     if norm_venue == "home":
         sp_where.append("ps.is_home = 1")
@@ -413,8 +486,12 @@ def get_team_metrics(
         d["set_piece_xg"] = sp_xg
         d["set_piece_xg_p90"] = round(sp_xg / mp, 2) if mp > 0 else None
         d["set_piece_xg_per_match"] = round(sp_xg / mp, 2) if mp > 0 else None
-        d["progressive_passes_p90"] = round(float(d.get("progressive_passes") or 0) / mp, 1) if mp > 0 else None
-        d["final_third_passes_p90"] = round(float(d.get("passes_into_final_third") or 0) / mp, 1) if mp > 0 else None
+        prog_per_match = round(float(d.get("progressive_passes") or 0) / mp, 1) if mp > 0 else None
+        f3_per_match = round(float(d.get("passes_into_final_third") or 0) / mp, 1) if mp > 0 else None
+        d["progressive_passes_p90"] = prog_per_match
+        d["progressive_passes_per_match"] = prog_per_match
+        d["final_third_passes_p90"] = f3_per_match
+        d["final_third_passes_per_match"] = f3_per_match
         if raw_npxg is not None and raw_shots is not None:
             np_shots = int(raw_shots) - pen_shots
             d["npxg_per_shot"] = round(float(raw_npxg) / np_shots, 3) if np_shots > 0 else None
@@ -446,7 +523,8 @@ def get_team_shot_zones(
     tourn_clause = ""
     if tournament and tournament.strip().lower() in ('apertura', 'clausura'):
         normalized_tourn = 'Apertura' if tournament.strip().lower() == 'apertura' else 'Clausura'
-        tourn_clause = "AND CASE WHEN strftime('%m', m.match_date) >= '06' THEN 'Clausura' ELSE 'Apertura' END = ?"
+        tourn_expr = _build_tournament_expr(db, match_alias="m")
+        tourn_clause = f"AND {tourn_expr} = ?"
         params.append(normalized_tourn)
 
     penalty_clause = "" if include_penalties else "AND LOWER(COALESCE(ps.situation, '')) != 'penalty'"
@@ -465,6 +543,7 @@ def get_team_shot_zones(
         JOIN player_shots ps ON m.match_id = ps.match_id
         LEFT JOIN player_shots_xg psx ON ps.shot_id = psx.shot_id
         WHERE m.season_id = ?
+          AND m.status = 'played'
           AND (m.home_team_id = ? OR m.away_team_id = ?)
           {tourn_clause}
           {penalty_clause}
@@ -529,14 +608,14 @@ def get_team_shot_zones(
             return {
                 "total_shots": 0,
                 "non_penalty_shots": 0,
-                "avg_distance_m": 0.0,
-                "pct_inside_box": 0.0,
-                "pct_set_piece": 0.0,
-                "pct_fast_break": 0.0,
+                "avg_distance_m": None,
+                "pct_inside_box": None,
+                "pct_set_piece": None,
+                "pct_fast_break": None,
             }
         non_penalty = sum(1 for s in shot_list if str(s.get("situation") or "").lower() != "penalty")
         valid_dists = [s["distance_m"] for s in shot_list if s.get("distance_m") is not None]
-        avg_dist = sum(valid_dists) / len(valid_dists) if valid_dists else 0.0
+        avg_dist: Optional[float] = round(sum(valid_dists) / len(valid_dists), 1) if valid_dists else None
         valid_coord_shots = [
             s for s in shot_list
             if s.get("coord_x") is not None and s.get("coord_y") is not None
@@ -547,15 +626,17 @@ def get_team_shot_zones(
             if _to_x_m(s["coord_x"]) <= PENALTY_BOX_LENGTH_M
             and abs(_to_y_m(s["coord_y"]) - (PITCH_WIDTH_M / 2.0)) <= PENALTY_BOX_HALF_WIDTH_M
         )
-        pct_inside_box = round((inside_box * 100.0) / len(valid_coord_shots), 1) if valid_coord_shots else 0.0
+        pct_inside_box: Optional[float] = (
+            round((inside_box * 100.0) / len(valid_coord_shots), 1) if valid_coord_shots else None
+        )
         set_piece_situations = set(SET_PIECE_SITUATIONS)
         set_pieces = sum(1 for s in shot_list if str(s.get("situation") or "").lower() in set_piece_situations)
         fast_breaks = sum(1 for s in shot_list if str(s.get("situation") or "").lower() == "fast-break")
-        
+
         return {
             "total_shots": total,
             "non_penalty_shots": non_penalty,
-            "avg_distance_m": round(avg_dist, 1),
+            "avg_distance_m": avg_dist,
             "pct_inside_box": pct_inside_box,
             "pct_set_piece": round((set_pieces * 100.0) / total, 1),
             "pct_fast_break": round((fast_breaks * 100.0) / total, 1),
@@ -640,11 +721,12 @@ def get_team_matches(
     if not team_row:
         return None
 
+    tourn_expr = _build_tournament_expr(db, match_alias="m")
     tourn_clause = ""
     params: List[Any] = [team_id, team_id, ACTIVE_SEASON_ID]
     if tournament and tournament.strip().lower() in ("apertura", "clausura"):
         norm_tourn = "Apertura" if tournament.strip().lower() == "apertura" else "Clausura"
-        tourn_clause = "AND CASE WHEN strftime('%m', m.match_date) >= '06' THEN 'Clausura' ELSE 'Apertura' END = ?"
+        tourn_clause = f"AND {tourn_expr} = ?"
         params.append(norm_tourn)
 
     venue_clause = ""
@@ -668,7 +750,7 @@ def get_team_matches(
             m.away_team_id,
             m.home_score,
             m.away_score,
-            CASE WHEN strftime('%m', m.match_date) >= '06' THEN 'Clausura' ELSE 'Apertura' END as tournament,
+            {tourn_expr} as tournament,
             ht.name as ht_name,
             ht.short_name as ht_short_name,
             at.name as at_name,
@@ -736,14 +818,17 @@ def get_team_pass_network(
     if not team_row:
         return None
 
+    tourn_expr = _build_tournament_expr(db, match_alias="m")
+
     # Case A: Single match pass network
     if match_id is not None:
-        match_row = db.execute("""
-            SELECT match_id, match_date, home_team_id, away_team_id,
-                   CASE WHEN strftime('%m', match_date) >= '06' THEN 'Clausura' ELSE 'Apertura' END as tournament
-            FROM matches
-            WHERE match_id = ? AND (home_team_id = ? OR away_team_id = ?) AND status = 'played'
-        """, (match_id, team_id, team_id)).fetchone()
+        match_row = db.execute(f"""
+            SELECT m.match_id, m.match_date, m.home_team_id, m.away_team_id,
+                   {tourn_expr} as tournament
+            FROM matches m
+            WHERE m.match_id = ? AND (m.home_team_id = ? OR m.away_team_id = ?) AND m.status = 'played'
+              AND m.season_id = ?
+        """, (match_id, team_id, team_id, ACTIVE_SEASON_ID)).fetchone()
         if not match_row:
             return None
         match_tourn = match_row["tournament"]
@@ -933,7 +1018,7 @@ def get_team_pass_network(
     normalized_tourn = "all"
     if tournament and tournament.strip().lower() in ("apertura", "clausura"):
         normalized_tourn = "Apertura" if tournament.strip().lower() == "apertura" else "Clausura"
-        tourn_clause = "AND CASE WHEN strftime('%m', m.match_date) >= '06' THEN 'Clausura' ELSE 'Apertura' END = ?"
+        tourn_clause = f"AND {tourn_expr} = ?"
         tourn_param = [normalized_tourn]
 
     venue_clause = ""
@@ -1226,14 +1311,17 @@ def _get_team_defensive_actions_impl(
     if not team_row:
         return None
 
+    tourn_expr = _build_tournament_expr(db, match_alias="m")
+
     # Case A: Single match defensive actions
     if match_id is not None:
-        match_row = db.execute("""
-            SELECT match_id, match_date, home_team_id, away_team_id,
-                   CASE WHEN strftime('%m', match_date) >= '06' THEN 'Clausura' ELSE 'Apertura' END as tournament
-            FROM matches
-            WHERE match_id = ? AND (home_team_id = ? OR away_team_id = ?) AND status = 'played'
-        """, (match_id, team_id, team_id)).fetchone()
+        match_row = db.execute(f"""
+            SELECT m.match_id, m.match_date, m.home_team_id, m.away_team_id,
+                   {tourn_expr} as tournament
+            FROM matches m
+            WHERE m.match_id = ? AND (m.home_team_id = ? OR m.away_team_id = ?) AND m.status = 'played'
+              AND m.season_id = ?
+        """, (match_id, team_id, team_id, ACTIVE_SEASON_ID)).fetchone()
         if not match_row:
             return None
         scope_tournament = match_row["tournament"]
@@ -1270,7 +1358,7 @@ def _get_team_defensive_actions_impl(
         normalized_tourn = "all"
         if tournament and tournament.strip().lower() in ("apertura", "clausura"):
             normalized_tourn = "Apertura" if tournament.strip().lower() == "apertura" else "Clausura"
-            tourn_clause = "AND CASE WHEN strftime('%m', m.match_date) >= '06' THEN 'Clausura' ELSE 'Apertura' END = ?"
+            tourn_clause = f"AND {tourn_expr} = ?"
             tourn_param = [normalized_tourn]
 
         venue_clause = ""
@@ -1417,11 +1505,12 @@ def _get_team_defensive_actions_impl(
         else None
     )
 
-    if avg_x is None:
+    classification_x = block_height_excl_deep_pct if block_height_excl_deep_pct is not None else avg_x
+    if classification_x is None:
         block_classification: Optional[str] = None
-    elif avg_x >= 46.0:
+    elif classification_x >= 46.0:
         block_classification = "Presión Alta / Bloque Alto"
-    elif avg_x >= 38.0:
+    elif classification_x >= 38.0:
         block_classification = "Bloque Medio"
     else:
         block_classification = "Bloque Bajo / Repliegue"
@@ -1433,7 +1522,7 @@ def _get_team_defensive_actions_impl(
     clearances = sum(1 for e in events if e["type"] == "clearance")
     blocked_passes = sum(1 for e in events if e["type"] == "blocked_pass")
     recoveries = sum(1 for e in events if e["type"] == "recovery")
-    high_recoveries = sum(1 for e in events if e["type"] == "recovery" and e["x"] > 65.0)
+    high_recoveries = sum(1 for e in events if e["type"] == "recovery" and e["x"] >= HIGH_RECOVERY_X)
     fouls_count = sum(1 for e in events if e["type"] == "foul")
 
     total_tackles = won_tackles + lost_tackles
@@ -1587,20 +1676,23 @@ def _get_team_shot_map_impl(
     if norm_mode not in ("for", "against"):
         norm_mode = "for"
 
+    tourn_expr = _build_tournament_expr(db, match_alias="m")
+
     # Case A: Single match filter
     if match_id is not None:
-        match_row = db.execute("""
-            SELECT match_id, match_date, home_team_id, away_team_id,
-                   CASE WHEN strftime('%m', match_date) >= '06' THEN 'Clausura' ELSE 'Apertura' END as tournament
-            FROM matches
-            WHERE match_id = ? AND (home_team_id = ? OR away_team_id = ?) AND status = 'played'
-        """, (match_id, team_id, team_id)).fetchone()
+        match_row = db.execute(f"""
+            SELECT m.match_id, m.match_date, m.home_team_id, m.away_team_id,
+                   {tourn_expr} as tournament
+            FROM matches m
+            WHERE m.match_id = ? AND (m.home_team_id = ? OR m.away_team_id = ?) AND m.status = 'played'
+              AND m.season_id = ?
+        """, (match_id, team_id, team_id, ACTIVE_SEASON_ID)).fetchone()
         if not match_row:
             return None
         scope_tournament = match_row["tournament"]
         scope_match_id = match_id
-        filter_clause = "AND m.match_id = ?"
-        filter_params: List[Any] = [team_id, team_id, match_id]
+        filter_clause = "AND m.match_id = ? AND m.season_id = ?"
+        filter_params: List[Any] = [team_id, team_id, match_id, ACTIVE_SEASON_ID]
 
     # Case B: Cumulative tournament scope
     else:
@@ -1610,7 +1702,7 @@ def _get_team_shot_map_impl(
         normalized_tourn = "all"
         if tournament and tournament.strip().lower() in ("apertura", "clausura"):
             normalized_tourn = "Apertura" if tournament.strip().lower() == "apertura" else "Clausura"
-            tourn_clause = "AND CASE WHEN strftime('%m', m.match_date) >= '06' THEN 'Clausura' ELSE 'Apertura' END = ?"
+            tourn_clause = f"AND {tourn_expr} = ?"
             filter_params.append(normalized_tourn)
 
         norm_venue = venue.strip().lower() if venue else "all"
@@ -1931,7 +2023,7 @@ def _is_in_penalty_box(x: Optional[float], y: Optional[float]) -> bool:
     """Check if spatial point (x, y) is inside the opponent 18-yard box."""
     if x is None or y is None:
         return False
-    return float(x) >= 83.5 and 21.1 <= float(y) <= 78.9
+    return float(x) >= PENALTY_BOX_X_MIN and PENALTY_BOX_Y_MIN <= float(y) <= PENALTY_BOX_Y_MAX
 
 
 def _get_tactical_channel_id(y: Optional[float]) -> str:
@@ -1974,14 +2066,16 @@ def _get_team_attack_zones_impl(
     if norm_mode not in ("for", "against"):
         norm_mode = "for"
 
+    tourn_expr = _build_tournament_expr(db, match_alias="m")
+
     # Match scoping
     if match_id is not None:
-        match_row = db.execute("""
-            SELECT match_id, match_date, home_team_id, away_team_id,
-                   CASE WHEN strftime('%m', match_date) >= '06' THEN 'Clausura' ELSE 'Apertura' END as tournament
-            FROM matches
-            WHERE match_id = ? AND (home_team_id = ? OR away_team_id = ?) AND status = 'played'
-              AND season_id = ?
+        match_row = db.execute(f"""
+            SELECT m.match_id, m.match_date, m.home_team_id, m.away_team_id,
+                   {tourn_expr} as tournament
+            FROM matches m
+            WHERE m.match_id = ? AND (m.home_team_id = ? OR m.away_team_id = ?) AND m.status = 'played'
+              AND m.season_id = ?
         """, (match_id, team_id, team_id, ACTIVE_SEASON_ID)).fetchone()
         if not match_row:
             return None
@@ -1995,7 +2089,7 @@ def _get_team_attack_zones_impl(
         normalized_tourn = "all"
         if tournament and tournament.strip().lower() in ("apertura", "clausura"):
             normalized_tourn = "Apertura" if tournament.strip().lower() == "apertura" else "Clausura"
-            tourn_clause = "AND CASE WHEN strftime('%m', match_date) >= '06' THEN 'Clausura' ELSE 'Apertura' END = ?"
+            tourn_clause = f"AND {tourn_expr} = ?"
             params.append(normalized_tourn)
 
         norm_venue = venue.strip().lower() if venue else "all"
@@ -2053,6 +2147,9 @@ def _get_team_attack_zones_impl(
             "total_entries": 0,
             "box_entries_total": 0,
             "box_entry_conversion_pct": None,
+            "box_entries_per_f3_entry_ratio": None,
+            "final_third_threshold_x": FINAL_THIRD_X,
+            "box_entry_conversion_basis": "box_entries_per_final_third_entry",
             "dominant_channel": None,
             "most_dangerous_channel": None,
             "matches_count": 0,
@@ -2067,9 +2164,12 @@ def _get_team_attack_zones_impl(
             "match_id": scope_match_id,
             "matches_count": 0,
             "channel_coordinate_basis": "destination",
+            "final_third_threshold_x": FINAL_THIRD_X,
+            "box_entry_conversion_basis": "box_entries_per_final_third_entry",
             "total_entries": 0,
             "box_entries_total": 0,
             "box_entry_conversion_pct": None,
+            "box_entries_per_f3_entry_ratio": None,
             "dominant_channel": None,
             "most_dangerous_channel": None,
             "summary": summary,
@@ -2116,7 +2216,7 @@ def _get_team_attack_zones_impl(
     """
     carries_rows = db.execute(carries_query, match_ids + [team_id]).fetchall()
 
-    # 3. Dribbles / take-ons in attacking final third (x >= 65.0)
+    # 3. Dribbles / take-ons in attacking final third (x >= FINAL_THIRD_X = 66.67%)
     dribbles_query = f"""
         SELECT 
             pd.player_id,
@@ -2129,7 +2229,7 @@ def _get_team_attack_zones_impl(
         WHERE pd.match_id IN ({placeholders})
           AND pms.team_id {team_op}
           AND pd.is_successful = 1
-          AND pd.x >= 65.0
+          AND pd.x >= {FINAL_THIRD_X}
           AND pd.y IS NOT NULL
     """
     dribbles_rows = db.execute(dribbles_query, match_ids + [team_id]).fetchall()
@@ -2173,7 +2273,7 @@ def _get_team_attack_zones_impl(
         x_e, y_e = float(row["x_end"]), float(row["y_end"])
         player_name = row["player_name"] or "Jugador"
 
-        enters_final_third = (x_s < 65.0 and x_e >= 65.0)
+        enters_final_third = (x_s < FINAL_THIRD_X and x_e >= FINAL_THIRD_X)
         enters_box = (not _is_in_penalty_box(x_s, y_s) and _is_in_penalty_box(x_e, y_e))
 
         dest_ch = _get_tactical_channel_id(100.0 - y_e)
@@ -2246,6 +2346,9 @@ def _get_team_attack_zones_impl(
     box_entry_conversion_pct: Optional[float] = (
         round((box_entries_total / total_entries) * 100.0, 1) if total_entries > 0 else None
     )
+    box_entries_per_f3_entry_ratio: Optional[float] = (
+        round(box_entries_total / total_entries, 3) if total_entries > 0 else None
+    )
 
     dominant_channel: Optional[str] = (
         max(channels_data, key=lambda c: (c["entries_count"], c["box_infiltrations"]))["channel_id"]
@@ -2262,6 +2365,9 @@ def _get_team_attack_zones_impl(
         "total_entries": total_entries,
         "box_entries_total": box_entries_total,
         "box_entry_conversion_pct": box_entry_conversion_pct,
+        "box_entries_per_f3_entry_ratio": box_entries_per_f3_entry_ratio,
+        "final_third_threshold_x": FINAL_THIRD_X,
+        "box_entry_conversion_basis": "box_entries_per_final_third_entry",
         "dominant_channel": dominant_channel,
         "most_dangerous_channel": most_dangerous_channel,
         "matches_count": matches_count,
@@ -2277,9 +2383,12 @@ def _get_team_attack_zones_impl(
         "match_id": scope_match_id,
         "matches_count": matches_count,
         "channel_coordinate_basis": "destination",
+        "final_third_threshold_x": FINAL_THIRD_X,
+        "box_entry_conversion_basis": "box_entries_per_final_third_entry",
         "total_entries": total_entries,
         "box_entries_total": box_entries_total,
         "box_entry_conversion_pct": box_entry_conversion_pct,
+        "box_entries_per_f3_entry_ratio": box_entries_per_f3_entry_ratio,
         "dominant_channel": dominant_channel,
         "most_dangerous_channel": most_dangerous_channel,
         "summary": summary,
@@ -2356,12 +2465,13 @@ def get_team_period_metrics(
     if norm_mode not in ("for", "against"):
         norm_mode = "for"
 
+    tourn_expr = _build_tournament_expr(db, match_alias="m")
     tourn_clause = ""
     tourn_param: List[Any] = []
     norm_tourn = tournament.strip().lower() if tournament else "all"
     if norm_tourn in ("apertura", "clausura"):
         target_tourn = "Apertura" if norm_tourn == "apertura" else "Clausura"
-        tourn_clause = "AND CASE WHEN strftime('%m', m.match_date) >= '06' THEN 'Clausura' ELSE 'Apertura' END = ?"
+        tourn_clause = f"AND {tourn_expr} = ?"
         tourn_param = [target_tourn]
 
     venue_clause = ""
@@ -2542,9 +2652,12 @@ def get_team_period_metrics(
                 COUNT({xg_col}) as xg_matches,
                 ROUND(AVG({xg_col}), 2) as avg_xg
             FROM team_match_metrics tmm
-            WHERE {' AND '.join(tmm_clauses)}
+            JOIN matches m ON tmm.match_id = m.match_id
+            WHERE m.status = 'played'
+              AND m.season_id = ?
+              AND {' AND '.join(tmm_clauses)}
         """
-        row_xg = db.execute(query_xg, tuple(tmm_params)).fetchone()
+        row_xg = db.execute(query_xg, tuple([ACTIVE_SEASON_ID] + tmm_params)).fetchone()
         periods_data["ALL"]["avg_xg"] = (
             float(row_xg["avg_xg"])
             if row_xg and row_xg["avg_xg"] is not None
@@ -2556,6 +2669,7 @@ def get_team_period_metrics(
 
     if _table_has_columns(db, "flashscore_match_team_stats", ("match_id", "team_id", "period", "xg", "fouls")):
         fs_period_map = {"1T": "1ST", "2T": "2ND", "ALL": "ALL"}
+        fs_valid_clause = _build_flashscore_valid_row_clause(db, alias="t", match_alias="m")
         query_fs = f"""
             SELECT
                 t.period,
@@ -2573,6 +2687,7 @@ def get_team_period_metrics(
               AND m.status = 'played'
               {season_clause}
               AND t.period IN ('1T', '2T', 'ALL')
+              {fs_valid_clause}
               {tourn_clause}
               {venue_clause}
               {ctx_clause}
@@ -2631,6 +2746,17 @@ def get_team_period_metrics(
                 periods_data["ALL"]["avg_fouls_received"] = float(pms_f_row["avg_fouls_drawn"])
                 if fouls_source is None:
                     fouls_source = "player_match_stats"
+
+    # Snapshot team's own 1ST/2ND cards before mode='against' flips periods_data,
+    # keeping discipline_stats strictly coherent with cards_for_avg / fouls_committed_avg (CL-01).
+    team_cards_1h = (
+        int(periods_data.get("1ST", {}).get("total_yellow_cards") or 0)
+        + int(periods_data.get("1ST", {}).get("total_red_cards") or 0)
+    )
+    team_cards_2h = (
+        int(periods_data.get("2ND", {}).get("total_yellow_cards") or 0)
+        + int(periods_data.get("2ND", {}).get("total_red_cards") or 0)
+    )
 
     # If mode == "against", align avg_goals, total_goals, and cards with conceded/opponent figures so consumers get the cohort data directly
     if norm_mode == "against":
@@ -2738,11 +2864,11 @@ def get_team_period_metrics(
     set_piece_goals_conceded = max(sp_goals_conceded, corner_goals_conceded)
 
     matches_count = periods_data["ALL"]["matches_count"]
-    corner_goals_per_match = round(float(corner_goals) / matches_count, 2) if matches_count > 0 else 0.0
-    corner_goals_pct = round((float(corner_goals) * 100.0) / mgi_total_goals, 1) if mgi_total_goals > 0 else 0.0
-    sp_xg_per_match = round(sp_xg / matches_count, 2) if matches_count > 0 else 0.0
-    set_piece_goals_scored_per_match = round(float(set_piece_goals_scored) / matches_count, 2) if matches_count > 0 else 0.0
-    set_piece_goals_conceded_per_match = round(float(set_piece_goals_conceded) / matches_count, 2) if matches_count > 0 else 0.0
+    corner_goals_per_match: Optional[float] = round(float(corner_goals) / matches_count, 2) if matches_count > 0 else None
+    corner_goals_pct: Optional[float] = round((float(corner_goals) * 100.0) / mgi_total_goals, 1) if mgi_total_goals > 0 else None
+    sp_xg_per_match: Optional[float] = round(sp_xg / matches_count, 2) if matches_count > 0 else None
+    set_piece_goals_scored_per_match: Optional[float] = round(float(set_piece_goals_scored) / matches_count, 2) if matches_count > 0 else None
+    set_piece_goals_conceded_per_match: Optional[float] = round(float(set_piece_goals_conceded) / matches_count, 2) if matches_count > 0 else None
 
     intervals = [
         {"label": "0-15", "min_minute": 0, "max_minute": 15},
@@ -2937,7 +3063,8 @@ def get_team_period_metrics(
             ck_for_2t_sum += int(raw_ck_for) - int(m["ck_for_1t"])
             ck_for_2t_valid += 1
 
-        raw_c_conceded = raw_ck_for if norm_mode == "against" else raw_ck_against
+        # Corners conceded >= 5 always tracks opponent corners (raw_ck_against), never duplicating over_4_5_corners_for (CL-05)
+        raw_c_conceded = raw_ck_against
         if raw_c_conceded is not None:
             corners_conceded_valid += 1
             if int(raw_c_conceded) >= 5:
@@ -3112,14 +3239,14 @@ def get_team_period_metrics(
 
     corners_1t_avg = round(float(ck_for_1t_sum) / ck_for_1t_valid, 2) if ck_for_1t_valid > 0 else None
     corners_2t_avg = round(float(ck_for_2t_sum) / ck_for_2t_valid, 2) if ck_for_2t_valid > 0 else None
-    over_4_5_corners_for_pct = round((over_4_5_corners_for_count * 100.0) / ck_for_valid, 1) if ck_for_valid > 0 else 0.0
-    over_5_5_corners_for_pct = round((over_5_5_corners_for_count * 100.0) / ck_for_valid, 1) if ck_for_valid > 0 else 0.0
-    corners_conceded_over_4_5_pct = round((corners_conceded_over_4_5_count * 100.0) / corners_conceded_valid, 1) if corners_conceded_valid > 0 else 0.0
-    over_4_5_cards_pct = round((over_4_5_cards_count * 100.0) / cards_both_valid, 1) if cards_both_valid > 0 else 0.0
+    over_4_5_corners_for_pct: Optional[float] = round((over_4_5_corners_for_count * 100.0) / ck_for_valid, 1) if ck_for_valid > 0 else None
+    over_5_5_corners_for_pct: Optional[float] = round((over_5_5_corners_for_count * 100.0) / ck_for_valid, 1) if ck_for_valid > 0 else None
+    corners_conceded_over_4_5_pct: Optional[float] = round((corners_conceded_over_4_5_count * 100.0) / corners_conceded_valid, 1) if corners_conceded_valid > 0 else None
+    over_4_5_cards_pct: Optional[float] = round((over_4_5_cards_count * 100.0) / cards_both_valid, 1) if cards_both_valid > 0 else None
 
-    clean_sheets_pct = round((clean_sheets_count * 100.0) / score_valid_matches, 1) if score_valid_matches > 0 else 0.0
-    failed_to_score_pct = round((failed_to_score_count * 100.0) / score_valid_matches, 1) if score_valid_matches > 0 else 0.0
-    conceded_early_0_20_pct = round((conceded_early_0_20_count * 100.0) / total_cohort_matches, 1) if total_cohort_matches > 0 else 0.0
+    clean_sheets_pct: Optional[float] = round((clean_sheets_count * 100.0) / score_valid_matches, 1) if score_valid_matches > 0 else None
+    failed_to_score_pct: Optional[float] = round((failed_to_score_count * 100.0) / score_valid_matches, 1) if score_valid_matches > 0 else None
+    conceded_early_0_20_pct: Optional[float] = round((conceded_early_0_20_count * 100.0) / total_cohort_matches, 1) if total_cohort_matches > 0 else None
 
     # Real fouls from Flashscore (or PMS fallback), never multiplied by magic ratio
     fouls_committed_avg = periods_data["ALL"]["avg_fouls"]
@@ -3129,21 +3256,20 @@ def get_team_period_metrics(
     cards_forced_avg = round(float(cards_against_sum) / cards_against_valid, 2) if cards_against_valid > 0 else None
     cards_match_total_avg = round(float(cards_both_sum) / cards_both_valid, 2) if cards_both_valid > 0 else None
 
-    red_cards_total = red_cards_against_sum if norm_mode == "against" else red_cards_for_sum
-    red_cards_valid = red_cards_against_valid if norm_mode == "against" else red_cards_for_valid
+    # Keep discipline_stats strictly on the club's own discipline in both 'for' and 'against' modes (CL-01)
+    red_cards_total = red_cards_for_sum
+    red_cards_valid = red_cards_for_valid
     red_cards_avg = round(float(red_cards_total) / red_cards_valid, 2) if red_cards_valid > 0 else None
 
     # Goals 1T and 2T splits
     goals_1t = periods_data["1ST"]["total_goals"]
     goals_2t = periods_data["2ND"]["total_goals"]
     tot_goals = goals_1t + goals_2t
-    pct_goals_2t = round((float(goals_2t) * 100.0) / tot_goals, 1) if tot_goals > 0 else 0.0
+    pct_goals_2t: Optional[float] = round((float(goals_2t) * 100.0) / tot_goals, 1) if tot_goals > 0 else None
 
-    # 2H Cards concentration percentage
-    cards_1h = int(periods_data.get("1ST", {}).get("total_yellow_cards") or 0) + int(periods_data.get("1ST", {}).get("total_red_cards") or 0)
-    cards_2h = int(periods_data.get("2ND", {}).get("total_yellow_cards") or 0) + int(periods_data.get("2ND", {}).get("total_red_cards") or 0)
-    tot_cards = cards_1h + cards_2h
-    cards_2h_pct = round((float(cards_2h) * 100.0) / tot_cards, 1) if tot_cards > 0 else None
+    # 2H Cards concentration percentage (team's own cards, aligned with cards_for_avg and red_cards_avg)
+    tot_cards = team_cards_1h + team_cards_2h
+    cards_2h_pct = round((float(team_cards_2h) * 100.0) / tot_cards, 1) if tot_cards > 0 else None
 
     return {
         "team_id": team_id,
@@ -3601,12 +3727,13 @@ def get_team_most_used_xi(
     - Normalizes pitch coordinates for horizontal pitch layout (Attack -> Right) with anti-collision spacing.
     - Calculates minutes share (% of total possible cohort minutes), age, apps, goals, and assists.
     """
+    tourn_expr = _build_tournament_expr(db, match_alias="m")
     tourn_clause = ""
     tourn_param: List[Any] = []
     norm_tourn = tournament.strip().lower() if tournament else "all"
     if norm_tourn in ("apertura", "clausura"):
         target_tourn = "Apertura" if norm_tourn == "apertura" else "Clausura"
-        tourn_clause = "AND CASE WHEN strftime('%m', m.match_date) >= '06' THEN 'Clausura' ELSE 'Apertura' END = ?"
+        tourn_clause = f"AND {tourn_expr} = ?"
         tourn_param = [target_tourn]
 
     venue_clause = ""
@@ -3825,13 +3952,19 @@ def get_team_most_used_xi(
         cards_source: Optional[str] = "match_card_incidents"
     elif not has_cohort_filter and _table_has_columns(db, "player_season_stats", ("player_id", "team_id", "yellow_cards", "red_cards")):
         cards_source = "player_season_stats"
-        pss_rows = db.execute(
-            "SELECT player_id, yellow_cards, red_cards FROM player_season_stats WHERE team_id = ?",
-            (team_id,),
-        ).fetchall()
-        for r in pss_rows:
-            pss_yc_map[r["player_id"]] = int(r["yellow_cards"]) if r["yellow_cards"] is not None else None
-            pss_rc_map[r["player_id"]] = int(r["red_cards"]) if r["red_cards"] is not None else None
+        cohort_pids = list(overall_map.keys())
+        if cohort_pids:
+            pid_ph = ",".join("?" for _ in cohort_pids)
+            has_pss_season = _table_has_columns(db, "player_season_stats", ("season_id",))
+            pss_season_clause = "AND season_id = ?" if has_pss_season else ""
+            pss_params: List[Any] = [team_id] + cohort_pids + ([ACTIVE_SEASON_ID] if has_pss_season else [])
+            pss_rows = db.execute(
+                f"SELECT player_id, yellow_cards, red_cards FROM player_season_stats WHERE team_id = ? AND player_id IN ({pid_ph}) {pss_season_clause}",
+                tuple(pss_params),
+            ).fetchall()
+            for r in pss_rows:
+                pss_yc_map[r["player_id"]] = int(r["yellow_cards"]) if r["yellow_cards"] is not None else None
+                pss_rc_map[r["player_id"]] = int(r["red_cards"]) if r["red_cards"] is not None else None
     else:
         cards_source = "unavailable_partial_coverage"
 
@@ -4089,7 +4222,9 @@ def get_team_most_used_xi(
         starts = int(stats.get("starts") or 0)
         player_xg = round(float(xg_map.get(pid, 0.0)), 2)
         total_shots = int(stats.get("total_shots") or 0)
-        shots_p90 = round((total_shots * 90.0) / mins, 2) if mins > 0 else None
+        # Apply unified 90-minute floor for /90 rates when mins > 0 (ML-07 parity)
+        denom_mins = max(float(mins), 90.0) if mins > 0 else 0.0
+        shots_p90 = round((total_shots * 90.0) / denom_mins, 2) if mins > 0 else None
 
         is_gk = s in ("GK", "G") or (cand.get("position_group") == "Goalkeeper")
 
@@ -4098,14 +4233,14 @@ def get_team_most_used_xi(
         saves_nn = int(stats.get("saves_nn") or 0)
         if not is_gk and fouls_nn > 0:
             player_fouls: Optional[int] = int(stats.get("total_fouls") or 0)
-            fouls_p90: Optional[float] = round((player_fouls * 90.0) / mins, 2) if mins > 0 else None
+            fouls_p90: Optional[float] = round((player_fouls * 90.0) / denom_mins, 2) if mins > 0 else None
         else:
             player_fouls = None
             fouls_p90 = None
 
         if is_gk and saves_nn > 0:
             player_saves: Optional[int] = int(stats.get("total_saves") or 0)
-            saves_p90: Optional[float] = round((player_saves * 90.0) / mins, 2) if mins > 0 else None
+            saves_p90: Optional[float] = round((player_saves * 90.0) / denom_mins, 2) if mins > 0 else None
         else:
             player_saves = None
             saves_p90 = None
@@ -4182,53 +4317,84 @@ def get_team_most_used_xi(
 
 def get_team_goal_contributions(db: sqlite3.Connection, team_id: int, tournament: str = "all", limit: int = 8) -> Dict[str, Any]:
     """
-    Returns the top goal and assist contributors for a team with actual (G+A) and expected (xG+xA),
-    alongside set-piece contextual metrics.
+    Returns the top goal and assist contributors for a team with actual (G+A) and real precalculated xG
+    (player_shots_xg.calculated_xg) without 1:N fan-out and without un-audited xA proxies.
     """
+    tourn_expr = _build_tournament_expr(db, match_alias="m")
     tourn_clause = ""
-    params: List[Any] = [team_id]
+    tourn_params: List[Any] = []
     norm_tourn = tournament.strip().lower() if tournament else "all"
     if norm_tourn in ("apertura", "clausura"):
         target_tourn = "Apertura" if norm_tourn == "apertura" else "Clausura"
-        tourn_clause = "AND CASE WHEN strftime('%m', m.match_date) >= '06' THEN 'Clausura' ELSE 'Apertura' END = ?"
-        params.append(target_tourn)
+        tourn_clause = f"AND {tourn_expr} = ?"
+        tourn_params = [target_tourn]
 
-    # 1. Query top contributors from player_season_stats and player_match_stats
+    # Separate CTEs prevent 1:N shot fan-out on player_match_stats sums, exclude own goals,
+    # and enforce strict season_id = ACTIVE_SEASON_ID + status = 'played' (DB-03, ML-08).
     contrib_query = f"""
-        SELECT 
-            pms.player_id,
+        WITH team_matches AS (
+            SELECT m.match_id, m.home_team_id, m.away_team_id
+            FROM matches m
+            WHERE (m.home_team_id = ? OR m.away_team_id = ?)
+              AND m.status = 'played'
+              AND m.season_id = ?
+              {tourn_clause}
+        ),
+        player_pms AS (
+            SELECT
+                pms.player_id,
+                COALESCE(SUM(pms.minutes_played), 0) AS minutes_played,
+                COUNT(DISTINCT CASE WHEN COALESCE(pms.minutes_played, 0) > 0 THEN pms.match_id END) AS matches_played,
+                COALESCE(SUM(pms.goals), 0) AS goals,
+                COALESCE(SUM(pms.assists), 0) AS assists
+            FROM player_match_stats pms
+            JOIN team_matches tm ON pms.match_id = tm.match_id
+            WHERE pms.team_id = ?
+            GROUP BY pms.player_id
+        ),
+        player_xg AS (
+            SELECT
+                ps.player_id,
+                ROUND(COALESCE(SUM(psx.calculated_xg), 0.0), 2) AS expected_goals
+            FROM player_shots ps
+            JOIN team_matches tm ON ps.match_id = tm.match_id
+            LEFT JOIN player_shots_xg psx ON ps.shot_id = psx.shot_id
+            LEFT JOIN player_match_stats pms_s
+              ON ps.match_id = pms_s.match_id AND ps.player_id = pms_s.player_id
+            WHERE (CASE WHEN ps.is_home = 1 THEN tm.home_team_id ELSE tm.away_team_id END) = ?
+              AND COALESCE(
+                  (ps.is_home = 1 AND pms_s.team_id = tm.away_team_id)
+                  OR (ps.is_home = 0 AND pms_s.team_id = tm.home_team_id),
+                  0
+              ) = 0
+            GROUP BY ps.player_id
+        )
+        SELECT
+            pm.player_id,
             p.name,
             p.shirt_number,
             p.position_group,
-            SUM(pms.minutes_played) as minutes_played,
-            COUNT(DISTINCT pms.match_id) as matches_played,
-            COALESCE(SUM(pms.goals), 0) as goals,
-            COALESCE(SUM(pms.assists), 0) as assists,
-            COALESCE(SUM(ps.xg), 0.0) as expected_goals,
-            ROUND(COALESCE(SUM(pms.key_passes), 0) * 0.12, 2) as expected_assists
-        FROM player_match_stats pms
-        JOIN players p ON pms.player_id = p.player_id
-        JOIN matches m ON pms.match_id = m.match_id
-        LEFT JOIN player_shots ps ON ps.match_id = pms.match_id AND ps.player_id = pms.player_id
-        WHERE pms.team_id = ? AND m.status = 'played'
-          AND (m.season_id = 88529 OR strftime('%Y', m.match_date) = '2026')
-          {tourn_clause}
-        GROUP BY pms.player_id, p.name, p.shirt_number, p.position_group
-        HAVING (SUM(pms.goals) > 0 OR SUM(pms.assists) > 0 OR SUM(ps.xg) > 0.3)
-        ORDER BY (COALESCE(SUM(pms.goals), 0) + COALESCE(SUM(pms.assists), 0)) DESC, expected_goals DESC
+            pm.minutes_played,
+            pm.matches_played,
+            pm.goals,
+            pm.assists,
+            COALESCE(px.expected_goals, 0.0) AS expected_goals
+        FROM player_pms pm
+        JOIN players p ON pm.player_id = p.player_id
+        LEFT JOIN player_xg px ON pm.player_id = px.player_id
+        WHERE (pm.goals > 0 OR pm.assists > 0 OR COALESCE(px.expected_goals, 0.0) > 0.3)
+        ORDER BY (pm.goals + pm.assists) DESC, COALESCE(px.expected_goals, 0.0) DESC, pm.minutes_played DESC
         LIMIT ?
     """
-    c_params = params + [limit]
-    rows = db.execute(contrib_query, c_params).fetchall()
+    c_params: List[Any] = [team_id, team_id, ACTIVE_SEASON_ID] + tourn_params + [team_id, team_id, limit]
+    rows = db.execute(contrib_query, tuple(c_params)).fetchall()
 
     contributors = []
     for r in rows:
         g = int(r["goals"] or 0)
         a = int(r["assists"] or 0)
         xg = round(float(r["expected_goals"] or 0.0), 2)
-        xa = round(float(r["expected_assists"] or 0.0), 2)
         actual_total = g + a
-        expected_total = round(xg + xa, 2)
 
         contributors.append({
             "player_id": r["player_id"],
@@ -4241,12 +4407,12 @@ def get_team_goal_contributions(db: sqlite3.Connection, team_id: int, tournament
             "assists": a,
             "actual_total": actual_total,
             "xg": xg,
-            "xa": xa,
-            "expected_total": expected_total,
+            "xa": None,
+            "expected_total": None,
         })
 
-    # 2. Set piece metrics for context
-    set_pieces = get_team_set_piece_metrics(db, team_id)
+    # 2. Set piece metrics for context (propagating tournament filter)
+    set_pieces = get_team_set_piece_metrics(db, team_id, tournament=tournament)
 
     # Determine peak interval from intervals distribution
     intervals = set_pieces.get("intervals", [])
@@ -4264,7 +4430,7 @@ def get_team_goal_contributions(db: sqlite3.Connection, team_id: int, tournament
         "set_piece_summary": {
             "total_goals": set_pieces.get("total_goals", 0),
             "corner_goals": set_pieces.get("corner_goals", 0),
-            "corner_goals_pct": set_pieces.get("corner_goals_pct", 0.0),
+            "corner_goals_pct": set_pieces.get("corner_goals_pct"),
             "peak_interval": peak_interval,
             "peak_goals": peak_goals
         }

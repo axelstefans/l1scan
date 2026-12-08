@@ -23,6 +23,7 @@ class RefereeSummary(BaseModel):
     category: Optional[str] = "FIFA / CONAR"
     matches_count: int
     stats_matches_count: Optional[int] = None  # matches with match_period_stats available
+    stats_1t_matches_count: Optional[int] = None  # matches with 1ST period stats available
     yellow_cards_total: int
     yellow_cards_avg: Optional[float] = None
     red_cards_total: int
@@ -36,7 +37,7 @@ class RefereeSummary(BaseModel):
     penalties_avg: Optional[float] = None
     fouls_avg: Optional[float] = None
     over_4_5_cards_pct: Optional[float] = None  # percentage of matches with > 4.5 total cards
-    home_cards_pct: float  # cards shown to home team vs total (Bayesian smoothed)
+    home_cards_pct: Optional[float] = None  # cards shown to home team vs total (Bayesian smoothed; None when stats_matches_count == 0)
     sample_label: str = "Suficiente"  # "Suficiente" (>= 3 PJ) o "Muestra en construcción" (< 3 PJ)
     is_sample_sufficient: bool = True  # True si matches_count >= 3
 
@@ -48,8 +49,8 @@ class RefereeMatchItem(BaseModel):
     round: Optional[int] = None
     home_team: TeamRef
     away_team: TeamRef
-    home_score: Optional[int] = 0
-    away_score: Optional[int] = 0
+    home_score: Optional[int] = None
+    away_score: Optional[int] = None
     yellow_cards: Optional[int] = None
     yellow_cards_split: Optional[YellowCardsSplit] = None
     red_cards: Optional[int] = None

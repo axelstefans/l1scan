@@ -37,7 +37,7 @@ def get_referees_summary(
     Avoids COALESCE(..., 0) on matches lacking match_period_stats rows so per-match averages
     are divided strictly by matches with recorded period stats (returning None when 0).
     """
-    conditions = ["m.referee_id IS NOT NULL", "m.status IN ('played', 'finished', 'FT')"]
+    conditions = ["m.referee_id IS NOT NULL", "m.status = 'played'"]
     params: List[Any] = []
 
     if referee_id is not None:
@@ -51,7 +51,7 @@ def get_referees_summary(
     norm_tournament = _normalize_tournament(tournament)
     if norm_tournament:
         conditions.append("""
-            (COALESCE(tmm.tournament, CASE WHEN m.match_date < '2026-06-01' THEN 'Apertura' ELSE 'Clausura' END) = ?)
+            (COALESCE(tmm.tournament, CASE WHEN strftime('%m', m.match_date) < '06' THEN 'Apertura' ELSE 'Clausura' END) = ?)
         """)
         params.append(norm_tournament)
 
@@ -205,8 +205,13 @@ def get_referees_summary(
         pens_avg = round(pens_total / m_count, 2) if m_count > 0 else None
         fouls_avg = round(fouls_total / fouls_m_count, 1) if fouls_m_count > 0 else None
         over_4_5_pct = round((over_4_5_count / cards_m_count) * 100.0, 1) if cards_m_count > 0 else None
-        # Bayesian smoothing toward empirical Liga 1 home cards proportion (~46.8%)
-        home_cards_pct = round(((home_cards_sum + BAYESIAN_PRIOR_HOME_CARDS) / (total_cards + BAYESIAN_PRIOR_WEIGHT)) * 100.0, 1)
+        # Bayesian smoothing toward empirical Liga 1 home cards proportion (~46.8%);
+        # preserve None when no match has recorded card stats (stats_matches_count == 0).
+        home_cards_pct = (
+            round(((home_cards_sum + BAYESIAN_PRIOR_HOME_CARDS) / (total_cards + BAYESIAN_PRIOR_WEIGHT)) * 100.0, 1)
+            if cards_m_count > 0
+            else None
+        )
         is_sufficient = (m_count >= MIN_MATCHES_BIAS_RANKING)
         sample_label = "Suficiente" if is_sufficient else "Muestra en construcción"
 
@@ -219,6 +224,7 @@ def get_referees_summary(
                 category="FIFA / CONAR",
                 matches_count=m_count,
                 stats_matches_count=cards_m_count,
+                stats_1t_matches_count=cards_1t_m_count,
                 yellow_cards_total=y_total,
                 yellow_cards_avg=y_avg,
                 red_cards_total=r_total,
@@ -255,30 +261,73 @@ def get_referee_matches(
     """
     limit_clause = f"LIMIT {int(limit)}" if limit is not None and limit > 0 else ""
 
-    conditions = ["m.referee_id = ?", "m.status IN ('played', 'finished', 'FT')"]
+    conditions = ["m.referee_id = ?", "m.status = 'played'"]
     params: List[Any] = [referee_id]
 
     if season_id is not None:
         conditions.append("m.season_id = ?")
         params.append(season_id)
 
+    tourn_expr = (
+        "COALESCE("
+        "(SELECT tmm.tournament FROM team_match_metrics tmm WHERE tmm.match_id = m.match_id LIMIT 1), "
+        "CASE WHEN strftime('%m', m.match_date) < '06' THEN 'Apertura' ELSE 'Clausura' END"
+        ")"
+    )
     norm_tournament = _normalize_tournament(tournament)
     if norm_tournament:
-        conditions.append(
-            "COALESCE(tmm.tournament, CASE WHEN m.match_date < '2026-06-01' THEN 'Apertura' ELSE 'Clausura' END) = ?"
-        )
+        conditions.append(f"{tourn_expr} = ?")
         params.append(norm_tournament)
 
     where_clause = " AND ".join(conditions)
 
     query = f"""
-    SELECT 
-        m.match_id,
-        m.match_date,
-        m.round,
-        COALESCE(tmm.tournament, CASE WHEN m.match_date < '2026-06-01' THEN 'Apertura' ELSE 'Clausura' END) AS tournament,
-        m.home_score,
-        m.away_score,
+    WITH filtered_matches AS (
+        SELECT
+            m.match_id,
+            m.match_date,
+            m.round,
+            {tourn_expr} AS tournament,
+            m.home_score,
+            m.away_score,
+            m.home_team_id,
+            m.away_team_id
+        FROM matches m
+        WHERE {where_clause}
+        ORDER BY m.match_date DESC
+        {limit_clause}
+    ),
+    mps_all AS (
+        SELECT mps.match_id, SUM(mps.yellow_cards) AS yellows, SUM(mps.red_cards) AS reds, SUM(mps.fouls) AS fouls
+        FROM filtered_matches fm
+        JOIN match_period_stats mps ON fm.match_id = mps.match_id AND mps.period = 'ALL'
+        GROUP BY mps.match_id
+    ),
+    mps_1t AS (
+        SELECT mps.match_id, SUM(mps.yellow_cards) AS yellows
+        FROM filtered_matches fm
+        JOIN match_period_stats mps ON fm.match_id = mps.match_id AND mps.period = '1ST'
+        GROUP BY mps.match_id
+    ),
+    mps_2t AS (
+        SELECT mps.match_id, SUM(mps.yellow_cards) AS yellows
+        FROM filtered_matches fm
+        JOIN match_period_stats mps ON fm.match_id = mps.match_id AND mps.period = '2ND'
+        GROUP BY mps.match_id
+    ),
+    pens AS (
+        SELECT ps.match_id, COUNT(*) AS penalties
+        FROM filtered_matches fm
+        JOIN player_shots ps ON fm.match_id = ps.match_id AND ps.situation = 'penalty'
+        GROUP BY ps.match_id
+    )
+    SELECT
+        fm.match_id,
+        fm.match_date,
+        fm.round,
+        fm.tournament,
+        fm.home_score,
+        fm.away_score,
         ht.team_id AS home_id,
         ht.name AS home_name,
         ht.short_name AS home_short_name,
@@ -293,31 +342,14 @@ def get_referee_matches(
         mps_all.reds AS reds_all,
         mps_all.fouls AS fouls_all,
         COALESCE(pens.penalties, 0) AS penalties
-    FROM matches m
-    JOIN teams ht ON m.home_team_id = ht.team_id
-    JOIN teams at ON m.away_team_id = at.team_id
-    LEFT JOIN (
-        SELECT match_id, tournament FROM team_match_metrics GROUP BY match_id
-    ) tmm ON m.match_id = tmm.match_id
-    LEFT JOIN (
-        SELECT match_id, SUM(yellow_cards) AS yellows, SUM(red_cards) AS reds, SUM(fouls) AS fouls
-        FROM match_period_stats WHERE period = 'ALL' GROUP BY match_id
-    ) mps_all ON m.match_id = mps_all.match_id
-    LEFT JOIN (
-        SELECT match_id, SUM(yellow_cards) AS yellows
-        FROM match_period_stats WHERE period = '1ST' GROUP BY match_id
-    ) mps_1t ON m.match_id = mps_1t.match_id
-    LEFT JOIN (
-        SELECT match_id, SUM(yellow_cards) AS yellows
-        FROM match_period_stats WHERE period = '2ND' GROUP BY match_id
-    ) mps_2t ON m.match_id = mps_2t.match_id
-    LEFT JOIN (
-        SELECT match_id, COUNT(*) AS penalties
-        FROM player_shots WHERE situation = 'penalty' GROUP BY match_id
-    ) pens ON m.match_id = pens.match_id
-    WHERE {where_clause}
-    ORDER BY m.match_date DESC
-    {limit_clause};
+    FROM filtered_matches fm
+    JOIN teams ht ON fm.home_team_id = ht.team_id
+    JOIN teams at ON fm.away_team_id = at.team_id
+    LEFT JOIN mps_all ON fm.match_id = mps_all.match_id
+    LEFT JOIN mps_1t ON fm.match_id = mps_1t.match_id
+    LEFT JOIN mps_2t ON fm.match_id = mps_2t.match_id
+    LEFT JOIN pens ON fm.match_id = pens.match_id
+    ORDER BY fm.match_date DESC;
     """
 
     cursor = db.cursor()
@@ -332,8 +364,8 @@ def get_referee_matches(
             y_all, y_1t, y_2t, r_all, fouls_all, pens_count
         ) = row
 
-        if y_all is not None or r_all is not None:
-            total_cards = (y_all or 0) + (r_all or 0)
+        if y_all is not None and r_all is not None:
+            total_cards = y_all + r_all
             over_4_5: Optional[bool] = total_cards > 4.5
         else:
             over_4_5 = None
@@ -356,8 +388,8 @@ def get_referee_matches(
                 round=m_round,
                 home_team=TeamRef(id=h_id, name=h_name, short_name=h_short, logo_url=h_logo),
                 away_team=TeamRef(id=a_id, name=a_name, short_name=a_short, logo_url=a_logo),
-                home_score=h_score if h_score is not None else 0,
-                away_score=a_score if a_score is not None else 0,
+                home_score=h_score,
+                away_score=a_score,
                 yellow_cards=y_all,
                 yellow_cards_split=yellow_split,
                 red_cards=r_all,
@@ -406,6 +438,7 @@ def get_referee_detail(
             category="FIFA / CONAR",
             matches_count=0,
             stats_matches_count=0,
+            stats_1t_matches_count=0,
             yellow_cards_total=0,
             yellow_cards_avg=None,
             red_cards_total=0,
@@ -419,7 +452,7 @@ def get_referee_detail(
             penalties_avg=None,
             fouls_avg=None,
             over_4_5_cards_pct=None,
-            home_cards_pct=round((BAYESIAN_PRIOR_HOME_CARDS / BAYESIAN_PRIOR_WEIGHT) * 100.0, 1),
+            home_cards_pct=None,
             sample_label="Muestra en construcción",
             is_sample_sufficient=False
         )

@@ -6,6 +6,7 @@ Data Hub builder and helper logic for Match Report Sheet 03
 import sqlite3
 from typing import Any, Dict, List, Optional, Tuple, Union
 from fastapi import HTTPException, status
+from api.repositories.team_repo import _build_flashscore_valid_row_clause, _table_has_columns
 from .matches_sheet_03_stadiums import get_stadium_info
 
 
@@ -133,6 +134,37 @@ def _row(key: str, label: str, home_val: Any, away_val: Any, source: str, unit: 
     return {"key": key, "label": label, "home_val": home_val, "away_val": away_val, "source": source, "unit": unit, "higher_is_better": higher_is_better}
 
 
+def _symmetric_pair(
+    primary_h: Optional[Any],
+    primary_a: Optional[Any],
+    primary_src: str,
+    fallback_h: Optional[Any],
+    fallback_a: Optional[Any],
+    fallback_src: str,
+) -> Tuple[Optional[Any], Optional[Any], str]:
+    """Match-level symmetric provider selection: never mix providers between home and away on the same row."""
+    if primary_h is not None and primary_a is not None:
+        return primary_h, primary_a, primary_src
+    if fallback_h is not None and fallback_a is not None:
+        return fallback_h, fallback_a, fallback_src
+    return None, None, primary_src
+
+
+def _resolve_sheet03_tournament(
+    tmm_h: Dict[str, Any],
+    tmm_a: Dict[str, Any],
+    match_date: Optional[str],
+) -> str:
+    t_val = tmm_h.get("tournament") or tmm_a.get("tournament")
+    if t_val:
+        return str(t_val)
+    if match_date and len(str(match_date)) >= 7:
+        month_str = str(match_date)[5:7]
+        if month_str.isdigit():
+            return "Clausura" if int(month_str) >= 6 else "Apertura"
+    return "Liga 1 Te Apuesto"
+
+
 def _get_team_player_performances(cursor: sqlite3.Cursor, match_id: int, team_id: int, is_home: bool, opponent_score: int) -> List[Dict[str, Any]]:
     try:
         pms_rows = cursor.execute(
@@ -141,7 +173,7 @@ def _get_team_player_performances(cursor: sqlite3.Cursor, match_id: int, team_id
                    pms.replaced_player_id, pms.sofascore_rating, pms.goals, pms.assists, pms.expected_goals,
                    pms.total_shots, pms.shots_on_target, pms.key_passes, pms.accurate_passes, pms.accurate_passes_pct,
                    pms.tackles, pms.interceptions, pms.clearances, pms.saves,
-                   COALESCE(pms.fouls, 0) AS fouls, COALESCE(pms.was_fouled, 0) AS was_fouled
+                   pms.fouls AS fouls, pms.was_fouled AS was_fouled
             FROM player_match_stats pms
             JOIN players p ON pms.player_id = p.player_id
             WHERE pms.match_id = ? AND pms.team_id = ? AND pms.minutes_played IS NOT NULL AND pms.minutes_played > 0
@@ -156,7 +188,7 @@ def _get_team_player_performances(cursor: sqlite3.Cursor, match_id: int, team_id
                    pms.replaced_player_id, pms.sofascore_rating, pms.goals, pms.assists, pms.expected_goals,
                    pms.total_shots, pms.shots_on_target, pms.key_passes, pms.accurate_passes, pms.accurate_passes_pct,
                    pms.tackles, pms.interceptions, pms.clearances, pms.saves,
-                   0 AS fouls, 0 AS was_fouled
+                   NULL AS fouls, NULL AS was_fouled
             FROM player_match_stats pms
             JOIN players p ON pms.player_id = p.player_id
             WHERE pms.match_id = ? AND pms.team_id = ? AND pms.minutes_played IS NOT NULL AND pms.minutes_played > 0
@@ -181,7 +213,18 @@ def _get_team_player_performances(cursor: sqlite3.Cursor, match_id: int, team_id
     rec_counts = cursor.execute("SELECT player_id, COUNT(*) as cnt FROM player_defensive_actions WHERE match_id = ? AND action_type = 'ball-recovery' GROUP BY player_id", (match_id,)).fetchall()
     recovery_map = {r["player_id"]: r["cnt"] for r in rec_counts}
 
-    xg_counts = cursor.execute("SELECT ps.player_id, SUM(psx.calculated_xg) as xg_sum FROM player_shots ps JOIN player_shots_xg psx ON ps.shot_id = psx.shot_id WHERE ps.match_id = ? GROUP BY ps.player_id", (match_id,)).fetchall()
+    xg_counts = cursor.execute(
+        """
+        SELECT ps.player_id, SUM(psx.calculated_xg) AS xg_sum
+        FROM player_shots ps
+        JOIN player_shots_xg psx ON ps.shot_id = psx.shot_id
+        JOIN matches m ON ps.match_id = m.match_id
+        WHERE ps.match_id = ?
+          AND ((ps.is_home = 1 AND m.home_team_id = ?) OR (ps.is_home = 0 AND m.away_team_id = ?))
+        GROUP BY ps.player_id
+        """,
+        (match_id, team_id, team_id),
+    ).fetchall()
     xg_map = {r["player_id"]: r["xg_sum"] for r in xg_counts}
 
     opp_is_home = 0 if is_home else 1
@@ -313,7 +356,7 @@ def _get_team_player_performances(cursor: sqlite3.Cursor, match_id: int, team_id
             "sofascore_rating": _safe_float(p.get("sofascore_rating"), None, 1) if p.get("sofascore_rating") is not None else None,
             "goals": int(p.get("goals") or 0), "assists": int(p.get("assists") or 0),
             "calculated_xg": round(float(xg_val or 0.0), 2),
-            "total_shots": int(p["total_shots"]) if p.get("total_shots") is not None else 0,
+            "total_shots": int(p["total_shots"]) if p.get("total_shots") is not None else None,
             "shots_on_target": int(p["shots_on_target"]) if p.get("shots_on_target") is not None else None,
             "key_passes": int(p.get("key_passes") or 0),
             "passes_completed": int(passes_comp), "passes_total": int(passes_tot),
@@ -321,8 +364,8 @@ def _get_team_player_performances(cursor: sqlite3.Cursor, match_id: int, team_id
             "interceptions": int(p.get("interceptions") or 0), "recoveries": int(recovery_map.get(pid, 0)),
             "clearances": int(p.get("clearances") or 0), "saves": saves_cnt,
             "goals_conceded": goals_conceded,
-            "fouls": int(p.get("fouls") or 0),
-            "was_fouled": int(p.get("was_fouled") or 0),
+            "fouls": int(p["fouls"]) if p.get("fouls") is not None else None,
+            "was_fouled": int(p["was_fouled"]) if p.get("was_fouled") is not None else None,
         })
     return result
 
@@ -427,10 +470,18 @@ def _format_player_section_for_clipboard(
     else:
         for p in subs:
             lines.append(_format_row(p))
-            if p.get("replaced_player_name") and p.get("subbed_in_minute") is not None:
-                lines.append(f"     (Entro al {p['subbed_in_minute']}' por {p['replaced_player_name']})")
-            elif p.get("subbed_in_minute") is not None:
-                lines.append(f"     (Entro al {p['subbed_in_minute']}')")
+            sub_min = p.get("subbed_in_minute")
+            sub_extra = p.get("subbed_in_extra_minute")
+            if sub_min is not None:
+                sub_min_txt = (
+                    f"{sub_min}+{sub_extra}'"
+                    if (sub_extra is not None and int(sub_extra) > 0)
+                    else f"{sub_min}'"
+                )
+                if p.get("replaced_player_name"):
+                    lines.append(f"     (Entro al {sub_min_txt} por {p['replaced_player_name']})")
+                else:
+                    lines.append(f"     (Entro al {sub_min_txt})")
 
     if is_last:
         lines.append(sep_72)
@@ -444,11 +495,13 @@ def _get_venue_and_referee(cursor: sqlite3.Cursor, match_row: sqlite3.Row, home_
         return venue, None
     r_row = cursor.execute("SELECT name, country, total_games_sofa, total_yellows_sofa, total_reds_sofa FROM referees WHERE referee_id = ?", (ref_id,)).fetchone()
     if r_row:
-        games, yc, rc = r_row["total_games_sofa"] or 0, r_row["total_yellows_sofa"] or 0, r_row["total_reds_sofa"] or 0
+        games = int(r_row["total_games_sofa"] or 0)
+        yc = r_row["total_yellows_sofa"]
+        rc = r_row["total_reds_sofa"]
         return venue, {
             "referee_id": ref_id, "name": r_row["name"], "country": r_row["country"], "sample_matches": games,
-            "yellow_cards_per_match": round(yc / games, 2) if games > 0 else None,
-            "red_cards_per_match": round(rc / games, 2) if games > 0 else None,
+            "yellow_cards_per_match": round(float(yc) / games, 2) if (games > 0 and yc is not None) else None,
+            "red_cards_per_match": round(float(rc) / games, 2) if (games > 0 and rc is not None) else None,
             "is_small_sample": games < 10,
             "small_sample_threshold": 10,
         }
@@ -531,6 +584,11 @@ def _get_goals_and_game_state(cursor: sqlite3.Cursor, match_id: int, home_id: in
 
 
 def _get_cards_and_substitutions(cursor: sqlite3.Cursor, match_id: int) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    def _incident_sort_key(min_val: int, extra_min: int, inc_id: Any) -> Tuple[int, int, int, int, int]:
+        # 1st half (0..45) -> rank 1, 2nd half (>45) -> rank 2, post-match (<0, e.g. -5) -> rank 3
+        p_rank = 3 if min_val < 0 else (1 if min_val <= 45 else 2)
+        return (p_rank, min_val + extra_min, min_val, extra_min, int(inc_id or 0))
+
     card_incidents = []
     try:
         card_rows = cursor.execute(
@@ -538,14 +596,21 @@ def _get_cards_and_substitutions(cursor: sqlite3.Cursor, match_id: int) -> Tuple
             SELECT id, match_id, team_id, player_id, player_name, minute, extra_minute, card_type, reason, rescinded
             FROM match_card_incidents
             WHERE match_id = ?
-            ORDER BY minute ASC, extra_minute ASC
             """,
             (match_id,),
         ).fetchall()
-        for c in card_rows:
+        sorted_cards = sorted(
+            card_rows,
+            key=lambda c: _incident_sort_key(int(c["minute"]), int(c["extra_minute"] or 0), c["id"]),
+        )
+        for c in sorted_cards:
             min_val = int(c["minute"])
             extra_min = int(c["extra_minute"] or 0)
-            disp = f"{min_val}'" if extra_min == 0 else f"{min_val}+{extra_min}'"
+            is_post_match = min_val < 0
+            if is_post_match:
+                disp = "Final"
+            else:
+                disp = f"{min_val}'" if extra_min == 0 else f"{min_val}+{extra_min}'"
             card_incidents.append({
                 "id": c["id"],
                 "minute": min_val,
@@ -557,6 +622,7 @@ def _get_cards_and_substitutions(cursor: sqlite3.Cursor, match_id: int) -> Tuple
                 "card_type": c["card_type"],
                 "reason": c["reason"],
                 "rescinded": bool(c["rescinded"]),
+                "is_post_match": is_post_match,
             })
     except sqlite3.OperationalError:
         card_incidents = []
@@ -568,11 +634,14 @@ def _get_cards_and_substitutions(cursor: sqlite3.Cursor, match_id: int) -> Tuple
             SELECT id, match_id, team_id, player_in_id, player_in_name, player_out_id, player_out_name, minute, extra_minute
             FROM match_substitution_incidents
             WHERE match_id = ?
-            ORDER BY minute ASC, extra_minute ASC
             """,
             (match_id,),
         ).fetchall()
-        for s in sub_rows:
+        sorted_subs = sorted(
+            sub_rows,
+            key=lambda s: _incident_sort_key(int(s["minute"]), int(s["extra_minute"] or 0), s["id"]),
+        )
+        for s in sorted_subs:
             min_val = int(s["minute"])
             extra_min = int(s["extra_minute"] or 0)
             disp = f"{min_val}'" if extra_min == 0 else f"{min_val}+{extra_min}'"
@@ -595,7 +664,17 @@ def _get_cards_and_substitutions(cursor: sqlite3.Cursor, match_id: int) -> Tuple
 
 def _get_half_period_stats(cursor: sqlite3.Cursor, match_id: int, home_id: int, away_id: int) -> Tuple[List[Dict[str, Any]], Optional[str], Optional[str]]:
     mps_rows = cursor.execute("SELECT period, team_id, goals, corner_kicks, fouls, yellow_cards, possession FROM match_period_stats WHERE match_id = ? AND period IN ('1ST', '2ND')", (match_id,)).fetchall()
-    fs_rows = cursor.execute("SELECT * FROM flashscore_match_team_stats WHERE match_id = ? AND period IN ('1T', '2T')", (match_id,)).fetchall()
+    valid_fs_clause = _build_flashscore_valid_row_clause(cursor.connection, alias="fs", match_alias="m")
+    fs_rows = cursor.execute(
+        f"""
+        SELECT fs.*
+        FROM flashscore_match_team_stats fs
+        LEFT JOIN matches m ON fs.match_id = m.match_id
+        WHERE fs.match_id = ? AND fs.period IN ('1T', '2T')
+          {valid_fs_clause}
+        """,
+        (match_id,),
+    ).fetchall()
 
     fs_map = {("1ST" if r["period"] == "1T" else "2ND", int(r["team_id"])): dict(r) for r in fs_rows}
     mps_map = {(r["period"], int(r["team_id"])): dict(r) for r in mps_rows}
@@ -697,10 +776,26 @@ def _get_attack_channels(cursor: sqlite3.Cursor, match_id: int, team_id: int) ->
 
 
 def _get_shot_typology(cursor: sqlite3.Cursor, match_id: int, is_home: bool) -> Dict[str, Any]:
-    rows = cursor.execute("SELECT situation, count(*) as cnt FROM player_shots WHERE match_id = ? AND is_home = ? GROUP BY situation", (match_id, 1 if is_home else 0)).fetchall()
+    rows = cursor.execute(
+        """
+        SELECT LOWER(COALESCE(ps.situation, '')) AS sit_norm, COUNT(*) AS cnt
+        FROM player_shots ps
+        JOIN matches m ON ps.match_id = m.match_id
+        LEFT JOIN player_match_stats pms
+          ON ps.match_id = pms.match_id AND ps.player_id = pms.player_id
+        WHERE ps.match_id = ?
+          AND ps.is_home = ?
+          AND NOT (
+              (ps.is_home = 1 AND pms.team_id = m.away_team_id)
+              OR (ps.is_home = 0 AND pms.team_id = m.home_team_id)
+          )
+        GROUP BY LOWER(COALESCE(ps.situation, ''))
+        """,
+        (match_id, 1 if is_home else 0),
+    ).fetchall()
     op = sp = ca = pen = oth = 0
     for r in rows:
-        sit, cnt = r["situation"], int(r["cnt"])
+        sit, cnt = (r["sit_norm"] or "").strip(), int(r["cnt"])
         if sit in ("assisted", "regular"):
             op += cnt
         elif sit in ("corner", "set-piece", "free-kick", "throw-in-set-piece"):
@@ -740,7 +835,21 @@ def build_match_sheet_03_datahub(db: sqlite3.Connection, match_id: int) -> Dict[
     tmm_by_team = {int(r["team_id"]): dict(r) for r in cursor.execute("SELECT * FROM team_match_metrics WHERE match_id = ?", (match_id,)).fetchall() if r["team_id"] is not None}
     tmm_h, tmm_a = tmm_by_team.get(home_id, {}), tmm_by_team.get(away_id, {})
 
-    fs_by_team = {int(r["team_id"]): dict(r) for r in cursor.execute("SELECT * FROM flashscore_match_team_stats WHERE match_id = ? AND period = 'ALL'", (match_id,)).fetchall() if r["team_id"] is not None}
+    valid_fs_clause = _build_flashscore_valid_row_clause(db, alias="fs", match_alias="m")
+    fs_by_team = {
+        int(r["team_id"]): dict(r)
+        for r in cursor.execute(
+            f"""
+            SELECT fs.*
+            FROM flashscore_match_team_stats fs
+            LEFT JOIN matches m ON fs.match_id = m.match_id
+            WHERE fs.match_id = ? AND fs.period = 'ALL'
+              {valid_fs_clause}
+            """,
+            (match_id,),
+        ).fetchall()
+        if r["team_id"] is not None
+    }
     fs_h, fs_a = fs_by_team.get(home_id, {}), fs_by_team.get(away_id, {})
 
     mps_by_team = {int(r["team_id"]): dict(r) for r in cursor.execute("SELECT * FROM match_period_stats WHERE match_id = ? AND period = 'ALL'", (match_id,)).fetchall() if r["team_id"] is not None}
@@ -748,7 +857,7 @@ def build_match_sheet_03_datahub(db: sqlite3.Connection, match_id: int) -> Dict[
 
     metadata = {
         "match_id": match_id,
-        "tournament": tmm_h.get("tournament") or tmm_a.get("tournament") or "Liga 1 Te Apuesto",
+        "tournament": _resolve_sheet03_tournament(tmm_h, tmm_a, match_row["match_date"]),
         "round": match_row["round"], "match_date": match_row["match_date"],
         "home_team": {"team_id": home_id, "name": home_name, "short_name": match_row["home_short_name"], "score": int(match_row["home_score"] or 0), "logo_url": match_row["home_logo_url"], "primary_color": match_row["home_primary_color"]},
         "away_team": {"team_id": away_id, "name": away_name, "short_name": match_row["away_short_name"], "score": int(match_row["away_score"] or 0), "logo_url": match_row["away_logo_url"], "primary_color": match_row["away_primary_color"]},
@@ -763,6 +872,104 @@ def build_match_sheet_03_datahub(db: sqlite3.Connection, match_id: int) -> Dict[
     home_shot_typology = _get_shot_typology(cursor, match_id, True)
     away_shot_typology = _get_shot_typology(cursor, match_id, False)
 
+    # Data-driven spatial coverage checks (never hardcode match_ids)
+    raw_pass_cnt = 0
+    raw_pbox_by_team: Dict[int, int] = {}
+    has_pass_box_coords = False
+    try:
+        raw_pass_cnt = int(
+            cursor.execute("SELECT COUNT(*) FROM player_passes WHERE match_id = ?", (match_id,)).fetchone()[0] or 0
+        )
+        if raw_pass_cnt > 0 and _table_has_columns(db, "player_passes", ("x_start", "y_start", "x_end", "y_end")):
+            has_pass_box_coords = True
+            pbox_rows = cursor.execute(
+                """
+                SELECT
+                    pms.team_id,
+                    SUM(
+                        CASE
+                            WHEN pp.is_successful = 1
+                             AND (pp.x_start < 83.5 OR pp.y_start < 21.1 OR pp.y_start > 78.9)
+                             AND pp.x_end >= 83.5
+                             AND pp.y_end BETWEEN 21.1 AND 78.9
+                            THEN 1 ELSE 0
+                        END
+                    ) AS pib
+                FROM player_passes pp
+                JOIN player_match_stats pms
+                  ON pp.match_id = pms.match_id AND pp.player_id = pms.player_id
+                WHERE pp.match_id = ?
+                GROUP BY pms.team_id
+                """,
+                (match_id,),
+            ).fetchall()
+            raw_pbox_by_team = {int(r["team_id"]): int(r["pib"] or 0) for r in pbox_rows if r["team_id"] is not None}
+    except sqlite3.OperationalError:
+        raw_pass_cnt = 0
+
+    def _safe_match_row_count(table_name: str) -> int:
+        try:
+            return int(cursor.execute(f"SELECT COUNT(*) FROM {table_name} WHERE match_id = ?", (match_id,)).fetchone()[0] or 0)
+        except sqlite3.OperationalError:
+            return 0
+
+    raw_carry_cnt = _safe_match_row_count("player_ball_carries")
+    raw_dribble_cnt = _safe_match_row_count("player_dribbles")
+    raw_def_cnt = _safe_match_row_count("player_defensive_actions")
+
+    has_spatial_passes = raw_pass_cnt > 0 or (tmm_h.get("passes_total") or 0) > 0 or (tmm_a.get("passes_total") or 0) > 0
+    has_spatial_carries = raw_carry_cnt > 0 or (tmm_h.get("progressive_carries") or 0) > 0 or (tmm_a.get("progressive_carries") or 0) > 0
+    has_spatial_dribbles = raw_dribble_cnt > 0 or (tmm_h.get("successful_dribbles") or 0) > 0 or (tmm_a.get("successful_dribbles") or 0) > 0
+    has_spatial_def = raw_def_cnt > 0 or (tmm_h.get("defensive_actions") or 0) > 0 or (tmm_a.get("defensive_actions") or 0) > 0
+
+    # Non-own-goal shot counts from player_shots (aligns Panel 01 1:1 with Sheet 01 & Shot Typology)
+    ps_shots_h: Optional[int] = None
+    ps_shots_a: Optional[int] = None
+    ps_sot_h: Optional[int] = None
+    ps_sot_a: Optional[int] = None
+    ps_in_h: Optional[int] = None
+    ps_in_a: Optional[int] = None
+    ps_out_h: Optional[int] = None
+    ps_out_a: Optional[int] = None
+    try:
+        has_ps_coords = _table_has_columns(db, "player_shots", ("coord_x", "coord_y"))
+        ps_cols = "ps.is_home, ps.shot_type, ps.coord_x, ps.coord_y" if has_ps_coords else "ps.is_home, ps.shot_type"
+        raw_off_shots = cursor.execute(
+            f"""
+            SELECT {ps_cols}
+            FROM player_shots ps
+            JOIN matches m ON ps.match_id = m.match_id
+            LEFT JOIN player_match_stats pms
+              ON ps.match_id = pms.match_id AND ps.player_id = pms.player_id
+            WHERE ps.match_id = ?
+              AND NOT (
+                  (ps.is_home = 1 AND pms.team_id = m.away_team_id)
+                  OR (ps.is_home = 0 AND pms.team_id = m.home_team_id)
+              )
+            """,
+            (match_id,),
+        ).fetchall()
+        if raw_off_shots:
+            ps_shots_h = sum(1 for r in raw_off_shots if bool(r["is_home"]))
+            ps_shots_a = sum(1 for r in raw_off_shots if not bool(r["is_home"]))
+            ps_sot_h = sum(1 for r in raw_off_shots if bool(r["is_home"]) and str(r["shot_type"] or "").lower() in ("goal", "save", "saved"))
+            ps_sot_a = sum(1 for r in raw_off_shots if (not bool(r["is_home"])) and str(r["shot_type"] or "").lower() in ("goal", "save", "saved"))
+            if has_ps_coords and any(r["coord_x"] is not None and r["coord_y"] is not None for r in raw_off_shots):
+                ps_in_h = sum(
+                    1 for r in raw_off_shots
+                    if bool(r["is_home"]) and r["coord_x"] is not None and r["coord_y"] is not None
+                    and (100.0 - float(r["coord_x"])) >= 83.5 and 21.1 <= float(r["coord_y"]) <= 78.9
+                )
+                ps_in_a = sum(
+                    1 for r in raw_off_shots
+                    if (not bool(r["is_home"])) and r["coord_x"] is not None and r["coord_y"] is not None
+                    and (100.0 - float(r["coord_x"])) >= 83.5 and 21.1 <= float(r["coord_y"]) <= 78.9
+                )
+                ps_out_h = max(0, ps_shots_h - ps_in_h)
+                ps_out_a = max(0, ps_shots_a - ps_in_a)
+    except sqlite3.OperationalError:
+        pass
+
     h_dist_sum, h_dist_cnt = _opt_float(tmm_h.get("shot_dist_sum_for")), _opt_int(tmm_h.get("shot_dist_count_for"))
     h_avg_dist = round(h_dist_sum / h_dist_cnt, 1) if (h_dist_sum is not None and h_dist_cnt is not None and h_dist_cnt > 0) else None
     a_dist_sum, a_dist_cnt = _opt_float(tmm_a.get("shot_dist_sum_for")), _opt_int(tmm_a.get("shot_dist_count_for"))
@@ -772,84 +979,139 @@ def build_match_sheet_03_datahub(db: sqlite3.Connection, match_id: int) -> Dict[
     h_xg_fs, a_xg_fs = _opt_float(fs_h.get("xg"), 2), _opt_float(fs_a.get("xg"), 2)
     h_npxg, a_npxg = _opt_float(tmm_h.get("npxg_for"), 2), _opt_float(tmm_a.get("npxg_for"), 2)
     h_xgot, a_xgot = _opt_float(fs_h.get("xgot"), 2), _opt_float(fs_a.get("xgot"), 2)
-    h_shots_tot = _opt_int(fs_h.get("shots_total") if fs_h.get("shots_total") is not None else tmm_h.get("shots_for"))
-    a_shots_tot = _opt_int(fs_a.get("shots_total") if fs_a.get("shots_total") is not None else tmm_a.get("shots_for"))
-    h_sot = _opt_int(fs_h.get("shots_on_target") if fs_h.get("shots_on_target") is not None else tmm_h.get("shots_on_target_for"))
-    a_sot = _opt_int(fs_a.get("shots_on_target") if fs_a.get("shots_on_target") is not None else tmm_a.get("shots_on_target_for"))
+
+    sofa_shots_h = ps_shots_h if ps_shots_h is not None else _opt_int(tmm_h.get("shots_for"))
+    sofa_shots_a = ps_shots_a if ps_shots_a is not None else _opt_int(tmm_a.get("shots_for"))
+    h_shots_tot, a_shots_tot, shots_tot_src = _symmetric_pair(
+        sofa_shots_h, sofa_shots_a, "sofascore",
+        _opt_int(fs_h.get("shots_total")), _opt_int(fs_a.get("shots_total")), "flashscore",
+    )
+
+    sofa_sot_h = ps_sot_h if ps_sot_h is not None else _opt_int(tmm_h.get("shots_on_target_for"))
+    sofa_sot_a = ps_sot_a if ps_sot_a is not None else _opt_int(tmm_a.get("shots_on_target_for"))
+    h_sot, a_sot, sot_src = _symmetric_pair(
+        sofa_sot_h, sofa_sot_a, "sofascore",
+        _opt_int(fs_h.get("shots_on_target")), _opt_int(fs_a.get("shots_on_target")), "flashscore",
+    )
+
     h_shots_off, a_shots_off = _opt_int(fs_h.get("shots_off_target")), _opt_int(fs_a.get("shots_off_target"))
     h_shots_blk, a_shots_blk = _opt_int(fs_h.get("shots_blocked")), _opt_int(fs_a.get("shots_blocked"))
-    h_shots_in = _opt_int(fs_h.get("shots_inside_box") if fs_h.get("shots_inside_box") is not None else tmm_h.get("shots_inside_box_for"))
-    a_shots_in = _opt_int(fs_a.get("shots_inside_box") if fs_a.get("shots_inside_box") is not None else tmm_a.get("shots_inside_box_for"))
-    h_shots_out = _opt_int(fs_h.get("shots_outside_box") if fs_h.get("shots_outside_box") is not None else tmm_h.get("shots_outside_box_for"))
-    a_shots_out = _opt_int(fs_a.get("shots_outside_box") if fs_a.get("shots_outside_box") is not None else tmm_a.get("shots_outside_box_for"))
+
+    sofa_in_h = ps_in_h if ps_in_h is not None else _opt_int(tmm_h.get("shots_inside_box_for"))
+    sofa_in_a = ps_in_a if ps_in_a is not None else _opt_int(tmm_a.get("shots_inside_box_for"))
+    h_shots_in, a_shots_in, shots_in_src = _symmetric_pair(
+        sofa_in_h, sofa_in_a, "sofascore",
+        _opt_int(fs_h.get("shots_inside_box")), _opt_int(fs_a.get("shots_inside_box")), "flashscore",
+    )
+
+    sofa_out_h = ps_out_h if ps_out_h is not None else _opt_int(tmm_h.get("shots_outside_box_for"))
+    sofa_out_a = ps_out_a if ps_out_a is not None else _opt_int(tmm_a.get("shots_outside_box_for"))
+    h_shots_out, a_shots_out, shots_out_src = _symmetric_pair(
+        sofa_out_h, sofa_out_a, "sofascore",
+        _opt_int(fs_h.get("shots_outside_box")), _opt_int(fs_a.get("shots_outside_box")), "flashscore",
+    )
+
     h_wood, a_wood = _opt_int(fs_h.get("hit_woodwork")), _opt_int(fs_a.get("hit_woodwork"))
     h_bc, a_bc = _opt_int(fs_h.get("big_chances")), _opt_int(fs_a.get("big_chances"))
     h_bc_bd = _fmt_pair(_opt_int(fs_h.get("big_chances_scored")), _opt_int(fs_h.get("big_chances_missed")))
     a_bc_bd = _fmt_pair(_opt_int(fs_a.get("big_chances_scored")), _opt_int(fs_a.get("big_chances_missed")))
 
     attack_metrics = [
-        _row("xg_sofascore", "Goles Esperados (xG - Sofascore)", h_xg_sofa, a_xg_sofa, "sofascore"),
+        _row("xg_sofascore", "Goles Esperados (xG - L1Scan)", h_xg_sofa, a_xg_sofa, "derived"),
         _row("xg_flashscore", "Goles Esperados (xG - Flashscore)", h_xg_fs, a_xg_fs, "flashscore"),
-        _row("npxg", "xG Sin Penaltis (np-xG)", h_npxg, a_npxg, "sofascore"),
+        _row("npxg", "xG Sin Penaltis (np-xG)", h_npxg, a_npxg, "derived"),
         _row("xgot", "xG a Puerta (xGOT)", h_xgot, a_xgot, "flashscore"),
         _row("goals", "Goles Reales", int(match_row["home_score"] or 0), int(match_row["away_score"] or 0), "consensus"),
-        _row("shots_total", "Tiros Totales", h_shots_tot, a_shots_tot, "consensus"),
-        _row("shots_on_target", "Tiros a Puerta", h_sot, a_sot, "consensus"),
+        _row("shots_total", "Tiros Totales", h_shots_tot, a_shots_tot, shots_tot_src),
+        _row("shots_on_target", "Tiros a Puerta", h_sot, a_sot, sot_src),
         _row("shots_off_target", "Tiros Desviados", h_shots_off, a_shots_off, "flashscore", higher_is_better=False),
         _row("shots_blocked", "Tiros Bloqueados", h_shots_blk, a_shots_blk, "flashscore", higher_is_better=False),
-        _row("shots_inside_box", "Tiros Dentro del Area", h_shots_in, a_shots_in, "flashscore" if fs_h.get("shots_inside_box") is not None else "sofascore"),
-        _row("shots_outside_box", "Tiros Fuera del Area", h_shots_out, a_shots_out, "flashscore" if fs_h.get("shots_outside_box") is not None else "sofascore"),
+        _row("shots_inside_box", "Tiros Dentro del Area", h_shots_in, a_shots_in, shots_in_src),
+        _row("shots_outside_box", "Tiros Fuera del Area", h_shots_out, a_shots_out, shots_out_src),
         _row("hit_woodwork", "Tiros al Poste", h_wood, a_wood, "flashscore"),
         _row("avg_shot_distance", "Distancia Promedio de Tiro", h_avg_dist, a_avg_dist, "sofascore", unit="m", higher_is_better=False),
         _row("big_chances", "Grandes Ocasiones", h_bc, a_bc, "flashscore"),
         _row("big_chances_breakdown", "Grandes Ocasiones (Anotadas / Falladas)", h_bc_bd, a_bc_bd, "flashscore"),
     ]
 
-    h_poss = _opt_float(fs_h.get("possession") if fs_h.get("possession") is not None else mps_h.get("possession"), 1)
-    a_poss = _opt_float(fs_a.get("possession") if fs_a.get("possession") is not None else mps_a.get("possession"), 1)
-    h_p_comp = _opt_int(tmm_h.get("passes_completed") if tmm_h.get("passes_completed") is not None else fs_h.get("passes_completed"))
-    h_p_tot = _opt_int(tmm_h.get("passes_total") if tmm_h.get("passes_total") is not None else fs_h.get("passes_total"))
-    a_p_comp = _opt_int(tmm_a.get("passes_completed") if tmm_a.get("passes_completed") is not None else fs_a.get("passes_completed"))
-    a_p_tot = _opt_int(tmm_a.get("passes_total") if tmm_a.get("passes_total") is not None else fs_a.get("passes_total"))
+    h_poss, a_poss, poss_src = _symmetric_pair(
+        _opt_float(fs_h.get("possession"), 1), _opt_float(fs_a.get("possession"), 1), "flashscore",
+        _opt_float(mps_h.get("possession"), 1), _opt_float(mps_a.get("possession"), 1), "sofascore",
+    )
+
+    h_p_tot, a_p_tot, p_tot_src = _symmetric_pair(
+        _opt_int(tmm_h.get("passes_total")) if has_spatial_passes else None,
+        _opt_int(tmm_a.get("passes_total")) if has_spatial_passes else None,
+        "sofascore",
+        _opt_int(fs_h.get("passes_total")),
+        _opt_int(fs_a.get("passes_total")),
+        "flashscore",
+    )
+    h_p_comp, a_p_comp, p_comp_src = _symmetric_pair(
+        _opt_int(tmm_h.get("passes_completed")) if has_spatial_passes else None,
+        _opt_int(tmm_a.get("passes_completed")) if has_spatial_passes else None,
+        "sofascore",
+        _opt_int(fs_h.get("passes_completed")),
+        _opt_int(fs_a.get("passes_completed")),
+        "flashscore",
+    )
     h_p_acc = _opt_pct(h_p_comp, h_p_tot, 1)
     a_p_acc = _opt_pct(a_p_comp, a_p_tot, 1)
     h_p_comp_disp = f"{h_p_comp} ({h_p_acc}%)" if (h_p_comp is not None and h_p_acc is not None) else (str(h_p_comp) if h_p_comp is not None else None)
     a_p_comp_disp = f"{a_p_comp} ({a_p_acc}%)" if (a_p_comp is not None and a_p_acc is not None) else (str(a_p_comp) if a_p_comp is not None else None)
 
-    h_ft_comp = _opt_int(fs_h.get("passes_final_third_completed") if fs_h.get("passes_final_third_completed") is not None else tmm_h.get("final_third_passes_for"))
-    h_ft_tot = _opt_int(fs_h.get("passes_final_third_total"))
-    a_ft_comp = _opt_int(fs_a.get("passes_final_third_completed") if fs_a.get("passes_final_third_completed") is not None else tmm_a.get("final_third_passes_for"))
-    a_ft_tot = _opt_int(fs_a.get("passes_final_third_total"))
-    h_ft_disp = _fmt_breakdown(h_ft_comp, h_ft_tot, allow_numerator_only=True)
-    a_ft_disp = _fmt_breakdown(a_ft_comp, a_ft_tot, allow_numerator_only=True)
-    ft_source = "flashscore" if (h_ft_tot is not None and a_ft_tot is not None) else "sofascore"
+    fs_ft_h_disp = _fmt_breakdown(_opt_int(fs_h.get("passes_final_third_completed")), _opt_int(fs_h.get("passes_final_third_total")))
+    fs_ft_a_disp = _fmt_breakdown(_opt_int(fs_a.get("passes_final_third_completed")), _opt_int(fs_a.get("passes_final_third_total")))
+    has_tmm_ft = has_spatial_passes or (tmm_h.get("final_third_passes_for") or 0) > 0 or (tmm_a.get("final_third_passes_for") or 0) > 0
+    tmm_ft_h = _opt_int(tmm_h.get("final_third_passes_for")) if has_tmm_ft else None
+    tmm_ft_a = _opt_int(tmm_a.get("final_third_passes_for")) if has_tmm_ft else None
+    h_ft_disp, a_ft_disp, ft_source = _symmetric_pair(
+        fs_ft_h_disp, fs_ft_a_disp, "flashscore",
+        str(tmm_ft_h) if tmm_ft_h is not None else None,
+        str(tmm_ft_a) if tmm_ft_a is not None else None,
+        "sofascore",
+    )
 
-    h_cross_comp = _opt_int(fs_h.get("crosses_completed") if fs_h.get("crosses_completed") is not None else tmm_h.get("crosses_completed"))
-    h_cross_tot = _opt_int(fs_h.get("crosses_total"))
-    a_cross_comp = _opt_int(fs_a.get("crosses_completed") if fs_a.get("crosses_completed") is not None else tmm_a.get("crosses_completed"))
-    a_cross_tot = _opt_int(fs_a.get("crosses_total"))
-    h_cross_disp = _fmt_breakdown(h_cross_comp, h_cross_tot, allow_numerator_only=True)
-    a_cross_disp = _fmt_breakdown(a_cross_comp, a_cross_tot, allow_numerator_only=True)
-    cross_source = "flashscore" if (h_cross_tot is not None and a_cross_tot is not None) else "sofascore"
+    fs_cr_h_disp = _fmt_breakdown(_opt_int(fs_h.get("crosses_completed")), _opt_int(fs_h.get("crosses_total")))
+    fs_cr_a_disp = _fmt_breakdown(_opt_int(fs_a.get("crosses_completed")), _opt_int(fs_a.get("crosses_total")))
+    has_tmm_cr = has_spatial_passes or (tmm_h.get("crosses_completed") or 0) > 0 or (tmm_a.get("crosses_completed") or 0) > 0
+    tmm_cr_h = _opt_int(tmm_h.get("crosses_completed")) if has_tmm_cr else None
+    tmm_cr_a = _opt_int(tmm_a.get("crosses_completed")) if has_tmm_cr else None
+    h_cross_disp, a_cross_disp, cross_source = _symmetric_pair(
+        fs_cr_h_disp, fs_cr_a_disp, "flashscore",
+        str(tmm_cr_h) if tmm_cr_h is not None else None,
+        str(tmm_cr_a) if tmm_cr_a is not None else None,
+        "sofascore",
+    )
 
     h_long_comp, h_long_tot = _opt_int(fs_h.get("long_balls_completed")), _opt_int(fs_h.get("long_balls_total"))
     a_long_comp, a_long_tot = _opt_int(fs_a.get("long_balls_completed")), _opt_int(fs_a.get("long_balls_total"))
     h_long_disp = _fmt_breakdown(h_long_comp, h_long_tot)
     a_long_disp = _fmt_breakdown(a_long_comp, a_long_tot)
 
-    h_fwd, a_fwd = _opt_int(tmm_h.get("forward_passes")), _opt_int(tmm_a.get("forward_passes"))
-    h_pbox, a_pbox = _opt_int(tmm_h.get("passes_into_box")), _opt_int(tmm_a.get("passes_into_box"))
-    h_prog_p, a_prog_p = _opt_int(tmm_h.get("progressive_passes")), _opt_int(tmm_a.get("progressive_passes"))
-    h_prog_c, a_prog_c = _opt_int(tmm_h.get("progressive_carries")), _opt_int(tmm_a.get("progressive_carries"))
+    h_fwd = _opt_int(tmm_h.get("forward_passes")) if has_spatial_passes else None
+    a_fwd = _opt_int(tmm_a.get("forward_passes")) if has_spatial_passes else None
+    if has_pass_box_coords:
+        h_pbox: Optional[int] = int(raw_pbox_by_team.get(home_id, 0))
+        a_pbox: Optional[int] = int(raw_pbox_by_team.get(away_id, 0))
+    elif has_spatial_passes:
+        h_pbox, a_pbox = _opt_int(tmm_h.get("passes_into_box")), _opt_int(tmm_a.get("passes_into_box"))
+    else:
+        h_pbox, a_pbox = None, None
+    h_prog_p = _opt_int(tmm_h.get("progressive_passes")) if has_spatial_passes else None
+    a_prog_p = _opt_int(tmm_a.get("progressive_passes")) if has_spatial_passes else None
+    h_prog_c = _opt_int(tmm_h.get("progressive_carries")) if has_spatial_carries else None
+    a_prog_c = _opt_int(tmm_a.get("progressive_carries")) if has_spatial_carries else None
     h_kp, a_kp = _opt_int(fs_h.get("key_passes")), _opt_int(fs_a.get("key_passes"))
     h_tbox, a_tbox = _opt_int(fs_h.get("touches_in_box")), _opt_int(fs_a.get("touches_in_box"))
-    h_drib, a_drib = _opt_int(tmm_h.get("successful_dribbles")), _opt_int(tmm_a.get("successful_dribbles"))
+    h_drib = _opt_int(tmm_h.get("successful_dribbles")) if has_spatial_dribbles else None
+    a_drib = _opt_int(tmm_a.get("successful_dribbles")) if has_spatial_dribbles else None
 
     passing_metrics = [
-        _row("possession", "Posesion de Balon", h_poss, a_poss, "consensus", unit="%"),
-        _row("passes_total", "Pases Totales (Intentados)", h_p_tot, a_p_tot, "sofascore"),
-        _row("passes_completed", "Pases Completados", h_p_comp_disp, a_p_comp_disp, "sofascore"),
-        _row("pass_accuracy_pct", "Precision de Pases", h_p_acc, a_p_acc, "consensus", unit="%"),
+        _row("possession", "Posesion de Balon", h_poss, a_poss, poss_src, unit="%"),
+        _row("passes_total", "Pases Totales (Intentados)", h_p_tot, a_p_tot, p_tot_src),
+        _row("passes_completed", "Pases Completados", h_p_comp_disp, a_p_comp_disp, p_comp_src),
+        _row("pass_accuracy_pct", "Precision de Pases", h_p_acc, a_p_acc, p_comp_src, unit="%"),
         _row("forward_passes", "Pases Hacia Adelante", h_fwd, a_fwd, "sofascore"),
         _row("passes_final_third", "Pases en Ultimo Tercio", h_ft_disp, a_ft_disp, ft_source),
         _row("passes_into_box", "Pases al Area", h_pbox, a_pbox, "sofascore"),
@@ -871,12 +1133,12 @@ def build_match_sheet_03_datahub(db: sqlite3.Connection, match_id: int) -> Dict[
         h_tilt_val = None
         a_tilt_val = None
 
-    h_tw = _opt_int(fs_h.get("tackles_won"))
-    h_tt = _opt_int(fs_h.get("tackles_total") if fs_h.get("tackles_total") is not None else tmm_h.get("tackles"))
-    a_tw = _opt_int(fs_a.get("tackles_won"))
-    a_tt = _opt_int(fs_a.get("tackles_total") if fs_a.get("tackles_total") is not None else tmm_a.get("tackles"))
-    h_tkl_disp = _fmt_breakdown(h_tw, h_tt)
-    a_tkl_disp = _fmt_breakdown(a_tw, a_tt)
+    h_tkl_fs = _fmt_breakdown(_opt_int(fs_h.get("tackles_won")), _opt_int(fs_h.get("tackles_total")))
+    a_tkl_fs = _fmt_breakdown(_opt_int(fs_a.get("tackles_won")), _opt_int(fs_a.get("tackles_total")))
+    if h_tkl_fs is not None and a_tkl_fs is not None:
+        h_tkl_disp, a_tkl_disp = h_tkl_fs, a_tkl_fs
+    else:
+        h_tkl_disp, a_tkl_disp = None, None
 
     # Option B (match-level symmetric saves): prefer Flashscore when both teams present;
     # otherwise fallback symmetrically to SUM(player_match_stats.saves) across active GKs per team.
@@ -909,21 +1171,32 @@ def build_match_sheet_03_datahub(db: sqlite3.Connection, match_id: int) -> Dict[
         h_saves_val, a_saves_val, saves_source = None, None, "flashscore"
 
     h_duels, a_duels = _opt_int(fs_h.get("duels_won")), _opt_int(fs_a.get("duels_won"))
-    h_int = _opt_int(fs_h.get("interceptions") if fs_h.get("interceptions") is not None else tmm_h.get("interceptions"))
-    a_int = _opt_int(fs_a.get("interceptions") if fs_a.get("interceptions") is not None else tmm_a.get("interceptions"))
-    h_clr = _opt_int(fs_h.get("clearances") if fs_h.get("clearances") is not None else tmm_h.get("clearances"))
-    a_clr = _opt_int(fs_a.get("clearances") if fs_a.get("clearances") is not None else tmm_a.get("clearances"))
-    h_def, a_def = _opt_int(tmm_h.get("defensive_actions")), _opt_int(tmm_a.get("defensive_actions"))
-    h_def_hi, a_def_hi = _opt_int(tmm_h.get("defensive_actions_high")), _opt_int(tmm_a.get("defensive_actions_high"))
-    h_rec_hi, a_rec_hi = _opt_int(tmm_h.get("high_recoveries")), _opt_int(tmm_a.get("high_recoveries"))
+    h_int, a_int, int_src = _symmetric_pair(
+        _opt_int(fs_h.get("interceptions")), _opt_int(fs_a.get("interceptions")), "flashscore",
+        _opt_int(tmm_h.get("interceptions")) if has_spatial_def else None,
+        _opt_int(tmm_a.get("interceptions")) if has_spatial_def else None,
+        "sofascore",
+    )
+    h_clr, a_clr, clr_src = _symmetric_pair(
+        _opt_int(fs_h.get("clearances")), _opt_int(fs_a.get("clearances")), "flashscore",
+        _opt_int(tmm_h.get("clearances")) if has_spatial_def else None,
+        _opt_int(tmm_a.get("clearances")) if has_spatial_def else None,
+        "sofascore",
+    )
+    h_def = _opt_int(tmm_h.get("defensive_actions")) if has_spatial_def else None
+    a_def = _opt_int(tmm_a.get("defensive_actions")) if has_spatial_def else None
+    h_def_hi = _opt_int(tmm_h.get("defensive_actions_high")) if has_spatial_def else None
+    a_def_hi = _opt_int(tmm_a.get("defensive_actions_high")) if has_spatial_def else None
+    h_rec_hi = _opt_int(tmm_h.get("high_recoveries")) if has_spatial_def else None
+    a_rec_hi = _opt_int(tmm_a.get("high_recoveries")) if has_spatial_def else None
     h_gp, a_gp = _opt_float(fs_h.get("goals_prevented"), 2), _opt_float(fs_a.get("goals_prevented"), 2)
 
     defense_metrics = [
         _row("field_tilt", "Inclinacion de Campo (Field Tilt)", h_tilt_val, a_tilt_val, "derived", unit="%"),
         _row("duels_won", "Duelos Ganados", h_duels, a_duels, "flashscore"),
         _row("tackles_breakdown", "Entradas Ganadas (Exitosas / Totales)", h_tkl_disp, a_tkl_disp, "flashscore"),
-        _row("interceptions", "Intercepciones", h_int, a_int, "consensus"),
-        _row("clearances", "Despejes", h_clr, a_clr, "consensus"),
+        _row("interceptions", "Intercepciones", h_int, a_int, int_src),
+        _row("clearances", "Despejes", h_clr, a_clr, clr_src),
         _row("defensive_actions", "Total Acciones Defensivas", h_def, a_def, "sofascore"),
         _row("defensive_actions_high", "Acciones Defensivas Altas", h_def_hi, a_def_hi, "sofascore"),
         _row("high_recoveries", "Recuperaciones Altas", h_rec_hi, a_rec_hi, "sofascore"),
@@ -949,12 +1222,18 @@ def build_match_sheet_03_datahub(db: sqlite3.Connection, match_id: int) -> Dict[
         home_fouls_total = None
         away_fouls_total = None
 
-    h_yc = _opt_int(fs_h.get("yellow_cards") if fs_h.get("yellow_cards") is not None else mps_h.get("yellow_cards"))
-    a_yc = _opt_int(fs_a.get("yellow_cards") if fs_a.get("yellow_cards") is not None else mps_a.get("yellow_cards"))
-    h_rc = _opt_int(fs_h.get("red_cards") if fs_h.get("red_cards") is not None else mps_h.get("red_cards"))
-    a_rc = _opt_int(fs_a.get("red_cards") if fs_a.get("red_cards") is not None else mps_a.get("red_cards"))
-    h_ck = _opt_int(fs_h.get("corner_kicks") if fs_h.get("corner_kicks") is not None else mps_h.get("corner_kicks"))
-    a_ck = _opt_int(fs_a.get("corner_kicks") if fs_a.get("corner_kicks") is not None else mps_a.get("corner_kicks"))
+    h_yc, a_yc, yc_src = _symmetric_pair(
+        _opt_int(fs_h.get("yellow_cards")), _opt_int(fs_a.get("yellow_cards")), "flashscore",
+        _opt_int(mps_h.get("yellow_cards")), _opt_int(mps_a.get("yellow_cards")), "sofascore",
+    )
+    h_rc, a_rc, rc_src = _symmetric_pair(
+        _opt_int(fs_h.get("red_cards")), _opt_int(fs_a.get("red_cards")), "flashscore",
+        _opt_int(mps_h.get("red_cards")), _opt_int(mps_a.get("red_cards")), "sofascore",
+    )
+    h_ck, a_ck, ck_src = _symmetric_pair(
+        _opt_int(fs_h.get("corner_kicks")), _opt_int(fs_a.get("corner_kicks")), "flashscore",
+        _opt_int(mps_h.get("corner_kicks")), _opt_int(mps_a.get("corner_kicks")), "sofascore",
+    )
     h_off, a_off = _opt_int(fs_h.get("offsides")), _opt_int(fs_a.get("offsides"))
     h_fk, a_fk = _opt_int(fs_h.get("free_kicks")), _opt_int(fs_a.get("free_kicks"))
     h_ti, a_ti = _opt_int(fs_h.get("throw_ins")), _opt_int(fs_a.get("throw_ins"))
@@ -962,9 +1241,9 @@ def build_match_sheet_03_datahub(db: sqlite3.Connection, match_id: int) -> Dict[
 
     discipline_metrics = [
         _row("fouls", "Faltas Cometidas", home_fouls_total, away_fouls_total, fouls_source or "consensus", higher_is_better=False),
-        _row("yellow_cards", "Tarjetas Amarillas", h_yc, a_yc, "consensus", higher_is_better=False),
-        _row("red_cards", "Tarjetas Rojas", h_rc, a_rc, "consensus", higher_is_better=False),
-        _row("corner_kicks", "Tiros de Esquina", h_ck, a_ck, "consensus"),
+        _row("yellow_cards", "Tarjetas Amarillas", h_yc, a_yc, yc_src, higher_is_better=False),
+        _row("red_cards", "Tarjetas Rojas", h_rc, a_rc, rc_src, higher_is_better=False),
+        _row("corner_kicks", "Tiros de Esquina", h_ck, a_ck, ck_src),
         _row("offsides", "Fueras de Juego", h_off, a_off, "flashscore", higher_is_better=False),
         _row("free_kicks", "Tiros Libres Concedidos", h_fk, a_fk, "flashscore"),
         _row("throw_ins", "Saques de Banda", h_ti, a_ti, "flashscore"),
@@ -989,7 +1268,7 @@ def build_match_sheet_03_datahub(db: sqlite3.Connection, match_id: int) -> Dict[
     team_lines = header_lines + [
         sep_52, "   LOCAL    METRICA                         VISITANTE", sep_52,
         "-- CALIDAD DE OCASIONES Y REMATE -----------------",
-        r_fmt(fmt_stat(h_xg_sofa, "float2"), "xG (Sofascore)", fmt_stat(a_xg_sofa, "float2")),
+        r_fmt(fmt_stat(h_xg_sofa, "float2"), "xG (L1Scan)", fmt_stat(a_xg_sofa, "float2")),
         r_fmt(fmt_stat(h_xg_fs, "float2"), "xG (Flashscore)", fmt_stat(a_xg_fs, "float2")),
         r_fmt(fmt_stat(h_npxg, "float2"), "npxG (Sin Penales)", fmt_stat(a_npxg, "float2")),
         r_fmt(fmt_stat(h_xgot, "float2"), "xGOT", fmt_stat(a_xgot, "float2")),
@@ -1086,8 +1365,14 @@ def build_match_sheet_03_datahub(db: sqlite3.Connection, match_id: int) -> Dict[
         r_fmt(str(home_shot_typology["set_piece"]), "Balon Parado", str(away_shot_typology["set_piece"])),
         r_fmt(str(home_shot_typology["counter_attack"]), "Contraataque", str(away_shot_typology["counter_attack"])),
         r_fmt(str(home_shot_typology["penalty"]), "Penalti", str(away_shot_typology["penalty"])),
-        r_fmt(str(home_shot_typology["total"]), "Total Remates", str(away_shot_typology["total"])),
     ]
+    if home_shot_typology["other"] > 0 or away_shot_typology["other"] > 0:
+        tactics_lines.append(
+            r_fmt(str(home_shot_typology["other"]), "Otros", str(away_shot_typology["other"]))
+        )
+    tactics_lines.append(
+        r_fmt(str(home_shot_typology["total"]), "Total Remates", str(away_shot_typology["total"]))
+    )
 
     clipboard_text = "\n".join(team_lines + goals_lines + halves_lines + tactics_lines)
 

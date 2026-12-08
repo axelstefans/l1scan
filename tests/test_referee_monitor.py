@@ -178,7 +178,7 @@ def test_referee_extreme_values():
 
 
 def test_referee_detail_zero_matches_profile():
-    """Referees with 0 matches in get_referee_detail should report default prior."""
+    """Referees with 0 matches (stats_matches_count == 0) preserve None in home_cards_pct (TM-05)."""
     conn = create_test_db()
     c = conn.cursor()
     c.execute("INSERT INTO referees (referee_id, name) VALUES (99, 'Ref Newbie')")
@@ -187,7 +187,9 @@ def test_referee_detail_zero_matches_profile():
     detail = get_referee_detail(conn, referee_id=99)
     assert detail is not None
     assert detail.referee.matches_count == 0
-    assert detail.referee.home_cards_pct == 46.8
+    assert detail.referee.stats_matches_count == 0
+    assert detail.referee.stats_1t_matches_count == 0
+    assert detail.referee.home_cards_pct is None
     assert detail.referee.is_sample_sufficient is False
     assert detail.referee.sample_label == "Muestra en construcción"
     conn.close()

@@ -102,7 +102,9 @@ class TeamMetricEntry(BaseModel):
     set_piece_xg_p90: Optional[float] = 0.0
     set_piece_xg_per_match: Optional[float] = 0.0
     progressive_passes_p90: Optional[float] = None
+    progressive_passes_per_match: Optional[float] = None
     final_third_passes_p90: Optional[float] = None
+    final_third_passes_per_match: Optional[float] = None
 
     # Expected Threat (xT v1.0-xt)
     xt_matches_played: Optional[int] = None
@@ -135,10 +137,10 @@ class ShotZoneCell(BaseModel):
 class ShotTacticsSummary(BaseModel):
     total_shots: int
     non_penalty_shots: int
-    avg_distance_m: float
-    pct_inside_box: float
-    pct_set_piece: float
-    pct_fast_break: float
+    avg_distance_m: Optional[float] = None
+    pct_inside_box: Optional[float] = None
+    pct_set_piece: Optional[float] = None
+    pct_fast_break: Optional[float] = None
 
 class TeamShotZonesResponse(BaseModel):
     team_id: int
@@ -339,6 +341,9 @@ class AttackZonesSummary(BaseModel):
     total_entries: int
     box_entries_total: int
     box_entry_conversion_pct: Optional[float] = None
+    box_entries_per_f3_entry_ratio: Optional[float] = None
+    final_third_threshold_x: Optional[float] = None
+    box_entry_conversion_basis: Optional[str] = None
     dominant_channel: Optional[str] = None
     most_dangerous_channel: Optional[str] = None
     matches_count: int = 0
@@ -354,9 +359,12 @@ class TeamAttackZonesResponse(BaseModel):
     match_id: Optional[int] = None
     matches_count: int = 0
     channel_coordinate_basis: str = "destination"
+    final_third_threshold_x: Optional[float] = None
+    box_entry_conversion_basis: Optional[str] = None
     total_entries: int
     box_entries_total: int
     box_entry_conversion_pct: Optional[float] = None
+    box_entries_per_f3_entry_ratio: Optional[float] = None
     dominant_channel: Optional[str] = None
     most_dangerous_channel: Optional[str] = None
     summary: AttackZonesSummary
@@ -444,16 +452,16 @@ class TeamPeriodStatsItem(BaseModel):
 
 class TeamSetPieceDetail(BaseModel):
     corner_goals: int
-    corner_goals_per_match: float
-    corner_goals_pct: float
+    corner_goals_per_match: Optional[float] = None
+    corner_goals_pct: Optional[float] = None
     corner_goals_conceded: int = 0
     set_piece_shots: int
     set_piece_goals: int
-    set_piece_goals_per_match: float
+    set_piece_goals_per_match: Optional[float] = None
     set_piece_goals_conceded: int = 0
-    set_piece_goals_conceded_per_match: float = 0.0
+    set_piece_goals_conceded_per_match: Optional[float] = None
     set_piece_xg: float
-    set_piece_xg_per_match: float
+    set_piece_xg_per_match: Optional[float] = None
     penalties_awarded: int = 0
     penalties_scored: int = 0
     penalties_conceded: int = 0
@@ -489,13 +497,13 @@ class CornerStats(BaseModel):
     over_9_5_corners: FrequencyCount
     over_4_5_corners_for: Optional[FrequencyCount] = None
     over_4_5_corners_for_count: int = 0
-    over_4_5_corners_for_pct: float = 0.0
+    over_4_5_corners_for_pct: Optional[float] = None
     over_5_5_corners_for: Optional[FrequencyCount] = None
     over_5_5_corners_for_count: int = 0
-    over_5_5_corners_for_pct: float = 0.0
+    over_5_5_corners_for_pct: Optional[float] = None
     corners_conceded_over_4_5: Optional[FrequencyCount] = None
     corners_conceded_over_4_5_count: int = 0
-    corners_conceded_over_4_5_pct: float = 0.0
+    corners_conceded_over_4_5_pct: Optional[float] = None
     set_piece_goals: int
     corner_goals: int
 
@@ -503,10 +511,10 @@ class CornerStats(BaseModel):
 class TimeSplits(BaseModel):
     goals_1t: int
     goals_2t: int
-    pct_goals_2t: float
+    pct_goals_2t: Optional[float] = None
     peak_scoring_interval: str
-    corners_1t_avg: Optional[float] = 0.0
-    corners_2t_avg: Optional[float] = 0.0
+    corners_1t_avg: Optional[float] = None
+    corners_2t_avg: Optional[float] = None
 
 
 class RecordBreakdown(BaseModel):
@@ -525,11 +533,11 @@ class DynamicEventRecord(BaseModel):
 class MatchDynamics(BaseModel):
     btts: FrequencyCount
     clean_sheets: Optional[FrequencyCount] = None
-    clean_sheets_pct: Optional[float] = 0.0
+    clean_sheets_pct: Optional[float] = None
     failed_to_score: Optional[FrequencyCount] = None
-    failed_to_score_pct: Optional[float] = 0.0
+    failed_to_score_pct: Optional[float] = None
     conceded_early_0_20: Optional[FrequencyCount] = None
-    conceded_early_0_20_pct: Optional[float] = 0.0
+    conceded_early_0_20_pct: Optional[float] = None
     ht_won: FrequencyCount
     ht_drawn: FrequencyCount
     ht_lost: FrequencyCount
@@ -548,7 +556,7 @@ class DisciplineStats(BaseModel):
     over_3_5_cards: FrequencyCount
     over_4_5_cards: Optional[FrequencyCount] = None
     over_4_5_cards_count: Optional[int] = 0
-    over_4_5_cards_pct: Optional[float] = 0.0
+    over_4_5_cards_pct: Optional[float] = None
     cards_2h_pct: Optional[float] = None
 
 

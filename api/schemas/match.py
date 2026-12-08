@@ -64,8 +64,12 @@ class PassingShapeSector(BaseModel):
 
 class PassingShapeSummary(BaseModel):
     total_passes: int
-    forward_pct: float = Field(description="% of passes with forward progression (dx > 0)")
-    completed_pct: float = Field(description="Overall pass completion percentage")
+    forward_pct: Optional[float] = Field(
+        default=None, description="% of passes with forward progression (dx > 0)"
+    )
+    completed_pct: Optional[float] = Field(
+        default=None, description="Overall pass completion percentage"
+    )
 
 
 class PassingShapeModule(BaseModel):
@@ -184,7 +188,7 @@ class PlayerMatchPerformance(BaseModel):
     goals: int = 0
     assists: int = 0
     calculated_xg: float = 0.0
-    total_shots: Optional[int] = 0
+    total_shots: Optional[int] = None
     shots_on_target: Optional[int] = None
     key_passes: int = 0
     passes_completed: int = 0
@@ -196,8 +200,8 @@ class PlayerMatchPerformance(BaseModel):
     clearances: int = 0
     saves: Optional[int] = None
     goals_conceded: Optional[int] = None
-    fouls: int = 0
-    was_fouled: int = 0
+    fouls: Optional[int] = None
+    was_fouled: Optional[int] = None
 
 
 class CardIncident(BaseModel):
@@ -211,6 +215,7 @@ class CardIncident(BaseModel):
     card_type: str
     reason: Optional[str] = None
     rescinded: bool = False
+    is_post_match: bool = False
 
 
 class SubstitutionIncident(BaseModel):
