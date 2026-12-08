@@ -7,7 +7,7 @@ export interface PitchShotsCardProps {
   playerName: string;
   shots: PlayerShot[];
   goals: number;
-  totalXg: number;
+  totalXg: number | null;
   t: ScoutingTranslations;
 }
 
@@ -20,8 +20,8 @@ const computeUniformShotRadius = (xgVal: number | null | undefined): number => {
 };
 
 const projectShotToHalfPitch = (shot: PlayerShot): { xSvg: number; ySvg: number } | null => {
-  const rawY = (shot as any).coord_y ?? shot.y;
-  const rawX = (shot as any).coord_x ?? shot.x;
+  const rawY = shot.y;
+  const rawX = shot.x;
   if (
     typeof rawX !== 'number' ||
     !Number.isFinite(rawX) ||
@@ -45,6 +45,8 @@ export const PitchShotsCard: React.FC<PitchShotsCardProps> = ({
   t,
 }) => {
   const [hoveredShot, setHoveredShot] = useState<PlayerShot | null>(null);
+  const totalXgLabel =
+    typeof totalXg === 'number' && Number.isFinite(totalXg) ? totalXg.toFixed(2) : '—';
 
   return (
     <div className="bg-white rounded-xl border border-slate-200/80 p-2.5 flex flex-col justify-between shadow-sm h-full">
@@ -53,7 +55,7 @@ export const PitchShotsCard: React.FC<PitchShotsCardProps> = ({
           {playerName} — {t.floor2.shotsTitle}
         </div>
         <p className="text-[10.5px] font-medium text-slate-500 font-sans mt-0.5">
-          {t.floor2.shotsSubtitle(shots.length, goals, totalXg.toFixed(2))}
+          {t.floor2.shotsSubtitle(shots.length, goals, totalXgLabel)}
         </p>
         <div className="flex items-center justify-center gap-4 mt-1 text-[10px] text-slate-600 font-medium">
           <span>
@@ -148,7 +150,7 @@ export const PitchShotsCard: React.FC<PitchShotsCardProps> = ({
 
           return (
             <div
-              className="absolute z-30 transform -translate-x-1/2 -translate-y-1/2 text-[10px] bg-slate-900/90 text-white px-2 py-0.5 rounded shadow pointer-events-none whitespace-nowrap flex items-center gap-1.5 border border-slate-700/80"
+              className="export-ignore absolute z-30 transform -translate-x-1/2 -translate-y-1/2 text-[10px] bg-slate-900/90 text-white px-2 py-0.5 rounded shadow pointer-events-none whitespace-nowrap flex items-center gap-1.5 border border-slate-700/80"
               style={{ left: `${leftPct}%`, top: `${topPct}%` }}
             >
               <span className={isGoal ? 'text-emerald-400 font-semibold' : 'text-rose-400 font-medium'}>

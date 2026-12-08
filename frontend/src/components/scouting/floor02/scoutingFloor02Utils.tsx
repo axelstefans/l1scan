@@ -7,8 +7,7 @@ export interface ChanceEvent {
   x_end: number;
   y_end: number;
   type: 'Open Play' | 'Cross' | 'Set Play';
-  isAssist?: boolean;
-  recipient?: string;
+  destination: 'Box' | 'Final 3rd';
 }
 
 export const hexToRgb = (hex: string): { r: number; g: number; b: number } => {
@@ -62,7 +61,7 @@ export const FullPitchMarkings: React.FC = () => (
   <g stroke="#363835" strokeWidth="0.28" fill="none" pointerEvents="none">
     {/* Boundary: 68m x 105m */}
     <rect x="0" y="0" width="68" height="105" />
-    {/* Midfield center line (Y = 52.5) and center circle (r = 9.15m) */}
+    {/* Midfield center line (Y = 52.5) and compact center circle (r = 6.5 to stay inside 5x6 central column) */}
     <line x1="0" y1="52.5" x2="68" y2="52.5" />
     <circle cx="34" cy="52.5" r="6.5" />
     <circle cx="34" cy="52.5" r="0.45" fill="#363835" />

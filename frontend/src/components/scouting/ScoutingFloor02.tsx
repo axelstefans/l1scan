@@ -38,6 +38,13 @@ export function getSimilarityColorClass(score: number): string {
   return 'text-[#dc4c41]';
 }
 
+const isOwnGoalShot = (shot: PlayerShot): boolean => {
+  const shotType = (shot.shot_type ?? '').toLowerCase();
+  const situation = (shot.situation ?? '').toLowerCase();
+  if (shotType.includes('own') || situation.includes('own')) return true;
+  return shotType === 'goal' && shot.calculated_xg === 0;
+};
+
 // Props Interface
 
 export interface ScoutingFloor02Props {
@@ -83,52 +90,66 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
 }) => {
   const navigate = useNavigate();
 
-  // 1. Shots & Goals calculations
-  const shots = useMemo(() => shotsData || [], [shotsData]);
-  const goals = useMemo(() => {
-    if (shots.length > 0) {
-      return shots.filter((s) => s.shot_type?.toLowerCase() === 'goal').length;
-    }
-    return seasonStats?.goals ?? 0;
-  }, [shots, seasonStats]);
+  // 1. Shots & Goals calculations (non-penalty shots, excluding own goals)
+  const shots = useMemo(
+    () => (shotsData || []).filter((s) => !isOwnGoalShot(s)),
+    [shotsData]
+  );
+  const goals = useMemo(
+    () => shots.filter((s) => (s.shot_type ?? '').toLowerCase() === 'goal').length,
+    [shots]
+  );
 
-  const totalXg = useMemo(() => {
-    if (seasonStats?.expected_goals != null && seasonStats.expected_goals > 0) {
-      return seasonStats.expected_goals;
+  const totalXg = useMemo<number | null>(() => {
+    if (shots.length === 0) return null;
+    let sum = 0;
+    let validCount = 0;
+    for (const s of shots) {
+      if (typeof s.calculated_xg === 'number' && Number.isFinite(s.calculated_xg)) {
+        sum += s.calculated_xg;
+        validCount++;
+      }
     }
-    if (shots.length > 0) {
-      return shots.reduce((sum, s) => sum + (s.calculated_xg || 0), 0);
-    }
-    return 0;
-  }, [shots, seasonStats]);
+    return validCount > 0 ? sum : null;
+  }, [shots]);
 
-  // 2. Chances Created calculations
-  const chancesCount = seasonStats?.key_passes ?? 0;
-  const assistsCount = seasonStats?.assists ?? 0;
-  const bigChancesCount = seasonStats?.big_chances_created ?? 0;
+  // 2. Chances Created calculations (strict NULL preservation; 0-100 Opta/Sofascore pass coordinates)
+  const chancesCount = seasonStats?.key_passes ?? null;
+  const assistsCount = seasonStats?.assists ?? null;
+  const bigChancesCount = seasonStats?.big_chances_created ?? null;
 
   const chancesList = useMemo<ChanceEvent[]>(() => {
-    if (!passesData || passesData.length === 0 || chancesCount <= 0) {
+    if (!passesData || passesData.length === 0 || chancesCount == null || chancesCount <= 0) {
       return [];
     }
 
     const validPasses = passesData.filter(
-      (p) => p.is_successful && p.x_start != null && p.y_start != null && p.x_end != null && p.y_end != null
+      (p) =>
+        p.is_successful &&
+        typeof p.x_start === 'number' &&
+        Number.isFinite(p.x_start) &&
+        typeof p.y_start === 'number' &&
+        Number.isFinite(p.y_start) &&
+        typeof p.x_end === 'number' &&
+        Number.isFinite(p.x_end) &&
+        typeof p.y_end === 'number' &&
+        Number.isFinite(p.y_end)
     );
 
     const scoredPasses = validPasses
-      .filter((p) => (p.x_end ?? 0) >= 68)
+      .filter((p) => (p.x_end as number) >= 66.67)
       .map((p, idx) => {
         const xs = p.x_start as number;
         const ys = p.y_start as number;
         const xe = p.x_end as number;
         const ye = p.y_end as number;
 
-        const inBox = xe >= 84.286 && ye >= 21.1 && ye <= 78.9 ? 1 : 0;
-        const inSix = xe >= 94.5 && ye >= 36.8 && ye <= 63.2 ? 1 : 0;
+        // Exact FIFA inverse bounds of AttackingHalfPitchMarkings (16.5m x 40.32m and 5.5m x 18.32m on 105m x 68m)
+        const inBox = xe >= 84.286 && ye >= 20.353 && ye <= 79.647;
+        const inSix = xe >= 94.762 && ye >= 36.529 && ye <= 63.471;
         const prog = Math.max(0, xe - xs);
         const distToGoal = Math.sqrt(Math.pow(100 - xe, 2) + Math.pow(50 - ye, 2));
-        const score = inSix * 30 + inBox * 20 + prog * 0.5 - distToGoal;
+        const score = (inSix ? 30 : 0) + (inBox ? 20 : 0) + prog * 0.5 - distToGoal;
 
         const isCorner = xs >= 94 && (ys <= 10 || ys >= 90);
         const isCross = (ys <= 25 || ys >= 75) && ye >= 25 && ye <= 75 && xe >= 75;
@@ -140,6 +161,8 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
           type = 'Cross';
         }
 
+        const destination: ChanceEvent['destination'] = inBox ? 'Box' : 'Final 3rd';
+
         return {
           id: p.id || `chance-${idx}`,
           x_start: xs,
@@ -147,44 +170,41 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
           x_end: xe,
           y_end: ye,
           type,
+          destination,
           score,
         };
       })
       .sort((a, b) => b.score - a.score)
       .slice(0, chancesCount);
 
-    return scoredPasses.map((p, idx) => ({
+    return scoredPasses.map((p) => ({
       id: p.id,
       x_start: p.x_start,
       y_start: p.y_start,
       x_end: p.x_end,
       y_end: p.y_end,
       type: p.type,
-      isAssist: idx < assistsCount,
-      recipient: idx < assistsCount ? 'Goal' : 'Shot on Target',
+      destination: p.destination,
     }));
-  }, [passesData, chancesCount, assistsCount]);
+  }, [passesData, chancesCount]);
 
-  // 3. Take-ons / Dribbles calculations
+  // 3. Take-ons / Dribbles calculations (strict event-backed counts; no N/0 ratios)
   const dribblesList = defendingData?.dribbles ?? [];
   const takeOnsList = useMemo<PlayerDribble[]>(() => {
-    return dribblesList.filter((d) => d.x != null && d.y != null);
+    return dribblesList.filter(
+      (d) =>
+        typeof d.x === 'number' &&
+        Number.isFinite(d.x) &&
+        typeof d.y === 'number' &&
+        Number.isFinite(d.y)
+    );
   }, [dribblesList]);
 
-  const successfulCount =
-    takeOnsList.length > 0
-      ? takeOnsList.filter((d) => d.is_successful).length
-      : seasonStats?.successful_dribbles ?? 0;
   const totalTakeOns = takeOnsList.length;
-  const rawDribbleSuccessRate = (
-    seasonStats as (PlayerSeasonStats & { successful_dribbles_percentage?: number | null }) | null | undefined
-  )?.successful_dribbles_percentage;
+  const successfulCount =
+    totalTakeOns > 0 ? takeOnsList.filter((d) => d.is_successful).length : 0;
   const successPct: number | null =
-    totalTakeOns > 0
-      ? Math.round((successfulCount / totalTakeOns) * 100)
-      : typeof rawDribbleSuccessRate === 'number' && Number.isFinite(rawDribbleSuccessRate)
-        ? Math.round(rawDribbleSuccessRate)
-        : null;
+    totalTakeOns > 0 ? Math.round((successfulCount / totalTakeOns) * 100) : null;
 
   // 4 & 5. Pass Starts & Endings Grid Setup (5 cols x 6 rows)
   const numPassCols = 5;

@@ -111,15 +111,14 @@ export interface ScoutingTranslations {
     goal: string;
     noGoal: string;
     chancesTitle: string;
-    chancesSubtitle: (big: number, chances: number, assists: number) => string;
+    chancesSubtitle: (big: number | null, chances: number | null, assists: number | null) => string;
     openPlay: string;
     cross: string;
     setPlay: string;
-    assist: string;
     chanceTypes: Record<string, string>;
-    chanceRecipients: Record<string, string>;
+    chanceDestinations: Record<'Box' | 'Final 3rd', string>;
     takeOnsTitle: string;
-    takeOnsSubtitle: (succ: number, total: number, pct: number) => string;
+    takeOnsSubtitle: (succ: number, total: number, pct: number | null) => string;
     successful: string;
     unsuccessful: string;
     takeOnFallback: string;
@@ -544,28 +543,25 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
       goal: 'Gol',
       noGoal: 'Sin gol',
       chancesTitle: 'Ocasiones',
-      chancesSubtitle: (big, chances, assists) => `${big} Claras · ${chances} Ocasiones · ${assists} Asist.`,
+      chancesSubtitle: (big, chances, assists) => {
+        const fmt = (v: number | null) => (typeof v === 'number' && Number.isFinite(v) ? String(v) : '—');
+        return `${fmt(big)} Claras · ${fmt(chances)} Ocasiones · ${fmt(assists)} Asist.`;
+      },
       openPlay: 'J. Abierto',
       cross: 'Centro',
       setPlay: 'B. Parado',
-      assist: 'Asist.',
       chanceTypes: {
         'Open Play': 'J. Abierto',
         Cross: 'Centro',
         'Set Play': 'B. Parado',
       },
-      chanceRecipients: {
-        Goal: 'Gol',
-        'Shot on Target': 'Tiro a puerta',
-        'Key Pass': 'Pase clave',
-        'Through Ball': 'Pase filtrado',
-        Pass: 'Pase',
-        Cross: 'Centro',
-        Cutback: 'Pase atrás',
-        Corner: 'Córner',
+      chanceDestinations: {
+        Box: 'Al área',
+        'Final 3rd': 'Último tercio',
       },
       takeOnsTitle: 'Regates',
-      takeOnsSubtitle: (succ, total, pct) => `${succ}/${total} exitosos · ${pct}%`,
+      takeOnsSubtitle: (succ, total, pct) =>
+        `${succ}/${total} exitosos · ${typeof pct === 'number' && Number.isFinite(pct) ? `${pct}%` : '—'}`,
       successful: 'Exitoso',
       unsuccessful: 'Fallido',
       takeOnFallback: 'Regate',
@@ -1164,28 +1160,25 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
       goal: 'Goal',
       noGoal: 'No goal',
       chancesTitle: 'Chances',
-      chancesSubtitle: (big, chances, assists) => `${big} Big Chances · ${chances} Chances · ${assists} Assists`,
+      chancesSubtitle: (big, chances, assists) => {
+        const fmt = (v: number | null) => (typeof v === 'number' && Number.isFinite(v) ? String(v) : '—');
+        return `${fmt(big)} Big Chances · ${fmt(chances)} Chances · ${fmt(assists)} Assists`;
+      },
       openPlay: 'Open Play',
       cross: 'Cross',
       setPlay: 'Set Play',
-      assist: 'Assist',
       chanceTypes: {
         'Open Play': 'Open Play',
         Cross: 'Cross',
         'Set Play': 'Set Play',
       },
-      chanceRecipients: {
-        Goal: 'Goal',
-        'Shot on Target': 'Shot on Target',
-        'Key Pass': 'Key Pass',
-        'Through Ball': 'Through Ball',
-        Pass: 'Pass',
-        Cross: 'Cross',
-        Cutback: 'Cutback',
-        Corner: 'Corner',
+      chanceDestinations: {
+        Box: 'Into Box',
+        'Final 3rd': 'Final 3rd',
       },
       takeOnsTitle: 'Take-ons',
-      takeOnsSubtitle: (succ, total, pct) => `${succ}/${total} successful · ${pct}%`,
+      takeOnsSubtitle: (succ, total, pct) =>
+        `${succ}/${total} successful · ${typeof pct === 'number' && Number.isFinite(pct) ? `${pct}%` : '—'}`,
       successful: 'Successful',
       unsuccessful: 'Unsuccessful',
       takeOnFallback: 'Take-on',

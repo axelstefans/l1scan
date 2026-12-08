@@ -189,19 +189,21 @@ export interface HeatmapPoint {
 }
 
 export interface PlayerShot {
-  shot_id: string | number;
-  shot_type: string;
-  situation: string;
-  body_part: string;
-  distance_m: number;
-  angle_rad: number;
-  x: number;
-  y: number;
-  calculated_xg: number;
+  shot_id: number;
+  match_id: number;
+  season_id?: number | null;
+  shot_type: string | null;
+  situation: string | null;
+  body_part: string | null;
+  distance_m: number | null;
+  angle_rad: number | null;
+  x: number | null;
+  y: number | null;
   goal_mouth_x?: number | null;
   goal_mouth_y?: number | null;
   goal_mouth_z?: number | null;
   goal_mouth_location?: string | null;
+  calculated_xg: number | null;
 }
 
 export interface PlayerPass {
