@@ -165,42 +165,42 @@ def test_1_and_2_role_cohort_min_25_fallback_and_under_450_min_handling(pct_db):
     assert res["updated_group"] == 31
     assert res["updated_role"] == 31
 
-    # Check player 125 (highest qualified in Central Midfielder, 25/25 = 100.0 in role, but 25/30 = 83.333 in global Midfielder)
+    # Check player 125 (highest qualified in Central Mid, mid-rank kind='mean': (24 + 0.5)/25 = 98.0 in role, (24 + 0.5)/30 = 81.667 in global Midfielder)
     p125_group = conn.execute(
         "SELECT xt_total_pos_pct FROM player_season_percentiles WHERE player_id = 125"
     ).fetchone()
     p125_role = conn.execute(
         "SELECT xt_total_pos_pct FROM player_season_role_percentiles WHERE player_id = 125"
     ).fetchone()
-    assert p125_role["xt_total_pos_pct"] == pytest.approx(100.0)
-    assert p125_group["xt_total_pos_pct"] == pytest.approx((25.0 / 30.0) * 100.0)
+    assert p125_role["xt_total_pos_pct"] == pytest.approx((24.5 / 25.0) * 100.0)
+    assert p125_group["xt_total_pos_pct"] == pytest.approx((24.5 / 30.0) * 100.0)
 
-    # Check unqualified player 301 (< 450 min) in valid role 'Central Midfielder' is evaluated against the 25-player cohort -> 100.0
+    # Check unqualified player 301 (< 450 min) in valid role 'Central Mid' exceeds all 25 qualified -> 100.0
     p301_role = conn.execute(
         "SELECT xt_total_pos_pct FROM player_season_role_percentiles WHERE player_id = 301"
     ).fetchone()
     assert p301_role["xt_total_pos_pct"] == pytest.approx(100.0)
 
-    # Check player 201 in small role 'Attacking Midfielder' (cohort size 5 < 25) -> falls back to global Midfielder percentile (26/30 * 100)
+    # Check player 201 in small role 'Attacking Mid' (cohort size 5 < 25) -> falls back to global Midfielder percentile ((25 + 0.5)/30 * 100 = 85.0)
     p201_group = conn.execute(
         "SELECT xt_total_pos_pct FROM player_season_percentiles WHERE player_id = 201"
     ).fetchone()
     p201_role = conn.execute(
         "SELECT xt_total_pos_pct FROM player_season_role_percentiles WHERE player_id = 201"
     ).fetchone()
-    assert p201_group["xt_total_pos_pct"] == pytest.approx((26.0 / 30.0) * 100.0)
+    assert p201_group["xt_total_pos_pct"] == pytest.approx((25.5 / 30.0) * 100.0)
     assert p201_role["xt_total_pos_pct"] == pytest.approx(p201_group["xt_total_pos_pct"])
 
 
-def test_3_weak_percentile_on_known_small_set_with_ties(pct_db):
-    """3. Percentil weak correcto sobre un set pequeño conocido (incluyendo empates)."""
+def test_3_mean_percentile_on_known_small_set_with_ties(pct_db):
+    """3. Percentil mid-rank kind='mean' correcto sobre un set pequeño conocido (incluyendo empates)."""
     conn, _ = pct_db
 
     # 4 qualified Defenders with p90 values: [1.0, 2.0, 2.0, 4.0]
-    # Weak percentile (# <= x) / 4 * 100:
-    #   1.0 -> 1/4 = 25.0
-    #   2.0 -> 3/4 = 75.0 (both tied players get 75.0 under kind='weak')
-    #   4.0 -> 4/4 = 100.0
+    # Mid-rank kind='mean' (# < x + 0.5 * # == x) / 4 * 100:
+    #   1.0 -> (0 + 0.5*1)/4 = 12.5
+    #   2.0 -> (1 + 0.5*2)/4 = 50.0 (both tied players get 50.0 under kind='mean')
+    #   4.0 -> (3 + 0.5*1)/4 = 87.5
     values = [(1, 1.0), (2, 2.0), (3, 2.0), (4, 4.0)]
     for pid, val in values:
         _seed_player(
@@ -221,10 +221,10 @@ def test_3_weak_percentile_on_known_small_set_with_ties(pct_db):
         "SELECT player_id, xt_total_pos_pct FROM player_season_percentiles ORDER BY player_id ASC"
     ).fetchall()
     pct_map = {r["player_id"]: r["xt_total_pos_pct"] for r in rows}
-    assert pct_map[1] == pytest.approx(25.0)
-    assert pct_map[2] == pytest.approx(75.0)
-    assert pct_map[3] == pytest.approx(75.0)
-    assert pct_map[4] == pytest.approx(100.0)
+    assert pct_map[1] == pytest.approx(12.5)
+    assert pct_map[2] == pytest.approx(50.0)
+    assert pct_map[3] == pytest.approx(50.0)
+    assert pct_map[4] == pytest.approx(87.5)
 
 
 def test_4_idempotency_and_no_residue_when_player_removed(pct_db):
@@ -309,8 +309,8 @@ def test_5_cli_xt_only_flag_runs_only_xt_on_temp_db(pct_db):
         mock_base_pcts.assert_not_called()
         mock_flashscore.assert_not_called()
 
-    # Verify xT tables and percentiles were populated in the temporary DB
+    # Verify xT tables and percentiles were populated in the temporary DB (N=1 -> kind='mean' = 50.0)
     cells_count = conn.execute("SELECT COUNT(*) FROM xt_grid_cells WHERE season_id = 88529").fetchone()[0]
     assert cells_count == 96
     pct_row = conn.execute("SELECT xt_total_pos_pct FROM player_season_percentiles WHERE player_id = 501").fetchone()
-    assert pct_row["xt_total_pos_pct"] == pytest.approx(100.0)
+    assert pct_row["xt_total_pos_pct"] == pytest.approx(50.0)

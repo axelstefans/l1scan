@@ -326,6 +326,7 @@ def test_8_role_metric_quality_20_metrics_order_independence_and_boundary_24_25(
             """,
             (pid, mins),
         )
+        xt_p90 = 0.05 + 0.005 * (pid - 700)
         migrated_db.execute(
             """
             INSERT INTO player_season_xt (
@@ -334,9 +335,9 @@ def test_8_role_metric_quality_20_metrics_order_independence_and_boundary_24_25(
                 xt_carry_pos, xt_carry_net, xt_total_pos, xt_total_net,
                 xt_total_pos_p90, xt_pass_pos_p90, xt_carry_pos_p90, xt_total_net_p90,
                 prog_xt_passes, prog_xt_carries, model_version, calculated_at
-            ) VALUES (?, 88529, 1, ?, 0.5, 0.4, 0.1, 0.3, 0.2, 0.8, 0.6, 0.08, 0.05, 0.03, 0.06, 3, 2, 'v1.1-xt', '2026-03-01')
+            ) VALUES (?, 88529, 1, ?, 0.5, 0.4, 0.1, 0.3, 0.2, 0.8, 0.6, ?, ?, ?, ?, 3, 2, 'v1.1-xt', '2026-03-01')
             """,
-            (pid, mins),
+            (pid, mins, xt_p90, xt_p90 * 0.6, xt_p90 * 0.4, xt_p90 * 0.8),
         )
 
     for i in range(1, 25):

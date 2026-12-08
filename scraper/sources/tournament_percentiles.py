@@ -1,23 +1,39 @@
 """Tournament-level position-group and tactical role-group percentile computation.
 
 Computes ``player_tournament_percentiles`` and ``player_tournament_role_percentiles``
-for a given ``(season_id, tournament)`` using a proportionally scaled qualification
-minute threshold:
-
-    min_minutes = round(450 * tournament_matches / total_season_matches)
+for a given ``(season_id, tournament)`` using:
+  - Unified mid-rank ``kind='mean'`` percentiles without ``fillna(0)`` (ML-03, ML-17)
+  - Direct ``ptx.xt_*_p90`` and ``ptx.minutes_played`` qualification for xT (ML-05)
+  - Tournament-scoped tactical roles from ``player_tournament_role_groups`` with
+    ``MIN_COHORT_SIZE = 25`` fallback to ``position_group`` (ML-10)
+  - Proportional attempt & GK sample thresholds aligned with ``ranking_repo.py`` (ML-07)
 """
 
 from __future__ import annotations
 
+import math
 import sqlite3
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 import pandas as pd
-from scipy import stats
 
-from api.core.roles import MIN_COHORT_SIZE, MIN_QUALIFIED_MINUTES
+from api.core.roles import (
+    MIN_COHORT_SIZE,
+    MIN_QUALIFIED_MINUTES,
+    refresh_player_tournament_role_groups,
+)
 from .gk_metrics import GK_PERCENTILE_COLUMNS, INVERTED_METRICS
+from .percentile_engine import (
+    GK_SAVE_PCT_MIN_SHOTS_TOURNAMENT,
+    apply_percentage_attempt_thresholds,
+    coerce_numeric_columns,
+    compute_gk_derived_columns,
+    compute_minutes_denom,
+    compute_percentile_mean,
+    extract_valid_distribution,
+    fetch_attempt_totals,
+)
 from .percentiles import GK_EXTRA_METRICS, NON_VOLUME_STATS, VOLUME_STATS
 
 XT_METRICS: Tuple[str, ...] = ("xt_total_pos", "xt_pass_pos", "xt_carry_pos")
@@ -30,15 +46,26 @@ PCT_METRIC_COLUMNS: List[str] = (
 )
 
 
-def _rank_series(series: pd.Series, inverted: bool = False) -> pd.Series:
-    target = -series if inverted else series
-    return target.rank(pct=True) * 100.0
-
-
-def _score_unqualified(dist: np.ndarray, value: float, inverted: bool = False) -> float:
-    if inverted:
-        return float(stats.percentileofscore(-dist, -value, kind="weak"))
-    return float(stats.percentileofscore(dist, value, kind="weak"))
+def _ensure_tournament_roles_available(
+    conn: sqlite3.Connection,
+    season_id: int,
+    tournament: str,
+) -> None:
+    """Populate player_tournament_role_groups if empty for (season_id, tournament) and view exists."""
+    objs = {
+        (r[0], r[1])
+        for r in conn.execute(
+            "SELECT type, name FROM sqlite_master WHERE name IN ('player_tournament_role_groups', 'player_tournament_role_groups_v')"
+        ).fetchall()
+    }
+    if ("table", "player_tournament_role_groups") not in objs:
+        return
+    cnt = conn.execute(
+        "SELECT COUNT(*) FROM player_tournament_role_groups WHERE season_id = ? AND tournament = ?",
+        (season_id, tournament),
+    ).fetchone()[0]
+    if cnt == 0 and ("view", "player_tournament_role_groups_v") in objs:
+        refresh_player_tournament_role_groups(conn, season_id=season_id)
 
 
 def compute_and_store_tournament_percentiles(
@@ -49,6 +76,8 @@ def compute_and_store_tournament_percentiles(
     total_season_matches: int,
 ) -> Dict[str, Any]:
     """Compute position-group & role-group percentiles for ``(season_id, tournament)``."""
+    _ensure_tournament_roles_available(conn, season_id, tournament)
+
     conn.execute(
         "DELETE FROM player_tournament_percentiles WHERE season_id = ? AND tournament = ?",
         (season_id, tournament),
@@ -62,12 +91,27 @@ def compute_and_store_tournament_percentiles(
         90,
         int(round(MIN_QUALIFIED_MINUTES * float(tourney_matches) / float(total_season_matches))),
     )
+    min_appearances = max(1, math.ceil(min_minutes / 90.0))
 
-    query = """
+    has_ptrg = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'player_tournament_role_groups'"
+    ).fetchone() is not None
+    role_join = (
+        """
+        LEFT JOIN player_tournament_role_groups ptrg
+               ON ptrg.player_id = pts.player_id
+              AND ptrg.season_id = pts.season_id
+              AND ptrg.tournament = pts.tournament
+        """
+        if has_ptrg
+        else "LEFT JOIN player_role_groups ptrg ON ptrg.player_id = pts.player_id"
+    )
+
+    query = f"""
         SELECT
             pts.player_id,
             p.position_group,
-            prg.role_group,
+            ptrg.role_group,
             pts.appearances,
             pts.minutes_played,
             pts.goals, pts.assists, pts.key_passes, pts.successful_dribbles,
@@ -78,12 +122,13 @@ def compute_and_store_tournament_percentiles(
             pts.goals_conceded_inside_box, pts.goals_conceded_outside_box,
             pts.high_claims, pts.successful_runs_out, pts.punches,
             pts.accurate_long_balls_percentage,
-            COALESCE(ptx.xt_total_pos, 0.0) AS xt_total_pos,
-            COALESCE(ptx.xt_pass_pos, 0.0) AS xt_pass_pos,
-            COALESCE(ptx.xt_carry_pos, 0.0) AS xt_carry_pos
+            ptx.minutes_played AS xt_minutes_played,
+            ptx.xt_total_pos_p90,
+            ptx.xt_pass_pos_p90,
+            ptx.xt_carry_pos_p90
         FROM player_tournament_stats pts
         JOIN players p ON p.player_id = pts.player_id
-        LEFT JOIN player_role_groups prg ON prg.player_id = pts.player_id
+        {role_join}
         LEFT JOIN player_tournament_xt ptx
                ON ptx.player_id = pts.player_id
               AND ptx.season_id = pts.season_id
@@ -96,106 +141,93 @@ def compute_and_store_tournament_percentiles(
         return {"min_minutes": min_minutes, "total_players": 0}
 
     num_cols = [c for c in df.columns if c not in ("player_id", "position_group", "role_group")]
-    for c in num_cols:
-        df[c] = df[c].fillna(0.0)
+    coerce_numeric_columns(df, num_cols)
 
-    df["minutes_denom"] = df["minutes_played"].clip(lower=90.0)
+    df["minutes_denom"] = compute_minutes_denom(df["minutes_played"])
+    mins_denom_arr = df["minutes_denom"].to_numpy(dtype=np.float64, copy=False)
     for stat in VOLUME_STATS:
-        df[f"{stat}_p90"] = (df[stat] / df["minutes_denom"]) * 90.0
-    for m in XT_METRICS:
-        df[f"{m}_p90"] = (df[m] / df["minutes_denom"]) * 90.0
+        stat_arr = df[stat].to_numpy(dtype=np.float64, copy=False)
+        df[f"{stat}_p90"] = np.where(
+            np.isfinite(stat_arr) & np.isfinite(mins_denom_arr),
+            (stat_arr / mins_denom_arr) * 90.0,
+            np.nan,
+        )
 
-    gc_total = df["goals_conceded_inside_box"] + df["goals_conceded_outside_box"]
-    save_denom = df["saves"] + gc_total
-    df["save_pct"] = np.where(save_denom > 0, (df["saves"] / save_denom) * 100.0, 0.0)
-    df["goals_conceded_p90"] = (gc_total / df["minutes_denom"]) * 90.0
-    df["clean_sheets_rate"] = np.where(
-        df["appearances"] > 0, (df["clean_sheets"] / df["appearances"]) * 100.0, 0.0
+    attempts_df = fetch_attempt_totals(conn, season_id=season_id, tournament=tournament)
+    apply_percentage_attempt_thresholds(df, attempts_df, is_tournament=True)
+
+    compute_gk_derived_columns(
+        df,
+        min_shots_faced=GK_SAVE_PCT_MIN_SHOTS_TOURNAMENT,
+        min_appearances=min_appearances,
     )
-    df["high_claims_p90"] = (df["high_claims"] / df["minutes_denom"]) * 90.0
-    df["successful_runs_out_p90"] = (df["successful_runs_out"] / df["minutes_denom"]) * 90.0
-    df["punches_p90"] = (df["punches"] / df["minutes_denom"]) * 90.0
 
     base_metrics = [(f"{s}_p90", f"{s}_pct") for s in VOLUME_STATS] + [
         (s, f"{s}_pct") for s in NON_VOLUME_STATS
     ]
 
-    qual_df = df[df["minutes_played"] >= min_minutes].copy()
-    unqual_df = df[df["minutes_played"] < min_minutes].copy()
+    qual_df = df[df["minutes_played"].notna() & (df["minutes_played"] >= float(min_minutes))].copy()
+    xt_qual_df = df[
+        df["xt_minutes_played"].notna() & (df["xt_minutes_played"] >= float(min_minutes))
+    ].copy()
 
-    # A. Position-group percentiles (player_tournament_percentiles)
+    # A. Position-group reference distributions and scoring (player_tournament_percentiles)
     pos_dists: Dict[str, Dict[str, Tuple[np.ndarray, bool]]] = {}
     pos_cohort_sizes: Dict[str, int] = {}
-    pos_pct_by_pid: Dict[int, Dict[str, Optional[float]]] = {}
 
     for pos in sorted(df["position_group"].dropna().unique()):
-        pos_qual = qual_df[qual_df["position_group"] == pos].copy()
-        pos_cohort_sizes[pos] = len(pos_qual)
-        if pos_qual.empty:
-            continue
+        pos_qual = qual_df[qual_df["position_group"] == pos]
+        pos_xt_qual = xt_qual_df[xt_qual_df["position_group"] == pos]
+        pos_cohort_sizes[pos] = int(len(pos_qual))
         is_gk = pos == "Goalkeeper"
         pos_dists[pos] = {}
 
-        for src_col, out_col in base_metrics:
-            actual_src = "clean_sheets_rate" if (is_gk and src_col == "clean_sheets_p90") else src_col
-            inv = actual_src in INVERTED_METRICS
-            pos_qual[out_col] = _rank_series(pos_qual[actual_src], inverted=inv)
-            pos_dists[pos][out_col] = (pos_qual[actual_src].values.astype(float), inv)
+        if not pos_qual.empty:
+            for src_col, out_col in base_metrics:
+                actual_src = "clean_sheets_rate" if (is_gk and src_col == "clean_sheets_p90") else src_col
+                inv = actual_src in INVERTED_METRICS
+                pos_dists[pos][out_col] = (extract_valid_distribution(pos_qual[actual_src]), inv)
 
-        for m in XT_METRICS:
-            arr = pos_qual[f"{m}_p90"].values.astype(float)
-            pos_dists[pos][f"{m}_pct"] = (arr, False)
-            pos_qual[f"{m}_pct"] = [
-                float(stats.percentileofscore(arr, float(v), kind="weak")) for v in arr
-            ]
+            if is_gk:
+                for src_col, out_col in GK_EXTRA_METRICS:
+                    inv = src_col in INVERTED_METRICS
+                    pos_dists[pos][out_col] = (extract_valid_distribution(pos_qual[src_col]), inv)
 
-        if is_gk:
-            for src_col, out_col in GK_EXTRA_METRICS:
-                inv = src_col in INVERTED_METRICS
-                pos_qual[out_col] = _rank_series(pos_qual[src_col], inverted=inv)
-                pos_dists[pos][out_col] = (pos_qual[src_col].values.astype(float), inv)
-        else:
-            for _, out_col in GK_EXTRA_METRICS:
-                pos_qual[out_col] = None
+        if not pos_xt_qual.empty:
+            for m in XT_METRICS:
+                pos_dists[pos][f"{m}_pct"] = (extract_valid_distribution(pos_xt_qual[f"{m}_p90"]), False)
 
-        for _, row in pos_qual.iterrows():
-            pid = int(row["player_id"])
-            pos_pct_by_pid[pid] = {
-                col: (None if pd.isna(row[col]) else float(row[col]))
-                for col in PCT_METRIC_COLUMNS
-            }
-
-    for _, row in unqual_df.iterrows():
+    pos_pct_by_pid: Dict[int, Dict[str, Optional[float]]] = {}
+    for _, row in df.iterrows():
         pid = int(row["player_id"])
         pos = row["position_group"]
         is_gk = pos == "Goalkeeper"
+        dists = pos_dists.get(pos) if pd.notna(pos) else None
         rec: Dict[str, Optional[float]] = {}
-        dists = pos_dists.get(pos, {})
 
         for src_col, out_col in base_metrics:
             actual_src = "clean_sheets_rate" if (is_gk and src_col == "clean_sheets_p90") else src_col
-            if out_col in dists and len(dists[out_col][0]) > 0:
+            if dists is not None and out_col in dists:
                 arr, inv = dists[out_col]
-                rec[out_col] = _score_unqualified(arr, float(row[actual_src]), inverted=inv)
+                rec[out_col] = compute_percentile_mean(arr, row[actual_src], inverted=inv)
             else:
-                rec[out_col] = 50.0
+                rec[out_col] = None
 
         for m in XT_METRICS:
             out_col = f"{m}_pct"
-            if out_col in dists and len(dists[out_col][0]) > 0:
-                rec[out_col] = float(
-                    stats.percentileofscore(dists[out_col][0], float(row[f"{m}_p90"]), kind="weak")
-                )
+            if dists is not None and out_col in dists:
+                arr, _ = dists[out_col]
+                rec[out_col] = compute_percentile_mean(arr, row[f"{m}_p90"], inverted=False)
             else:
-                rec[out_col] = 50.0
+                rec[out_col] = None
 
         if is_gk:
             for src_col, out_col in GK_EXTRA_METRICS:
-                if out_col in dists and len(dists[out_col][0]) > 0:
+                if dists is not None and out_col in dists:
                     arr, inv = dists[out_col]
-                    rec[out_col] = _score_unqualified(arr, float(row[src_col]), inverted=inv)
+                    rec[out_col] = compute_percentile_mean(arr, row[src_col], inverted=inv)
                 else:
-                    rec[out_col] = 50.0
+                    rec[out_col] = None
         else:
             for _, out_col in GK_EXTRA_METRICS:
                 rec[out_col] = None
@@ -222,60 +254,56 @@ def compute_and_store_tournament_percentiles(
     }
 
     role_dists: Dict[str, Dict[str, Tuple[np.ndarray, bool]]] = {}
-    role_rows_map: Dict[int, Tuple[Optional[str], int, Dict[str, Optional[float]]]] = {}
+    role_xt_dists: Dict[str, Dict[str, np.ndarray]] = {}
+    role_cohort_sizes: Dict[str, int] = {}
 
     for role in sorted(valid_roles):
-        r_qual = qual_df[qual_df["role_group"] == role].copy()
-        c_size = len(r_qual)
+        r_qual = qual_df[qual_df["role_group"] == role]
+        role_cohort_sizes[role] = int(len(r_qual))
         role_dists[role] = {}
 
         for src_col, out_col in base_metrics:
             inv = src_col in INVERTED_METRICS
-            r_qual[out_col] = _rank_series(r_qual[src_col], inverted=inv)
-            role_dists[role][out_col] = (r_qual[src_col].values.astype(float), inv)
+            role_dists[role][out_col] = (extract_valid_distribution(r_qual[src_col]), inv)
 
-        for m in XT_METRICS:
-            arr = r_qual[f"{m}_p90"].values.astype(float)
-            role_dists[role][f"{m}_pct"] = (arr, False)
-            r_qual[f"{m}_pct"] = [
-                float(stats.percentileofscore(arr, float(v), kind="weak")) for v in arr
-            ]
-
-        for _, row in r_qual.iterrows():
-            pid = int(row["player_id"])
-            vals: Dict[str, Optional[float]] = {
-                out_col: float(row[out_col]) for _, out_col in base_metrics
+        r_xt_qual = xt_qual_df[xt_qual_df["role_group"] == role]
+        if len(r_xt_qual) >= MIN_COHORT_SIZE:
+            role_xt_dists[role] = {
+                f"{m}_pct": extract_valid_distribution(r_xt_qual[f"{m}_p90"])
+                for m in XT_METRICS
             }
-            for m in XT_METRICS:
-                vals[f"{m}_pct"] = float(row[f"{m}_pct"])
-            for gk_col in GK_PERCENTILE_COLUMNS:
-                vals[gk_col] = None
-            role_rows_map[pid] = (role, c_size, vals)
+
+    empty_pct_template: Dict[str, Optional[float]] = {c: None for c in PCT_METRIC_COLUMNS}
+    role_rows_map: Dict[int, Tuple[Optional[str], int, Dict[str, Optional[float]]]] = {}
 
     for _, row in df.iterrows():
         pid = int(row["player_id"])
-        if pid in role_rows_map:
-            continue
         role = row["role_group"]
         pos = row["position_group"]
-        if role in role_dists:
+        pos_fallback = pos_pct_by_pid.get(pid) or empty_pct_template
+
+        if pd.notna(role) and role in role_dists:
             dists = role_dists[role]
-            c_size = len(dists[base_metrics[0][1]][0])
-            vals = {}
+            c_size = role_cohort_sizes[role]
+            vals: Dict[str, Optional[float]] = {}
             for src_col, out_col in base_metrics:
                 arr, inv = dists[out_col]
-                vals[out_col] = _score_unqualified(arr, float(row[src_col]), inverted=inv)
+                vals[out_col] = compute_percentile_mean(arr, row[src_col], inverted=inv)
+
+            xt_dists = role_xt_dists.get(role)
             for m in XT_METRICS:
-                arr, _ = dists[f"{m}_pct"]
-                vals[f"{m}_pct"] = float(
-                    stats.percentileofscore(arr, float(row[f"{m}_p90"]), kind="weak")
-                )
+                out_col = f"{m}_pct"
+                if xt_dists is not None:
+                    vals[out_col] = compute_percentile_mean(xt_dists[out_col], row[f"{m}_p90"], inverted=False)
+                else:
+                    vals[out_col] = pos_fallback.get(out_col)
+
             for gk_col in GK_PERCENTILE_COLUMNS:
                 vals[gk_col] = None
-            role_rows_map[pid] = (role, c_size, vals)
+            role_rows_map[pid] = (str(role), c_size, vals)
         else:
-            c_size = int(pos_cohort_sizes.get(pos, 0))
-            fallback_vals = dict(pos_pct_by_pid[pid])
+            c_size = int(pos_cohort_sizes.get(pos, 0)) if pd.notna(pos) else 0
+            fallback_vals = dict(pos_fallback)
             if pos != "Goalkeeper":
                 for gk_col in GK_PERCENTILE_COLUMNS:
                     fallback_vals[gk_col] = None

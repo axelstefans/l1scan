@@ -136,11 +136,11 @@ def test_clean_sheets_derivation_rules_90_under60_and_subbed_before_goal():
 def test_inverted_goals_conceded_p90_percentile_and_outfield_null():
     conn = _create_migrated_memory_db()
     try:
-        # GK 1: 0.5 goals conceded / 90 (5 goals in 900 min) -> best -> 100.0 pct
+        # GK 1: 0.5 goals conceded / 90 (5 goals in 900 min) -> best of 2 -> kind='mean' = 75.0 pct
         _insert_gk(conn, 1, "GK Elite", mins=900, apps=10, saves=35, gc_in=4, gc_out=1)
-        # GK 2: 2.0 goals conceded / 90 (20 goals in 900 min) -> worst -> 50.0 pct
+        # GK 2: 2.0 goals conceded / 90 (20 goals in 900 min) -> worst of 2 -> kind='mean' = 25.0 pct
         _insert_gk(conn, 2, "GK Porous", mins=900, apps=10, saves=25, gc_in=15, gc_out=5)
-        # GK 3 (unqualified < 450m): 0.4 goals conceded / 90 (1 goal in 225 min) -> 100.0 pct
+        # GK 3 (unqualified < 450m): 0.4 goals conceded / 90 (1 goal in 225 min) -> beats both -> 100.0 pct
         _insert_gk(conn, 3, "GK Sub LowGC", mins=225, apps=3, saves=8, gc_in=1, gc_out=0)
 
         # Outfield player -> GK columns must remain NULL
@@ -166,12 +166,12 @@ def test_inverted_goals_conceded_p90_percentile_and_outfield_null():
         r50 = conn.execute("SELECT goals_conceded_p90_pct, save_pct_pct FROM player_season_percentiles WHERE player_id = 50").fetchone()
         rr1 = conn.execute("SELECT goals_conceded_p90_pct, save_pct_pct FROM player_season_role_percentiles WHERE player_id = 1").fetchone()
 
-        assert r1["goals_conceded_p90_pct"] == 100.0
-        assert r2["goals_conceded_p90_pct"] == 50.0
+        assert r1["goals_conceded_p90_pct"] == 75.0
+        assert r2["goals_conceded_p90_pct"] == 25.0
         assert r1["goals_conceded_p90_pct"] > r2["goals_conceded_p90_pct"]
         assert r1["save_pct_pct"] > r2["save_pct_pct"]
         assert r3["goals_conceded_p90_pct"] == 100.0
-        assert rr1["goals_conceded_p90_pct"] == 100.0
+        assert rr1["goals_conceded_p90_pct"] == 75.0
         assert r50["goals_conceded_p90_pct"] is None
         assert r50["save_pct_pct"] is None
     finally:
@@ -230,9 +230,10 @@ def test_http_contract_gk_season_stats_and_similar():
     _insert_gk(conn, 1, "GK Uno", mins=900, apps=10, saves=30, gc_in=8, gc_out=2, high_claims=12, succ_runs_out=6, punches=5, pass_acc=75.0, long_ball_pct=45.0, xt_pass_pct=80.0)
     _insert_gk(conn, 2, "GK Dos", mins=900, apps=10, saves=28, gc_in=9, gc_out=1, high_claims=11, succ_runs_out=5, punches=4, pass_acc=74.0, long_ball_pct=44.0, xt_pass_pct=78.0)
 
-    # Seed 1 full 0-0 match for GK Uno so clean_sheets = 1
+    # Seed 1 full 0-0 match for GK Uno (clean_sheets = 1) + attempt totals for both GKs (>= 150 passes, >= 30 long balls)
     conn.execute("INSERT INTO matches (match_id, season_id, match_date, round, home_team_id, away_team_id, home_score, away_score, status, scraped_at) VALUES (201, 88529, '2026-04-01', 5, 1, 2, 0, 0, 'played', '2026-04-01')")
-    conn.execute("INSERT INTO player_match_stats (player_id, match_id, team_id, minutes_played, was_substitute, position, scraped_at) VALUES (1, 201, 1, 90, 0, 'G', '2026-04-01')")
+    conn.execute("INSERT INTO player_match_stats (player_id, match_id, team_id, minutes_played, was_substitute, position, total_passes, total_long_balls, scraped_at) VALUES (1, 201, 1, 90, 0, 'G', 200, 90, '2026-04-01')")
+    conn.execute("INSERT INTO player_match_stats (player_id, match_id, team_id, minutes_played, was_substitute, position, total_passes, total_long_balls, scraped_at) VALUES (2, 201, 2, 90, 0, 'G', 180, 85, '2026-04-01')")
     conn.commit()
 
     compute_and_store_percentiles(conn)

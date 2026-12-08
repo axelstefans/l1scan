@@ -1,13 +1,29 @@
 import logging
 import sqlite3
+from typing import Dict, List, Optional, Tuple
+
 import numpy as np
 import pandas as pd
-from scipy import stats
 
+from api.core.roles import MIN_QUALIFIED_MINUTES
 from .gk_metrics import (
     GK_PERCENTILE_COLUMNS,
     INVERTED_METRICS,
     compute_and_store_gk_clean_sheets,
+)
+from .percentile_engine import (
+    GK_CLEAN_SHEETS_MIN_APPS_SEASON,
+    GK_SAVE_PCT_MIN_SHOTS_SEASON,
+    apply_percentage_attempt_thresholds,
+    clean_optional_float,
+    coerce_numeric_columns,
+    compute_gk_derived_columns,
+    compute_minutes_denom,
+    compute_percentile_mean,
+    extract_valid_distribution,
+    fetch_attempt_totals,
+    resolve_active_season_id,
+    score_series_against_dist,
 )
 
 logger = logging.getLogger(__name__)
@@ -32,19 +48,6 @@ GK_EXTRA_METRICS = [
     ('punches_p90', 'punches_pct'),
     ('accurate_long_balls_percentage', 'accurate_long_balls_percentage_pct'),
 ]
-
-
-def _rank_series(series: pd.Series, inverted: bool = False) -> pd.Series:
-    """Compute 0..100 percentile rank; negates values when lower is better."""
-    target = -series if inverted else series
-    return target.rank(pct=True) * 100.0
-
-
-def _score_unqualified(dist: np.ndarray, value: float, inverted: bool = False) -> float:
-    """Evaluate an unqualified player against the qualified cohort distribution."""
-    if inverted:
-        return float(stats.percentileofscore(-dist, -value, kind='weak'))
-    return float(stats.percentileofscore(dist, value, kind='weak'))
 
 
 def _ensure_percentile_columns(conn: sqlite3.Connection, required_cols: list) -> None:
@@ -76,8 +79,8 @@ def compute_and_store_percentiles(conn: sqlite3.Connection):
     )
 
     query = f"""
-        SELECT 
-            pss.player_id, 
+        SELECT
+            pss.player_id,
             p.position_group,
             pss.minutes_played,
             pss.goals, pss.assists, pss.key_passes, pss.successful_dribbles,
@@ -95,36 +98,47 @@ def compute_and_store_percentiles(conn: sqlite3.Connection):
         logger.info("No player season stats found. Skipping percentiles.")
         return
 
-    df = df.fillna(0)
-    df['minutes_denom'] = df['minutes_played'].clip(lower=90)
+    numeric_cols = [c for c in df.columns if c not in ('player_id', 'position_group')]
+    coerce_numeric_columns(df, numeric_cols)
 
+    df['minutes_denom'] = compute_minutes_denom(df['minutes_played'])
+
+    mins_denom_arr = df['minutes_denom'].to_numpy(dtype=np.float64, copy=False)
     for stat in VOLUME_STATS:
-        df[f'{stat}_p90'] = (df[stat] / df['minutes_denom']) * 90.0
+        stat_arr = df[stat].to_numpy(dtype=np.float64, copy=False)
+        df[f'{stat}_p90'] = np.where(
+            np.isfinite(stat_arr) & np.isfinite(mins_denom_arr),
+            (stat_arr / mins_denom_arr) * 90.0,
+            np.nan,
+        )
 
-    # Derived GK-specific inputs
-    gc_total = df['goals_conceded_inside_box'] + df['goals_conceded_outside_box']
-    save_denom = df['saves'] + gc_total
-    df['save_pct'] = np.where(save_denom > 0, (df['saves'] / save_denom) * 100.0, 0.0)
-    df['goals_conceded_p90'] = (gc_total / df['minutes_denom']) * 90.0
-    df['clean_sheets_rate'] = np.where(df['appearances'] > 0, (df['clean_sheets'] / df['appearances']) * 100.0, 0.0)
-    df['high_claims_p90'] = (df['high_claims'] / df['minutes_denom']) * 90.0
-    df['successful_runs_out_p90'] = (df['successful_runs_out'] / df['minutes_denom']) * 90.0
-    df['punches_p90'] = (df['punches'] / df['minutes_denom']) * 90.0
+    # Enforce attempt minimums for percentage stats (aligned with ranking_repo.py)
+    season_id = resolve_active_season_id(conn)
+    attempts_df = fetch_attempt_totals(conn, season_id=season_id, tournament=None)
+    apply_percentage_attempt_thresholds(df, attempts_df, is_tournament=False)
+
+    # Derived GK-specific inputs preserving NULLs and enforcing sample minimums
+    compute_gk_derived_columns(
+        df,
+        min_shots_faced=GK_SAVE_PCT_MIN_SHOTS_SEASON,
+        min_appearances=GK_CLEAN_SHEETS_MIN_APPS_SEASON,
+    )
 
     metrics_to_rank = [f'{stat}_p90' for stat in VOLUME_STATS] + NON_VOLUME_STATS
     column_mapping = {f'{s}_p90_pct': f'{s}_pct' for s in VOLUME_STATS}
     for s in NON_VOLUME_STATS:
         column_mapping[f'{s}_pct'] = f'{s}_pct'
 
-    qualified_df = df[df['minutes_played'] >= 450].copy()
-    unqualified_df = df[df['minutes_played'] < 450].copy()
+    qual_mask = df['minutes_played'].notna() & (df['minutes_played'] >= float(MIN_QUALIFIED_MINUTES))
+    qualified_df = df[qual_mask].copy()
+    unqualified_df = df[~qual_mask].copy()
 
-    result_records = []
-    distributions = {}
+    result_records: List[Dict[str, Optional[float]]] = []
+    distributions: Dict[str, Dict[str, Tuple[np.ndarray, bool]]] = {}
 
-    for pos_group in df['position_group'].unique():
+    for pos_group in sorted(df['position_group'].dropna().unique()):
         pos_qual = qualified_df[qualified_df['position_group'] == pos_group].copy()
-        if len(pos_qual) == 0:
+        if pos_qual.empty:
             continue
 
         distributions[pos_group] = {}
@@ -133,41 +147,54 @@ def compute_and_store_percentiles(conn: sqlite3.Connection):
         for metric in metrics_to_rank:
             src_col = 'clean_sheets_rate' if (is_gk and metric == 'clean_sheets_p90') else metric
             inv = src_col in INVERTED_METRICS
-            pos_qual[f'{metric}_pct'] = _rank_series(pos_qual[src_col], inverted=inv)
-            distributions[pos_group][metric] = (pos_qual[src_col].values, inv)
+            dist_vals = extract_valid_distribution(pos_qual[src_col])
+            distributions[pos_group][metric] = (dist_vals, inv)
+            pos_qual[f'{metric}_pct'] = score_series_against_dist(pos_qual[src_col], dist_vals, inverted=inv)
 
         if is_gk:
             for src_col, out_col in GK_EXTRA_METRICS:
                 inv = src_col in INVERTED_METRICS
-                pos_qual[out_col] = _rank_series(pos_qual[src_col], inverted=inv)
-                distributions[pos_group][out_col] = (pos_qual[src_col].values, inv)
+                dist_vals = extract_valid_distribution(pos_qual[src_col])
+                distributions[pos_group][out_col] = (dist_vals, inv)
+                pos_qual[out_col] = score_series_against_dist(pos_qual[src_col], dist_vals, inverted=inv)
         else:
             for _, out_col in GK_EXTRA_METRICS:
                 pos_qual[out_col] = None
 
         result_records.extend(pos_qual.to_dict('records'))
 
+    # Qualified players with NULL position_group -> emit NULL percentiles (never drop or coerce to 50.0)
+    null_pos_qual = qualified_df[qualified_df['position_group'].isna()]
+    for _, row in null_pos_qual.iterrows():
+        rec = row.to_dict()
+        for metric in metrics_to_rank:
+            rec[f'{metric}_pct'] = None
+        for _, out_col in GK_EXTRA_METRICS:
+            rec[out_col] = None
+        result_records.append(rec)
+
     for _, row in unqualified_df.iterrows():
         pos = row['position_group']
         is_gk = (pos == 'Goalkeeper')
         rec = row.to_dict()
+        pos_dists = distributions.get(pos) if pd.notna(pos) else None
 
         for metric in metrics_to_rank:
             src_col = 'clean_sheets_rate' if (is_gk and metric == 'clean_sheets_p90') else metric
-            if pos in distributions and metric in distributions[pos] and len(distributions[pos][metric][0]) > 0:
-                dist_vals, inv = distributions[pos][metric]
-                pct = _score_unqualified(dist_vals, float(row[src_col]), inverted=inv)
+            if pos_dists is not None and metric in pos_dists:
+                dist_vals, inv = pos_dists[metric]
+                pct = compute_percentile_mean(dist_vals, row[src_col], inverted=inv)
             else:
-                pct = 50.0
+                pct = None
             rec[f'{metric}_pct'] = pct
 
         if is_gk:
             for src_col, out_col in GK_EXTRA_METRICS:
-                if pos in distributions and out_col in distributions[pos] and len(distributions[pos][out_col][0]) > 0:
-                    dist_vals, inv = distributions[pos][out_col]
-                    rec[out_col] = _score_unqualified(dist_vals, float(row[src_col]), inverted=inv)
+                if pos_dists is not None and out_col in pos_dists:
+                    dist_vals, inv = pos_dists[out_col]
+                    rec[out_col] = compute_percentile_mean(dist_vals, row[src_col], inverted=inv)
                 else:
-                    rec[out_col] = 50.0
+                    rec[out_col] = None
         else:
             for _, out_col in GK_EXTRA_METRICS:
                 rec[out_col] = None
@@ -196,12 +223,10 @@ def compute_and_store_percentiles(conn: sqlite3.Connection):
         {updates}
     """
 
-    def _clean_val(val):
-        if val is None or (isinstance(val, float) and np.isnan(val)):
-            return None
-        return val
-
-    data_tuples = [tuple(_clean_val(rec[col]) for col in cols_to_keep) for rec in records]
+    data_tuples = [
+        (int(rec['player_id']),) + tuple(clean_optional_float(rec[col]) for col in cols_to_keep[1:])
+        for rec in records
+    ]
     cursor.executemany(sql, data_tuples)
     conn.commit()
     logger.info(f"Computed and stored percentiles for {len(records)} players.")

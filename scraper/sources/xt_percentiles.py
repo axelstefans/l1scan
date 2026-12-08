@@ -1,7 +1,7 @@
 """
-Batch calculation of Expected Threat (xT) percentiles (v1.0-xt) for:
-  - player_season_percentiles (position_group cohort, minutes_played >= 450)
-  - player_season_role_percentiles (tactical role_group cohort, minutes_played >= 450,
+Batch calculation of Expected Threat (xT) percentiles (`kind='mean'`) for:
+  - player_season_percentiles (position_group cohort, psx.minutes_played >= 450)
+  - player_season_role_percentiles (tactical role_group cohort, psx.minutes_played >= 450,
     excluding Forward/Goalkeeper and requiring MIN_COHORT_SIZE = 25, with fallback to
     player_season_percentiles)
   - role_metric_quality (bounded update for xt_total_pos, xt_pass_pos, xt_carry_pos).
@@ -10,15 +10,20 @@ Batch calculation of Expected Threat (xT) percentiles (v1.0-xt) for:
 import logging
 import sqlite3
 from typing import Any, Dict, List, Optional
+
 import numpy as np
-from scipy import stats
 
 from api.core.roles import (
-    MIN_QUALIFIED_MINUTES,
     MIN_COHORT_SIZE,
+    MIN_QUALIFIED_MINUTES,
     refresh_player_role_groups,
 )
-from scraper.sources.xt_model import compute_p90
+from .percentile_engine import (
+    clean_optional_float,
+    compute_metric_quality_stats,
+    compute_percentile_mean,
+    extract_valid_distribution,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -27,16 +32,8 @@ XT_METRICS = ("xt_total_pos", "xt_pass_pos", "xt_carry_pos")
 
 
 def _compute_quality_stats(arr: np.ndarray) -> tuple[int, float, float, int]:
-    """Computes (cohort_size, zero_share, tie_share, low_confidence) for a 1D array."""
-    c_size = int(len(arr))
-    if c_size == 0:
-        return 0, 1.0, 0.0, 1
-    zero_share = float(np.mean(arr == 0))
-    _, counts = np.unique(arr, return_counts=True)
-    tie_count = int(np.sum(counts[counts > 1]))
-    tie_share = float(tie_count / c_size)
-    low_conf = 1 if (zero_share >= 0.30 or c_size < MIN_COHORT_SIZE) else 0
-    return c_size, round(zero_share, 4), round(tie_share, 4), low_conf
+    """Computes (cohort_size, zero_share, tie_share, low_confidence) on finite values."""
+    return compute_metric_quality_stats(arr)
 
 
 def _resolve_active_and_target_season(
@@ -58,9 +55,9 @@ def compute_and_store_xt_percentiles(
 ) -> Dict[str, Any]:
     """
     Computes xt_total_pos_pct, xt_pass_pos_pct, and xt_carry_pos_pct using
-    scipy.stats.percentileofscore(..., kind='weak'), updates existing rows in
-    player_season_percentiles and player_season_role_percentiles, and populates
-    role_metric_quality for the 3 xT metrics across active roles.
+    unified mid-rank `kind='mean'` percentiles directly from `player_season_xt.xt_*_p90`
+    and qualifying cohorts on `player_season_xt.minutes_played >= 450`.
+    Preserves NULLs when a player lacks xT data or has an empty reference cohort.
     """
     if not isinstance(conn, sqlite3.Connection):
         return {"season_id": None, "skipped": True, "updated_group": 0, "updated_role": 0}
@@ -109,17 +106,17 @@ def compute_and_store_xt_percentiles(
         """
     )
 
-    # 2. Extract universe from player_season_stats + players + player_season_xt + player_role_groups
+    # 2. Extract universe reading psx.minutes_played and psx.xt_*_p90 directly (ML-05)
     rows = cursor.execute(
         """
         SELECT
             pss.player_id,
             p.position_group,
             prg.role_group,
-            COALESCE(pss.minutes_played, 0) AS minutes_played,
-            COALESCE(psx.xt_total_pos, 0.0) AS xt_total_pos,
-            COALESCE(psx.xt_pass_pos, 0.0) AS xt_pass_pos,
-            COALESCE(psx.xt_carry_pos, 0.0) AS xt_carry_pos
+            psx.minutes_played AS xt_minutes_played,
+            psx.xt_total_pos_p90,
+            psx.xt_pass_pos_p90,
+            psx.xt_carry_pos_p90
         FROM player_season_stats pss
         JOIN players p ON pss.player_id = p.player_id
         LEFT JOIN player_season_xt psx
@@ -142,36 +139,35 @@ def compute_and_store_xt_percentiles(
 
     players_data: List[Dict[str, Any]] = []
     for r in rows:
-        mins = int(r["minutes_played"] or 0)
-        tot_pos = float(r["xt_total_pos"] or 0.0)
-        pass_pos = float(r["xt_pass_pos"] or 0.0)
-        carry_pos = float(r["xt_carry_pos"] or 0.0)
+        xt_mins_raw = r["xt_minutes_played"]
+        xt_mins = int(xt_mins_raw) if xt_mins_raw is not None else None
         players_data.append(
             {
                 "player_id": int(r["player_id"]),
                 "position_group": r["position_group"],
                 "role_group": r["role_group"],
-                "minutes_played": mins,
-                "xt_total_pos": compute_p90(tot_pos, mins),
-                "xt_pass_pos": compute_p90(pass_pos, mins),
-                "xt_carry_pos": compute_p90(carry_pos, mins),
+                "xt_minutes_played": xt_mins,
+                "xt_total_pos": clean_optional_float(r["xt_total_pos_p90"]),
+                "xt_pass_pos": clean_optional_float(r["xt_pass_pos_p90"]),
+                "xt_carry_pos": clean_optional_float(r["xt_carry_pos_p90"]),
             }
         )
 
-    # 3. Build qualified reference distributions (minutes_played >= 450)
-    qualified = [p for p in players_data if p["minutes_played"] >= MIN_QUALIFIED_MINUTES]
+    # 3. Build qualified reference distributions (psx.minutes_played >= 450)
+    qualified = [
+        p for p in players_data
+        if p["xt_minutes_played"] is not None and p["xt_minutes_played"] >= MIN_QUALIFIED_MINUTES
+    ]
 
-    # Global cohorts by position_group (replicates scraper/sources/percentiles.py)
     pos_groups = {p["position_group"] for p in players_data if p["position_group"] is not None}
     pos_distributions: Dict[str, Dict[str, np.ndarray]] = {}
     for pos in sorted(pos_groups):
         pos_qual = [p for p in qualified if p["position_group"] == pos]
         if pos_qual:
             pos_distributions[pos] = {
-                m: np.array([p[m] for p in pos_qual], dtype=float) for m in XT_METRICS
+                m: extract_valid_distribution([p[m] for p in pos_qual]) for m in XT_METRICS
             }
 
-    # Tactical role cohorts (replicates scraper/sources/role_percentiles.py)
     role_counts: Dict[str, int] = {}
     for p in qualified:
         rg = p["role_group"]
@@ -185,10 +181,10 @@ def compute_and_store_xt_percentiles(
     for rg in sorted(valid_roles):
         role_qual = [p for p in qualified if p["role_group"] == rg]
         role_distributions[rg] = {
-            m: np.array([p[m] for p in role_qual], dtype=float) for m in XT_METRICS
+            m: extract_valid_distribution([p[m] for p in role_qual]) for m in XT_METRICS
         }
 
-    # 4. Compute weak percentiles and prepare UPDATE payloads
+    # 4. Compute unified mid-rank kind='mean' percentiles and prepare UPDATE payloads
     group_updates = []
     role_updates = []
 
@@ -197,15 +193,13 @@ def compute_and_store_xt_percentiles(
         pos = p["position_group"]
         rg = p["role_group"]
 
-        pos_dist = pos_distributions.get(pos)
-        global_pcts: Dict[str, float] = {}
+        pos_dist = pos_distributions.get(pos) if pos is not None else None
+        global_pcts: Dict[str, Optional[float]] = {}
         for m in XT_METRICS:
-            if pos_dist is not None and len(pos_dist[m]) > 0:
-                global_pcts[m] = float(
-                    stats.percentileofscore(pos_dist[m], p[m], kind="weak")
-                )
+            if pos_dist is not None:
+                global_pcts[m] = compute_percentile_mean(pos_dist[m], p[m])
             else:
-                global_pcts[m] = 50.0
+                global_pcts[m] = None
 
         group_updates.append(
             (
@@ -216,10 +210,10 @@ def compute_and_store_xt_percentiles(
             )
         )
 
-        if rg in role_distributions:
+        if rg is not None and rg in role_distributions:
             r_dist = role_distributions[rg]
             role_pcts = {
-                m: float(stats.percentileofscore(r_dist[m], p[m], kind="weak"))
+                m: compute_percentile_mean(r_dist[m], p[m])
                 for m in XT_METRICS
             }
         else:

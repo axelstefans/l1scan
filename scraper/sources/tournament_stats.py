@@ -699,6 +699,16 @@ def compute_all_tournament_tables(
                     "tournaments": {},
                 }
 
+    roles_refreshed: Dict[str, Any] = {}
+    objects = {
+        str(r[0])
+        for r in conn.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')").fetchall()
+    }
+    if {"player_role_groups", "player_role_groups_v"}.issubset(objects):
+        roles_refreshed["annual"] = refresh_player_role_groups(conn)
+    if {"player_tournament_role_groups", "player_tournament_role_groups_v"}.issubset(objects):
+        roles_refreshed["tournament"] = refresh_player_tournament_role_groups(conn, season_id=season_id)
+
     tournament_reports: Dict[str, Any] = {}
     for tournament in TOURNAMENTS:
         match_ids = _get_tournament_match_ids(conn, season_id, tournament)
@@ -740,16 +750,6 @@ def compute_all_tournament_tables(
             "stats_rows": stats_rows,
             "percentiles": pct_report,
         }
-
-    roles_refreshed: Dict[str, Any] = {}
-    objects = {
-        str(r[0])
-        for r in conn.execute("SELECT name FROM sqlite_master WHERE type IN ('table', 'view')").fetchall()
-    }
-    if {"player_role_groups", "player_role_groups_v"}.issubset(objects):
-        roles_refreshed["annual"] = refresh_player_role_groups(conn)
-    if {"player_tournament_role_groups", "player_tournament_role_groups_v"}.issubset(objects):
-        roles_refreshed["tournament"] = refresh_player_tournament_role_groups(conn, season_id=season_id)
 
     return {
         "season_id": season_id,
