@@ -206,12 +206,13 @@ const TimeInPosition: React.FC<TimeInPositionProps> = ({
 
     // Strict pitch <-> table <-> subtitle synchronization (max 5 slots, 100% Hare-Niemeyer sum)
     const displayedEntries = filteredEntries.slice(0, MAX_TABLE_POSITIONS);
+    const displayedMins = displayedEntries.reduce((sum, item) => sum + item.totalMins, 0);
     const unifiedStats = allocateHareNiemeyerPercentages(displayedEntries);
 
     return {
       positionStats: unifiedStats,
       pitchStats: unifiedStats,
-      totalMinutes: totalSeasonMins,
+      totalMinutes: displayedMins > 0 ? displayedMins : totalSeasonMins,
     };
   }, [matchStats]);
 

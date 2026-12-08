@@ -229,6 +229,9 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
                             src={`https://flagcdn.com/w20/${countryCode}.png`}
                             crossOrigin="anonymous"
                             alt=""
+                            onError={(e) => {
+                              e.currentTarget.style.display = 'none';
+                            }}
                             className="w-3.5 h-2.5 object-cover rounded-xs shrink-0"
                           />
                         )}
@@ -271,11 +274,14 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
             <>
               {/* Cohort Header */}
               <div className="text-[11px] font-normal text-slate-400 mb-1.5 shrink-0">
-                {cohortHeaderLabel || '-'}
+                {cohortHeaderLabel || '—'}
               </div>
 
               {/* Metric Rows: sorted descending by percentile; graceful scroll only if >13 manual slices */}
-              <div className="flex flex-col justify-start w-full flex-1 min-h-0 overflow-y-auto">
+              <div
+                data-export-expand="true"
+                className="flex flex-col justify-start w-full flex-1 min-h-0 overflow-y-auto"
+              >
                 {sortedMetricRows.map(({ metric, pct }) => {
                   const valStr = formatRadarMetricValue(metric, seasonStats, {
                     signed: false,
@@ -373,7 +379,7 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
             ) : (
             <>
             <svg
-              viewBox="0 0 700 740"
+              viewBox="-15 0 730 740"
               preserveAspectRatio="xMidYMid meet"
               className="w-full max-w-[640px] h-auto block"
             >
@@ -563,88 +569,111 @@ const ScoutingFloor01: React.FC<ScoutingFloor01Props> = ({
           </div>
 
           {/* Top 10 Leaders Panel in natural flex flow */}
-          <div className="flex-[1_1_0px] max-w-[240px] shrink-0 bg-[#fafafa] border border-[#e0e0e0] rounded-[6px] p-[14px_16px] text-[13px] self-start">
-            <div className="font-semibold text-[12px] text-[#222222] mb-1.5 leading-snug">
-              {(() => {
-                const activeMetric = radarMetrics.find(
-                  (m) => m.key === currentLeaderboardStat || m.rankingStatKey === currentLeaderboardStat
-                );
-                const metricKey = activeMetric?.key || currentLeaderboardStat || activeHoveredMetricDef?.key || 'accurate_passes_percentage';
-                const label =
-                  t.metrics[metricKey]?.short ||
-                  (activeMetric
-                    ? activeMetric.label
-                    : activeHoveredMetricDef && activeHoveredMetricDef.key === metricKey
-                      ? activeHoveredMetricDef.label
-                      : 'Pass Accuracy');
-                const isPercentage = Boolean(
-                  activeMetric?.isPercentage ||
-                    (activeHoveredMetricDef?.key === metricKey && activeHoveredMetricDef?.isPercentage)
-                );
-                const displayLabel = isPercentage && !label.includes('%') ? `${label} (%)` : label;
-                return `${displayLabel} — ${t.floor1.top10Suffix}`;
-              })()}
-            </div>
+          {(() => {
+            const activeLeaderboardMetric =
+              radarMetrics.find(
+                (m) => m.key === currentLeaderboardStat || m.rankingStatKey === currentLeaderboardStat
+              ) ||
+              (activeHoveredMetricDef &&
+              (activeHoveredMetricDef.key === currentLeaderboardStat ||
+                activeHoveredMetricDef.rankingStatKey === currentLeaderboardStat)
+                ? activeHoveredMetricDef
+                : null);
+            const metricKey =
+              activeLeaderboardMetric?.key ||
+              currentLeaderboardStat ||
+              activeHoveredMetricDef?.key ||
+              'accurate_passes_percentage';
+            const label =
+              t.metrics[metricKey]?.short ||
+              (activeLeaderboardMetric
+                ? activeLeaderboardMetric.label
+                : activeHoveredMetricDef && activeHoveredMetricDef.key === metricKey
+                  ? activeHoveredMetricDef.label
+                  : 'Pass Accuracy');
+            const isPercentage = Boolean(
+              activeLeaderboardMetric?.isPercentage ||
+                (activeHoveredMetricDef?.key === metricKey && activeHoveredMetricDef?.isPercentage)
+            );
+            const metricDecimals =
+              activeLeaderboardMetric?.decimals ??
+              (isPercentage ? 1 : metricKey.startsWith('xt_') ? 3 : 2);
+            const displayLabel = isPercentage && !label.includes('%') ? `${label} (%)` : label;
 
-            {/* Top 10 List Table */}
-            <div className="flex flex-col">
-              {isTopPlayersLoading && (
-                <p className="text-[10px] text-slate-400 py-6 text-center">{t.floor1.loadingRankings}</p>
-              )}
+            return (
+              <div className="flex-[1_1_0px] max-w-[240px] shrink-0 bg-[#fafafa] border border-[#e0e0e0] rounded-[6px] p-[14px_16px] text-[13px] self-start">
+                <div className="font-semibold text-[12px] text-[#222222] mb-1.5 leading-snug">
+                  {`${displayLabel} — ${t.floor1.top10Suffix}`}
+                </div>
 
-              {!isTopPlayersLoading && topPlayers && topPlayers.length > 0 ? (
-                topPlayers.map((player, idx) => {
-                  const isCurrentPlayer = player.player_id === playerId;
-                  const formattedValue =
-                    player.value === null || player.value === undefined
-                      ? '—'
-                      : typeof player.value === 'number'
-                        ? !Number.isFinite(player.value)
+                {/* Top 10 List Table */}
+                <div className="flex flex-col">
+                  {isTopPlayersLoading && (
+                    <p className="text-[10px] text-slate-400 py-6 text-center">{t.floor1.loadingRankings}</p>
+                  )}
+
+                  {!isTopPlayersLoading && topPlayers && topPlayers.length > 0 ? (
+                    topPlayers.map((player, idx) => {
+                      const isCurrentPlayer = player.player_id === playerId;
+                      const rawVal = player.value;
+                      const numericVal =
+                        typeof rawVal === 'number'
+                          ? rawVal
+                          : typeof rawVal === 'string' && rawVal.trim() !== ''
+                            ? Number(rawVal)
+                            : NaN;
+                      const formattedValue =
+                        rawVal === null || rawVal === undefined || rawVal === ''
                           ? '—'
-                          : player.value % 1 !== 0
-                            ? player.value.toFixed(2)
-                            : player.value
-                        : player.value;
+                          : Number.isFinite(numericVal)
+                            ? isPercentage
+                              ? `${numericVal.toFixed(metricDecimals)}%`
+                              : numericVal.toFixed(metricDecimals)
+                            : typeof rawVal === 'string'
+                              ? rawVal
+                              : '—';
 
-                  return (
-                    <div
-                      key={player.player_id}
-                      className="flex items-start justify-between py-[3px] border-b border-[#eeeeee] text-[11px] leading-tight"
-                      style={
-                        isCurrentPlayer
-                          ? {
-                              backgroundColor: `rgba(${clubTextRgb.r}, ${clubTextRgb.g}, ${clubTextRgb.b}, 0.10)`,
-                              borderRadius: '4px',
-                              paddingLeft: '4px',
-                              paddingRight: '4px',
-                            }
-                          : undefined
-                      }
-                    >
-                      <div className="min-w-0 pr-1.5">
-                        <span className="text-[#999999] w-[16px] inline-block shrink-0">
-                          {idx + 1}.
-                        </span>
-                        <b className={isCurrentPlayer ? 'text-[#111111]' : 'font-bold text-[#222222]'}>
-                          {player.name}
-                        </b>
-                        <span className="text-[#888888] font-normal"> — {player.team_name}</span>
-                      </div>
-                      <div className="text-[#444444] tabular-nums font-medium shrink-0 ml-1.5 pt-[0.5px]">
-                        {formattedValue}
-                      </div>
-                    </div>
-                  );
-                })
-              ) : (
-                !isTopPlayersLoading && (
-                  <p className="text-[10px] text-slate-400 py-6 text-center">
-                    {t.floor1.noRankingsFound}
-                  </p>
-                )
-              )}
-            </div>
-          </div>
+                      return (
+                        <div
+                          key={player.player_id}
+                          className="flex items-start justify-between py-[3px] border-b border-[#eeeeee] text-[11px] leading-tight"
+                          style={
+                            isCurrentPlayer
+                              ? {
+                                  backgroundColor: `rgba(${clubTextRgb.r}, ${clubTextRgb.g}, ${clubTextRgb.b}, 0.10)`,
+                                  borderRadius: '4px',
+                                  paddingLeft: '4px',
+                                  paddingRight: '4px',
+                                }
+                              : undefined
+                          }
+                        >
+                          <div className="min-w-0 pr-1.5">
+                            <span className="text-[#999999] w-[16px] inline-block shrink-0">
+                              {idx + 1}.
+                            </span>
+                            <b className={isCurrentPlayer ? 'text-[#111111]' : 'font-bold text-[#222222]'}>
+                              {player.name}
+                            </b>
+                            <span className="text-[#888888] font-normal"> — {player.team_name || '—'}</span>
+                          </div>
+                          <div className="text-[#444444] tabular-nums font-medium shrink-0 ml-1.5 pt-[0.5px]">
+                            {formattedValue}
+                          </div>
+                        </div>
+                      );
+                    })
+                  ) : (
+                    !isTopPlayersLoading && (
+                      <p className="text-[10px] text-slate-400 py-6 text-center">
+                        {t.floor1.noRankingsFound}
+                      </p>
+                    )
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </div>
       </div>
 

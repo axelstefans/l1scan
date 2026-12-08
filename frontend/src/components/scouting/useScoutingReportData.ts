@@ -78,7 +78,9 @@ import { useScoutingLanguage } from '../../i18n/scoutingReport';
 
 export function useScoutingReportData() {
   const { id } = useParams<{ id?: string }>();
-  const playerId = id ? parseInt(id, 10) : DEFAULT_PLAYER_ID;
+  const parsedPlayerId = id !== undefined ? Number(id) : DEFAULT_PLAYER_ID;
+  const playerId =
+    Number.isInteger(parsedPlayerId) && parsedPlayerId > 0 ? parsedPlayerId : DEFAULT_PLAYER_ID;
   const navigate = useNavigate();
   const { lang, setLang, t } = useScoutingLanguage('es');
 
@@ -427,7 +429,7 @@ export function useScoutingReportData() {
 
   useEffect(() => {
     setActiveRadarSlices(roleMetrics.map((m) => m.key));
-  }, [seasonStats?.cohort_role_group, selectedPositionGroup, playerId, roleMetrics]);
+  }, [seasonStats?.cohort_role_group, playerId, roleMetrics]);
 
   const activeMetrics = useMemo(() => {
     const allowedKeys = new Set(radarSliceOptions);
@@ -560,22 +562,11 @@ export function useScoutingReportData() {
     return t.floor1.cohortPlural[posGroup] || `${posGroup}s`;
   };
 
-  const cohortCount = useMemo(() => {
-    if (isPlayerLoading) return null;
-    if (scatterResult.cohortCount > 0) {
-      return scatterResult.cohortCount;
-    }
-    if (xRankings && xRankings.length > 0) {
-      return xRankings.length;
-    }
-    return null;
-  }, [isPlayerLoading, scatterResult.cohortCount, xRankings]);
-
   const cohortHeaderLabel = useMemo(() => {
     if (isPlayerLoading) return '';
-    const size = seasonStats?.cohort_size ?? cohortCount;
-    if (size === null || size === undefined) return '';
-    const role = seasonStats?.cohort_role_group || profile?.cohort_role_group;
+    const size = seasonStats?.cohort_size;
+    if (typeof size !== 'number' || !Number.isFinite(size) || size <= 0) return '';
+    const role = seasonStats ? seasonStats.cohort_role_group : profile?.cohort_role_group;
     if (role) {
       const abbr = formatCohortAbbr(role);
       return `vs ${size} ${abbr}`;
@@ -584,10 +575,8 @@ export function useScoutingReportData() {
     return `vs ${size} ${posPlural}`;
   }, [
     isPlayerLoading,
-    seasonStats?.cohort_role_group,
-    seasonStats?.cohort_size,
+    seasonStats,
     profile?.cohort_role_group,
-    cohortCount,
     profile?.position_group,
     playerPositionGroup,
     t,
@@ -595,12 +584,13 @@ export function useScoutingReportData() {
 
   // Export Handlers
   const handleDownloadPNG = useCallback(async () => {
-    if (isExportingPng || isExportingPdf) return;
+    if (isPlayerLoading || isExportingPng || isExportingPdf) return;
     const targetElement = dossierRef.current || document.getElementById('scouting-dossier-canvas');
     if (!targetElement) return;
 
     try {
       setIsExportingPng(true);
+      setHoveredMetric(null);
       setHoveredBeeswarmPoint(null);
       setHoveredScatterPoint(null);
 
@@ -615,15 +605,16 @@ export function useScoutingReportData() {
     } finally {
       setIsExportingPng(false);
     }
-  }, [isExportingPng, isExportingPdf, playerName, profile?.team?.name, t.export.pngError]);
+  }, [isPlayerLoading, isExportingPng, isExportingPdf, playerName, profile?.team?.name, t.export.pngError]);
 
   const handleDownloadPDF = useCallback(async () => {
-    if (isExportingPng || isExportingPdf) return;
+    if (isPlayerLoading || isExportingPng || isExportingPdf) return;
     const targetElement = dossierRef.current || document.getElementById('scouting-dossier-canvas');
     if (!targetElement) return;
 
     try {
       setIsExportingPdf(true);
+      setHoveredMetric(null);
       setHoveredBeeswarmPoint(null);
       setHoveredScatterPoint(null);
 
@@ -638,7 +629,7 @@ export function useScoutingReportData() {
     } finally {
       setIsExportingPdf(false);
     }
-  }, [isExportingPng, isExportingPdf, playerName, profile?.team?.name, t.export.pdfError]);
+  }, [isPlayerLoading, isExportingPng, isExportingPdf, playerName, profile?.team?.name, t.export.pdfError]);
 
   return {
     lang,

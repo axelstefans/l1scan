@@ -237,6 +237,7 @@ const ScoutingReport: React.FC = () => {
         onDownloadPDF={handleDownloadPDF}
         isExportingPng={isExportingPng}
         isExportingPdf={isExportingPdf}
+        isLoading={isPlayerLoading}
         t={t}
       />
     </div>

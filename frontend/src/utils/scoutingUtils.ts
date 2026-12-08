@@ -1,6 +1,7 @@
 export const calculateAge = (dobString?: string | null): number | null => {
   if (!dobString) return null;
   const birthDate = new Date(dobString);
+  if (Number.isNaN(birthDate.getTime())) return null;
   const today = new Date();
   let age = today.getFullYear() - birthDate.getFullYear();
   const m = today.getMonth() - birthDate.getMonth();
@@ -49,7 +50,7 @@ export const hexToRgb = (hex: string): { r: number; g: number; b: number } => {
 };
 
 export const getCountryCode = (country?: string | null): string => {
-  if (!country) return 'pe';
+  if (!country) return '';
   const map: Record<string, string> = {
     'peru': 'pe',
     'argentina': 'ar',
@@ -64,8 +65,12 @@ export const getCountryCode = (country?: string | null): string => {
     'spain': 'es',
     'mexico': 'mx',
     'united states': 'us',
+    'usa': 'us',
+    'panama': 'pa',
+    'senegal': 'sn',
+    'palestine': 'ps',
   };
-  return map[country.toLowerCase()] || 'pe';
+  return map[country.trim().toLowerCase()] || '';
 };
 
 export function generateNiceTicks(start: number, stop: number, count = 9): number[] {

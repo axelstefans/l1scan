@@ -61,13 +61,17 @@ export interface PlayerSeasonStats {
   rating: number | null;
   rating_pct?: number | null;
   yellow_cards: number | null;
+  yellow_cards_pct?: number | null;
   red_cards: number | null;
+  red_cards_pct?: number | null;
   shots_on_target: number | null;
   shots_on_target_pct?: number | null;
   successful_dribbles: number | null;
+  successful_dribbles_percentage?: number | null;
   successful_dribbles_pct?: number | null;
   accurate_passes_percentage: number | null;
   accurate_passes_percentage_pct?: number | null;
+  ground_duels_won?: number | null;
   ground_duels_won_percentage: number | null;
   ground_duels_won_percentage_pct?: number | null;
   aerial_duels_won: number | null;
@@ -108,8 +112,17 @@ export interface PlayerSeasonStats {
   clearances?: number | null;
   clearances_pct?: number | null;
   total_shots?: number | null;
+  goal_conversion_percentage?: number | null;
+  accurate_crosses?: number | null;
+  total_crosses?: number | null;
   accurate_passes?: number | null;
+  accurate_long_balls?: number | null;
+  big_chances_missed?: number | null;
   big_chances_created?: number | null;
+  total_duels_won?: number | null;
+  total_duels_won_percentage?: number | null;
+  was_fouled?: number | null;
+  fouls?: number | null;
   cohort_role_group?: string | null;
   cohort_size?: number | null;
   low_confidence_metrics?: string[];
@@ -172,6 +185,7 @@ export interface HeatmapPoint {
   x: number;
   y: number;
   count: number;
+  source?: 'sofascore_heatmap' | 'event_aggregate';
 }
 
 export interface PlayerShot {
@@ -255,6 +269,8 @@ export interface SimilarPlayer {
   shirt_number: number | null;
   date_of_birth?: string | null;
   age?: number | null;
+  shared_metrics_count?: number | null;
+  effective_cohort?: string | null;
 }
 
 export interface PlayerXtZoneCell {

@@ -7,6 +7,8 @@ import {
 
 const EXPORT_MAX_CANVAS_SIDE = 16384;
 const EXPORT_MAX_CANVAS_AREA = 100_000_000;
+const TRANSPARENT_PIXEL_PLACEHOLDER =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 
 export function resolveSafePixelRatio(
   width: number,
@@ -37,9 +39,18 @@ export interface ExportScoutingOptions {
   backgroundColor?: string;
 }
 
+export interface ExportExpandedElementSnapshot {
+  element: HTMLElement;
+  overflow: string;
+  overflowY: string;
+  maxHeight: string;
+  height: string;
+}
+
 export interface ExportCursorSnapshot {
   originalTargetCursor: string;
   originalBodyCursor: string;
+  expandedElements: ExportExpandedElementSnapshot[];
 }
 
 export const shouldIncludeExportNode = (node: Node): boolean => {
@@ -52,17 +63,40 @@ export const shouldIncludeExportNode = (node: Node): boolean => {
 export const prepareExportCanvas = async (
   targetElement: HTMLElement
 ): Promise<ExportCursorSnapshot> => {
+  const expandedElements: ExportExpandedElementSnapshot[] = Array.from(
+    targetElement.querySelectorAll<HTMLElement>('[data-export-expand="true"]')
+  ).map((element) => ({
+    element,
+    overflow: element.style.overflow,
+    overflowY: element.style.overflowY,
+    maxHeight: element.style.maxHeight,
+    height: element.style.height,
+  }));
+
   const snapshot: ExportCursorSnapshot = {
     originalTargetCursor: targetElement.style.cursor,
     originalBodyCursor: document.body.style.cursor,
+    expandedElements,
   };
-  targetElement.style.cursor = 'none';
-  document.body.style.cursor = 'none';
 
-  await document.fonts.ready;
-  await new Promise((resolve) => setTimeout(resolve, 60));
+  try {
+    targetElement.style.cursor = 'none';
+    document.body.style.cursor = 'none';
+    expandedElements.forEach(({ element }) => {
+      element.style.overflow = 'visible';
+      element.style.overflowY = 'visible';
+      element.style.maxHeight = 'none';
+      element.style.height = 'auto';
+    });
 
-  return snapshot;
+    await document.fonts.ready;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    return snapshot;
+  } catch (err) {
+    restoreExportCanvas(targetElement, snapshot);
+    throw err;
+  }
 };
 
 export const restoreExportCanvas = (
@@ -71,6 +105,22 @@ export const restoreExportCanvas = (
 ): void => {
   targetElement.style.cursor = snapshot.originalTargetCursor;
   document.body.style.cursor = snapshot.originalBodyCursor;
+  snapshot.expandedElements.forEach(({ element, overflow, overflowY, maxHeight, height }) => {
+    element.style.overflow = overflow;
+    element.style.overflowY = overflowY;
+    element.style.maxHeight = maxHeight;
+    element.style.height = height;
+  });
+};
+
+const sanitizeFilenamePart = (raw: string, fallback: string): string => {
+  const cleaned = raw
+    .replace(/[\\/:*?"<>|]/g, '')
+    .trim()
+    .replace(/\s+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return cleaned || fallback;
 };
 
 export const buildScoutingExportFilename = (
@@ -78,8 +128,8 @@ export const buildScoutingExportFilename = (
   teamName: string | null | undefined,
   ext: 'png' | 'pdf'
 ): string => {
-  const cleanPlayer = playerName.trim().replace(/\s+/g, '_');
-  const cleanTeam = (teamName || 'Liga1').trim().replace(/\s+/g, '_');
+  const cleanPlayer = sanitizeFilenamePart(playerName || '', 'Player');
+  const cleanTeam = sanitizeFilenamePart(teamName || 'Liga1', 'Liga1');
   return `Scouting_Report_${cleanPlayer}_${cleanTeam}.${ext}`;
 };
 
@@ -111,6 +161,7 @@ export async function exportScoutingReportPNG({
     const blob = await toBlob(targetElement, {
       pixelRatio,
       cacheBust: true,
+      imagePlaceholder: TRANSPARENT_PIXEL_PLACEHOLDER,
       backgroundColor,
       width: captureWidth,
       height: captureHeight,
@@ -181,6 +232,7 @@ export async function exportScoutingReportPDF({
     const dataUrl = await toPng(targetElement, {
       pixelRatio,
       cacheBust: true,
+      imagePlaceholder: TRANSPARENT_PIXEL_PLACEHOLDER,
       backgroundColor,
       width: fullWidth,
       height: fullHeight,

@@ -12,23 +12,23 @@ export const DEFAULT_PLAYER_ID = 1090720;
 
 export const RADAR_METRICS: RadarMetricDef[] = [
   // Attacking / Finishing (Shades of Crimson Red)
-  { key: 'goals', pctKey: 'goals_pct', label: 'Goals', shortLabel: 'Goals', category: 'Attacking', color: '#DC2626', hoverColor: '#EF4444' },
-  { key: 'expected_goals', pctKey: 'expected_goals_pct', label: 'Expected Goals', shortLabel: 'xG', category: 'Attacking', color: '#EF4444', hoverColor: '#F87171' },
-  { key: 'shots_on_target', pctKey: 'shots_on_target_pct', label: 'Shots on Target', shortLabel: 'Shots on Target', category: 'Attacking', color: '#F43F5E', hoverColor: '#FB7185' },
+  { key: 'goals', pctKey: 'goals_pct', label: 'Goals /90', shortLabel: 'Goals /90', category: 'Attacking', color: '#DC2626', hoverColor: '#EF4444' },
+  { key: 'expected_goals', pctKey: 'expected_goals_pct', label: 'Expected Goals /90', shortLabel: 'xG /90', category: 'Attacking', color: '#EF4444', hoverColor: '#F87171' },
+  { key: 'shots_on_target', pctKey: 'shots_on_target_pct', label: 'Shots on Target /90', shortLabel: 'Shots on Target /90', category: 'Attacking', color: '#F43F5E', hoverColor: '#FB7185' },
 
   // Creation / Passing (Shades of Deep Sky Blue)
-  { key: 'assists', pctKey: 'assists_pct', label: 'Assists', shortLabel: 'Assists', category: 'Passing', color: '#1D4ED8', hoverColor: '#2563EB' },
-  { key: 'key_passes', pctKey: 'key_passes_pct', label: 'Key Passes', shortLabel: 'Key Passes', category: 'Passing', color: '#2563EB', hoverColor: '#3B82F6' },
-  { key: 'accurate_passes_percentage', pctKey: 'accurate_passes_percentage_pct', label: 'Pass Accuracy', shortLabel: 'Pass Acc %', category: 'Passing', color: '#3B82F6', hoverColor: '#60A5FA', isPercentage: true },
-  { key: 'accurate_final_third_passes', pctKey: 'accurate_final_third_passes_pct', label: 'Final 3rd Passes', shortLabel: 'Final 3rd', category: 'Passing', color: '#0284C7', hoverColor: '#38BDF8' },
-  { key: 'successful_dribbles', pctKey: 'successful_dribbles_pct', label: 'Dribbles', shortLabel: 'Dribbles', category: 'Passing', color: '#0EA5E9', hoverColor: '#7DD3FC' },
+  { key: 'assists', pctKey: 'assists_pct', label: 'Assists /90', shortLabel: 'Assists /90', category: 'Passing', color: '#1D4ED8', hoverColor: '#2563EB' },
+  { key: 'key_passes', pctKey: 'key_passes_pct', label: 'Key Passes /90', shortLabel: 'Key Passes /90', category: 'Passing', color: '#2563EB', hoverColor: '#3B82F6' },
+  { key: 'accurate_passes_percentage', pctKey: 'accurate_passes_percentage_pct', label: 'Pass Accuracy %', shortLabel: 'Pass Acc %', category: 'Passing', color: '#3B82F6', hoverColor: '#60A5FA', isPercentage: true },
+  { key: 'accurate_final_third_passes', pctKey: 'accurate_final_third_passes_pct', label: 'Final 3rd Passes /90', shortLabel: 'Final 3rd /90', category: 'Passing', color: '#0284C7', hoverColor: '#38BDF8' },
+  { key: 'successful_dribbles', pctKey: 'successful_dribbles_pct', label: 'Dribbles /90', shortLabel: 'Dribbles /90', category: 'Passing', color: '#0EA5E9', hoverColor: '#7DD3FC' },
 
   // Defending / Physical (Shades of Emerald / Olive)
   { key: 'ground_duels_won_percentage', pctKey: 'ground_duels_won_percentage_pct', label: 'Ground Duels %', shortLabel: 'Ground Duels %', category: 'Defending', color: '#059669', hoverColor: '#10B981', isPercentage: true },
-  { key: 'aerial_duels_won', pctKey: 'aerial_duels_won_pct', label: 'Aerial Duels', shortLabel: 'Aerial Duels %', category: 'Defending', color: '#10B981', hoverColor: '#34D399' },
-  { key: 'tackles', pctKey: 'tackles_pct', label: 'Tackles', shortLabel: 'Tackles', category: 'Defending', color: '#047857', hoverColor: '#059669' },
-  { key: 'interceptions', pctKey: 'interceptions_pct', label: 'Interceptions', shortLabel: 'Interceptions', category: 'Defending', color: '#065F46', hoverColor: '#047857' },
-  { key: 'clearances', pctKey: 'clearances_pct', label: 'Clearances', shortLabel: 'Clearances', category: 'Defending', color: '#0F766E', hoverColor: '#0D9488' },
+  { key: 'aerial_duels_won', pctKey: 'aerial_duels_won_pct', label: 'Aerial Duels /90', shortLabel: 'Aerial Duels /90', category: 'Defending', color: '#10B981', hoverColor: '#34D399' },
+  { key: 'tackles', pctKey: 'tackles_pct', label: 'Tackles /90', shortLabel: 'Tackles /90', category: 'Defending', color: '#047857', hoverColor: '#059669' },
+  { key: 'interceptions', pctKey: 'interceptions_pct', label: 'Interceptions /90', shortLabel: 'Interceptions /90', category: 'Defending', color: '#065F46', hoverColor: '#047857' },
+  { key: 'clearances', pctKey: 'clearances_pct', label: 'Clearances /90', shortLabel: 'Clearances /90', category: 'Defending', color: '#0F766E', hoverColor: '#0D9488' },
 ];
 
 export const RADAR_SLICE_OPTIONS = RADAR_METRICS.map(m => m.key);
@@ -45,28 +45,28 @@ export const ROLE_RADAR_KEYS: Record<string, string[]> = {
 };
 
 export const AVAILABLE_METRICS = [
-  { key: 'goals', label: 'Goals', category: 'Attacking' },
-  { key: 'expected_goals', label: 'Expected Goals (xG)', category: 'Attacking' },
-  { key: 'total_shots', label: 'Total Shots', category: 'Attacking' },
-  { key: 'shots_on_target', label: 'Shots On Target', category: 'Attacking' },
+  { key: 'goals', label: 'Goals /90', category: 'Attacking' },
+  { key: 'expected_goals', label: 'Expected Goals (xG) /90', category: 'Attacking' },
+  { key: 'total_shots', label: 'Total Shots /90', category: 'Attacking' },
+  { key: 'shots_on_target', label: 'Shots On Target /90', category: 'Attacking' },
   { key: 'goal_conversion_percentage', label: 'Goal Conversion %', category: 'Attacking' },
-  { key: 'big_chances_missed', label: 'Big Chances Missed', category: 'Attacking' },
-  { key: 'key_passes', label: 'Key Passes', category: 'Passing' },
-  { key: 'big_chances_created', label: 'Big Chances Created', category: 'Passing' },
-  { key: 'assists', label: 'Assists', category: 'Passing' },
+  { key: 'big_chances_missed', label: 'Big Chances Missed /90', category: 'Attacking' },
+  { key: 'key_passes', label: 'Key Passes /90', category: 'Passing' },
+  { key: 'big_chances_created', label: 'Big Chances Created /90', category: 'Passing' },
+  { key: 'assists', label: 'Assists /90', category: 'Passing' },
   { key: 'accurate_passes_percentage', label: 'Pass Accuracy %', category: 'Passing' },
-  { key: 'accurate_final_third_passes', label: 'Final 3rd Passes', category: 'Passing' },
-  { key: 'accurate_crosses', label: 'Accurate Crosses', category: 'Passing' },
+  { key: 'accurate_final_third_passes', label: 'Final 3rd Passes /90', category: 'Passing' },
+  { key: 'accurate_crosses', label: 'Accurate Crosses /90', category: 'Passing' },
   { key: 'xt_total_pos_p90', label: 'Total xT /90', category: 'Progression (xT)' },
   { key: 'xt_pass_pos_p90', label: 'Pass xT /90', category: 'Progression (xT)' },
   { key: 'xt_carry_pos_p90', label: 'Carry xT /90', category: 'Progression (xT)' },
-  { key: 'successful_dribbles', label: 'Completed Dribbles', category: 'Possession' },
+  { key: 'successful_dribbles', label: 'Completed Dribbles /90', category: 'Possession' },
   { key: 'successful_dribbles_percentage', label: 'Dribble Success %', category: 'Possession' },
   { key: 'ground_duels_won_percentage', label: 'Ground Duels %', category: 'Duels' },
-  { key: 'aerial_duels_won', label: 'Aerial Duels Won', category: 'Duels' },
-  { key: 'tackles', label: 'Tackles', category: 'Defending' },
-  { key: 'interceptions', label: 'Interceptions', category: 'Defending' },
-  { key: 'clearances', label: 'Clearances', category: 'Defending' },
+  { key: 'aerial_duels_won', label: 'Aerial Duels Won /90', category: 'Duels' },
+  { key: 'tackles', label: 'Tackles /90', category: 'Defending' },
+  { key: 'interceptions', label: 'Interceptions /90', category: 'Defending' },
+  { key: 'clearances', label: 'Clearances /90', category: 'Defending' },
 ];
 
 export const ROLE_METRIC_PRESETS: Record<string, RoleMetricPreset> = {
