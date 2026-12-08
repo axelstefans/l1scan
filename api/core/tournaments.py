@@ -51,6 +51,57 @@ def resolve_latest_season_id(db: sqlite3.Connection) -> Optional[int]:
     return None
 
 
+def resolve_tournament_role_group(
+    db: sqlite3.Connection,
+    player_id: int,
+    season_id: Optional[int],
+    tournament: str,
+    fallback_role: Optional[str],
+) -> Optional[str]:
+    """Return tournament-scoped role_group from player_tournament_role_groups when available."""
+    if season_id is None:
+        return None
+    has_ptrg = db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'player_tournament_role_groups'"
+    ).fetchone()
+    if not has_ptrg:
+        return fallback_role
+    r = db.execute(
+        "SELECT role_group FROM player_tournament_role_groups "
+        "WHERE player_id = ? AND season_id = ? AND tournament = ?",
+        (player_id, season_id, tournament),
+    ).fetchone()
+    return r["role_group"] if r else None
+
+
+def count_pos_group_cohort(
+    db: sqlite3.Connection,
+    pos_group: Optional[str],
+    single_t: bool,
+    season_id: Optional[int],
+    tournament: str,
+) -> Optional[int]:
+    """Count qualified players in a position_group for season ('all') or single tournament."""
+    if not pos_group:
+        return None
+    if single_t:
+        if season_id is None:
+            return None
+        min_t = TOURNAMENT_MIN_MINUTES.get(tournament, 450)
+        cnt_r = db.execute(
+            "SELECT COUNT(*) FROM player_tournament_stats pts JOIN players p ON pts.player_id = p.player_id "
+            "WHERE p.position_group = ? AND pts.season_id = ? AND pts.tournament = ? AND pts.minutes_played >= ?",
+            (pos_group, season_id, tournament, min_t),
+        ).fetchone()
+    else:
+        cnt_r = db.execute(
+            "SELECT COUNT(*) FROM player_season_stats pss JOIN players p ON pss.player_id = p.player_id "
+            "WHERE p.position_group = ? AND pss.minutes_played >= 450",
+            (pos_group,),
+        ).fetchone()
+    return int(cnt_r[0]) if cnt_r else None
+
+
 def build_gk_xgot_cte(tournament: str = "all") -> str:
     """Build deterministic SQL CTE assigning Flashscore `xgot_faced` & `goals_prevented` per GK.
 
@@ -432,7 +483,7 @@ def build_empty_tournament_gk_profile(
                 "outside_box_sweeper": 0,
                 "avg_action_x": 0.0,
                 "avg_action_m": 0.0,
-                "sweeper_p90": 0.0,
+                "sweeper_p90": None,
                 "clearances": 0,
                 "tackles": 0,
                 "recoveries_out_6yd": 0,

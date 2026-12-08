@@ -5,7 +5,7 @@ class PlayerRankingEntry(BaseModel):
     rank: int
     player_id: int
     name: str
-    team_name: str
+    team_name: Optional[str] = None
     team_logo_url: Optional[str] = None
     position_group: Optional[str] = None
     position: Optional[str] = None

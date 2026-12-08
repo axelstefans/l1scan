@@ -10,6 +10,10 @@ from ..core.tournaments import (
     fetch_gk_xgot_stats,
     is_single_tournament,
 )
+from .gk_percentiles import (
+    percentile_score_mean as _percentile_score,
+    resolve_gk_profile_percentiles,
+)
 
 MIN_QUALIFIED_GK_MINUTES = 450
 
@@ -32,24 +36,12 @@ def _is_in_eighteen_yard_box(x: float, y: float) -> bool:
     return x <= EIGHTEEN_YARD_MAX_X and EIGHTEEN_YARD_MIN_Y <= y <= EIGHTEEN_YARD_MAX_Y
 
 
-def _percentile_score(
-    value: float,
-    cohort_values: Sequence[float],
-    inverted: bool = False,
-) -> float:
-    """Compute a 0..100 percentile rank against the qualified GK cohort."""
-    n = len(cohort_values)
-    if n == 0:
-        return 50.0
-    target = -value if inverted else value
-    dist = [-v for v in cohort_values] if inverted else list(cohort_values)
-    count_less = sum(1 for v in dist if v < target)
-    count_eq = sum(1 for v in dist if v == target)
-    if count_eq > 0:
-        rank = (count_less + (count_eq + 1) / 2.0) / n * 100.0
-    else:
-        rank = (count_less / n) * 100.0
-    return round(max(0.0, min(100.0, rank)), 1)
+def _resolve_minutes_denom(minutes_played: Any) -> Optional[float]:
+    """Unified /90 denominator floor: max(minutes_played, 90.0) when > 0, else None."""
+    if minutes_played is None:
+        return None
+    mins = float(minutes_played)
+    return max(mins, 90.0) if mins > 0.0 else None
 
 
 def _resolve_season_id(db: sqlite3.Connection, season_id: Optional[int]) -> Optional[int]:
@@ -395,7 +387,7 @@ def _build_shots_faced_section(
 
 def _build_sweeper_section(
     raw_events: List[Dict[str, Any]],
-    minutes_denom: float,
+    minutes_denom: Optional[float],
 ) -> Dict[str, Any]:
     total_raw = len(raw_events)
     filtered_events: List[Dict[str, Any]] = []
@@ -438,7 +430,11 @@ def _build_sweeper_section(
     in_6yd = total_raw - len(filtered_events)
     avg_action_x = round(sum_x / total_raw, 2) if total_raw > 0 else 0.0
     avg_action_m = round(avg_action_x * 1.05, 1)
-    sweeper_p90 = round((outside_box_sweeper / minutes_denom) * 90.0, 2)
+    sweeper_p90 = (
+        round((outside_box_sweeper / minutes_denom) * 90.0, 2)
+        if (minutes_denom is not None and minutes_denom > 0.0)
+        else None
+    )
     return {
         "summary": {
             "total_raw": total_raw,
@@ -464,7 +460,7 @@ def _compute_gk_metrics(
     total_xg_faced: float,
     xgot_info: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Optional[float]]:
-    mins = max(float(row["minutes_played"] or 0), 90.0)
+    mins = _resolve_minutes_denom(row["minutes_played"])
     apps = row["appearances"]
     saves = row["saves"]
     gc_in = row["goals_conceded_inside_box"]
@@ -476,7 +472,7 @@ def _compute_gk_metrics(
         save_denom = int(saves) + gc_total
         save_pct = (int(saves) / save_denom) * 100.0 if save_denom > 0 else None
 
-    gc_p90 = (gc_total / mins) * 90.0 if gc_total is not None else None
+    gc_p90 = (gc_total / mins) * 90.0 if (gc_total is not None and mins is not None) else None
     cs_pct = (
         (int(row["clean_sheets"]) / int(apps)) * 100.0
         if (row["clean_sheets"] is not None and apps is not None and int(apps) > 0)
@@ -484,7 +480,7 @@ def _compute_gk_metrics(
     )
 
     sot_goals = sum(1 for s in shots_faced if str(s["shot_type"]).lower() == "goal")
-    goals_vs_xg_p90 = ((total_xg_faced - sot_goals) / mins) * 90.0
+    goals_vs_xg_p90 = ((total_xg_faced - sot_goals) / mins) * 90.0 if mins is not None else None
 
     xgot_mins = int(xgot_info.get("xgot_minutes") or 0) if xgot_info else 0
     xgot_faced_p90 = (
@@ -499,31 +495,26 @@ def _compute_gk_metrics(
     )
 
     return {
-        "saves_p90": (int(saves) / mins) * 90.0 if saves is not None else None,
+        "saves_p90": (int(saves) / mins) * 90.0 if (saves is not None and mins is not None) else None,
         "save_pct": save_pct,
         "goals_conceded_p90": gc_p90,
         "clean_sheets_pct": cs_pct,
-        "high_claims_p90": (int(row["high_claims"]) / mins) * 90.0 if row["high_claims"] is not None else None,
-        "punches_p90": (int(row["punches"]) / mins) * 90.0 if row["punches"] is not None else None,
-        "runs_out_p90": (int(row["runs_out"]) / mins) * 90.0 if row["runs_out"] is not None else None,
+        "high_claims_p90": (int(row["high_claims"]) / mins) * 90.0 if (row["high_claims"] is not None and mins is not None) else None,
+        "punches_p90": (int(row["punches"]) / mins) * 90.0 if (row["punches"] is not None and mins is not None) else None,
+        "runs_out_p90": (int(row["runs_out"]) / mins) * 90.0 if (row["runs_out"] is not None and mins is not None) else None,
+        "successful_runs_out_p90": (
+            (int(row["successful_runs_out"]) / mins) * 90.0
+            if (row["successful_runs_out"] is not None and mins is not None)
+            else None
+        ),
         "long_balls_pct": float(row["accurate_long_balls_percentage"]) if row["accurate_long_balls_percentage"] is not None else None,
         "pass_accuracy_pct": float(row["accurate_passes_percentage"]) if row["accurate_passes_percentage"] is not None else None,
         "xt_pass_p90": float(row["xt_pass_pos_p90"]) if row["xt_pass_pos_p90"] is not None else None,
-        "sweeper_actions_p90": (outside_sweeper_count / mins) * 90.0,
+        "sweeper_actions_p90": (outside_sweeper_count / mins) * 90.0 if mins is not None else None,
         "goals_vs_xg_p90": goals_vs_xg_p90,
         "xgot_faced_p90": xgot_faced_p90,
         "goals_prevented_p90": goals_prevented_p90,
     }
-
-
-def _safe_pct_opt(
-    val: Optional[float],
-    cohort_values: Sequence[float],
-    inverted: bool = False,
-) -> Optional[float]:
-    if val is None:
-        return None
-    return _percentile_score(val, cohort_values, inverted=inverted)
 
 
 def _pillar_score(scores: Sequence[Optional[float]]) -> int:
@@ -622,17 +613,26 @@ def get_goalkeeper_profile(
     if target_row is None:
         if not single_t:
             return None
-        base_team_id = int(player["team_id"]) if player["team_id"] is not None else 0
-        club_minutes = _build_club_minutes(
-            db, base_team_id, player["team_name"], player_id, resolved_season, tournament=tournament
-        )
+        base_team_id: Optional[int] = int(player["team_id"]) if player["team_id"] is not None else None
+        base_team_name = player["team_name"] or ""
+        if base_team_id is not None:
+            club_minutes = _build_club_minutes(
+                db, base_team_id, base_team_name, player_id, resolved_season, tournament=tournament
+            )
+        else:
+            club_minutes = {
+                "team_id": None,
+                "team_name": base_team_name,
+                "team_total_gk_minutes": 0,
+                "goalkeepers": [],
+            }
         sorted_q = sorted(qualified_ids, key=lambda pid: (-int(all_gks[pid]["minutes_played"] or 0), pid))
         gk_cohort = _build_gk_cohort_list(sorted_q, all_gks, metrics_by_gk, -1)
         return build_empty_tournament_gk_profile(
             player_id=player_id,
             player_name=player["name"],
-            team_id=player["team_id"],
-            team_name=player["team_name"],
+            team_id=base_team_id,
+            team_name=base_team_name,
             season_id=resolved_season,
             qualified_count=qualified_count,
             club_minutes=club_minutes,
@@ -654,37 +654,29 @@ def get_goalkeeper_profile(
         if not has_match:
             return None
 
-    cohort_dists: Dict[str, List[float]] = {
-        k: [metrics_by_gk[pid][k] for pid in qualified_ids if metrics_by_gk[pid][k] is not None]  # type: ignore[misc]
-        for k in (
-            "save_pct",
-            "goals_conceded_p90",
-            "clean_sheets_pct",
-            "high_claims_p90",
-            "punches_p90",
-            "pass_accuracy_pct",
-            "long_balls_pct",
-            "xt_pass_p90",
-            "runs_out_p90",
-            "sweeper_actions_p90",
-        )
-    }
-
+    is_latest_season = latest_season is None or resolved_season == latest_season
+    pcts = resolve_gk_profile_percentiles(
+        db=db,
+        player_id=player_id,
+        season_id=resolved_season,
+        tournament=tournament,
+        is_latest_season=is_latest_season,
+        all_gks=all_gks,
+        metrics_by_gk=metrics_by_gk,
+        qualified_ids=qualified_ids,
+    )
     tm = metrics_by_gk[player_id]
 
-    p_save = _safe_pct_opt(tm["save_pct"], cohort_dists["save_pct"])
-    p_gc = _safe_pct_opt(tm["goals_conceded_p90"], cohort_dists["goals_conceded_p90"], inverted=True)
-    p_cs = _safe_pct_opt(tm["clean_sheets_pct"], cohort_dists["clean_sheets_pct"])
-
-    p_hc = _safe_pct_opt(tm["high_claims_p90"], cohort_dists["high_claims_p90"])
-    p_punches = _safe_pct_opt(tm["punches_p90"], cohort_dists["punches_p90"])
-
-    p_pass = _safe_pct_opt(tm["pass_accuracy_pct"], cohort_dists["pass_accuracy_pct"])
-    p_lb = _safe_pct_opt(tm["long_balls_pct"], cohort_dists["long_balls_pct"])
-    p_xt = _safe_pct_opt(tm["xt_pass_p90"], cohort_dists["xt_pass_p90"])
-
-    p_runs = _safe_pct_opt(tm["runs_out_p90"], cohort_dists["runs_out_p90"])
-    p_sweep = _safe_pct_opt(tm["sweeper_actions_p90"], cohort_dists["sweeper_actions_p90"])
+    p_save = pcts["save_pct"]
+    p_gc = pcts["goals_conceded_p90"]
+    p_cs = pcts["clean_sheets_pct"]
+    p_hc = pcts["high_claims_p90"]
+    p_punches = pcts["punches_p90"]
+    p_pass = pcts["pass_accuracy_pct"]
+    p_lb = pcts["long_balls_pct"]
+    p_xt = pcts["xt_pass_p90"]
+    p_runs = pcts["runs_out_p90"]
+    p_sweep = pcts["sweeper_actions_p90"]
 
     pillars = {
         "shot_stopping": {
@@ -726,11 +718,20 @@ def get_goalkeeper_profile(
         "errors_lead_to_goal": int(target_row["error_lead_to_goal"]) if target_row["error_lead_to_goal"] is not None else None,
     }
 
-    team_id = int(target_row["team_id"])
-    team_name = target_row["team_name"]
-    club_minutes = _build_club_minutes(
-        db, team_id, team_name, player_id, resolved_season, tournament=tournament
-    )
+    raw_team_id = target_row["team_id"]
+    team_id: Optional[int] = int(raw_team_id) if raw_team_id is not None else None
+    team_name = target_row["team_name"] or ""
+    if team_id is not None:
+        club_minutes = _build_club_minutes(
+            db, team_id, team_name, player_id, resolved_season, tournament=tournament
+        )
+    else:
+        club_minutes = {
+            "team_id": None,
+            "team_name": team_name,
+            "team_total_gk_minutes": 0,
+            "goalkeepers": [],
+        }
     shots_faced = _build_shots_faced_section(
         shots_by_gk.get(player_id, []),
         total_xg_by_gk.get(player_id, 0.0),
@@ -744,16 +745,16 @@ def get_goalkeeper_profile(
         "successful_runs_out": succ_runs_out,
         "runs_out_success_pct": round((succ_runs_out / runs_out) * 100.0, 1) if (runs_out is not None and succ_runs_out is not None and runs_out > 0) else None,
         "runs_out_p90": _opt_round(tm["runs_out_p90"], 2),
-        "runs_out_pct": p_runs,
+        "runs_out_pct": _opt_round(p_runs, 1),
         "high_claims": int(target_row["high_claims"]) if target_row["high_claims"] is not None else None,
         "high_claims_p90": _opt_round(tm["high_claims_p90"], 2),
-        "high_claims_pct": p_hc,
+        "high_claims_pct": _opt_round(p_hc, 1),
         "punches": int(target_row["punches"]) if target_row["punches"] is not None else None,
         "punches_p90": _opt_round(tm["punches_p90"], 2),
-        "punches_pct": p_punches,
+        "punches_pct": _opt_round(p_punches, 1),
     }
 
-    minutes_denom = max(float(target_row["minutes_played"] or 0), 90.0)
+    minutes_denom = _resolve_minutes_denom(target_row["minutes_played"])
     sweeper_actions = _build_sweeper_section(def_events_by_gk.get(player_id, []), minutes_denom)
 
     cohort_ids = set(qualified_ids)

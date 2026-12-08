@@ -1,26 +1,17 @@
 import sqlite3
 from typing import Optional, List, Dict, Any
-import pandas as pd
-import joblib
 from scraper.sources.xt_model import MODEL_VERSION, SHRINKAGE_M, compute_p90, coord_to_cell, is_corner_g1
 from ..core.roles import get_cohort_role_group
 from ..core.tournaments import (
     HEATMAP_SOURCE_SOFASCORE,
-    TOURNAMENT_MIN_MINUTES,
     build_empty_tournament_season_stats,
+    count_pos_group_cohort,
     is_single_tournament,
     resolve_latest_season_id,
+    resolve_tournament_role_group,
     synthesize_tournament_heatmap,
 )
 from .similarity_repo import SIMILARITY_METRICS, get_similar_players
-
-# Cargar el modelo xG globalmente al iniciar el repositorio
-try:
-    xg_model = joblib.load('xg_model_pipeline.pkl')
-    print("Modelo xG cargado correctamente en el repositorio.")
-except Exception as e:
-    print(f"Advertencia: No se pudo cargar el modelo xG. Error: {e}")
-    xg_model = None
 
 def get_player_profile(
     db: sqlite3.Connection,
@@ -47,8 +38,19 @@ def get_player_profile(
 
     data = dict(row)
 
-    role_group = data.get("role_group")
-    cohort_role_group = get_cohort_role_group(db, role_group)
+    single_t = is_single_tournament(tournament)
+    season_id = resolve_latest_season_id(db) if single_t else None
+
+    if single_t:
+        role_group = resolve_tournament_role_group(
+            db, player_id, season_id, tournament, data.get("role_group")
+        )
+        cohort_role_group = get_cohort_role_group(
+            db, role_group, tournament=tournament, season_id=season_id
+        )
+    else:
+        role_group = data.get("role_group")
+        cohort_role_group = get_cohort_role_group(db, role_group, tournament=tournament)
 
     # Restructure into nested team object
     profile = {
@@ -67,22 +69,20 @@ def get_player_profile(
         "market_value_str": data["market_value_str"]
     }
 
-    if is_single_tournament(tournament):
-        season_id = resolve_latest_season_id(db)
-        if season_id is not None:
-            t_team = db.execute(
-                """
-                SELECT t.team_id, t.name as team_name, t.short_name as team_short_name,
-                       t.logo_url as team_logo_url, t.primary_color as team_primary_color
-                FROM player_tournament_stats pts
-                JOIN teams t ON t.team_id = pts.team_id
-                WHERE pts.player_id = ? AND pts.season_id = ? AND pts.tournament = ?
-                LIMIT 1
-                """,
-                (player_id, season_id, tournament),
-            ).fetchone()
-            if t_team:
-                data.update(dict(t_team))
+    if single_t and season_id is not None:
+        t_team = db.execute(
+            """
+            SELECT t.team_id, t.name as team_name, t.short_name as team_short_name,
+                   t.logo_url as team_logo_url, t.primary_color as team_primary_color
+            FROM player_tournament_stats pts
+            JOIN teams t ON t.team_id = pts.team_id
+            WHERE pts.player_id = ? AND pts.season_id = ? AND pts.tournament = ?
+            LIMIT 1
+            """,
+            (player_id, season_id, tournament),
+        ).fetchone()
+        if t_team:
+            data.update(dict(t_team))
 
     if data["team_id"]:
         profile["team"] = {
@@ -150,9 +150,11 @@ def get_player_season_stats(
         return None
 
     pos_group = profile.get("position_group")
-    cohort_role = profile.get("cohort_role_group")
     single_t = is_single_tournament(tournament)
     season_id = resolve_latest_season_id(db) if single_t else None
+    cohort_role = get_cohort_role_group(
+        db, profile.get("role_group"), tournament=tournament, season_id=season_id
+    )
 
     if single_t:
         stats_tbl, xt_tbl = "player_tournament_stats", "player_tournament_xt"
@@ -187,42 +189,23 @@ def get_player_season_stats(
     row = db.execute(query, q_params).fetchone() if (not single_t or season_id is not None) else None
     if not row:
         if single_t:
-            min_t = TOURNAMENT_MIN_MINUTES.get(tournament, 450)
-            c_size = None
-            if season_id is not None and pos_group:
-                cnt_r = db.execute(
-                    "SELECT COUNT(*) FROM player_tournament_stats pts JOIN players p ON pts.player_id = p.player_id "
-                    "WHERE p.position_group = ? AND pts.season_id = ? AND pts.tournament = ? AND pts.minutes_played >= ?",
-                    (pos_group, season_id, tournament, min_t),
-                ).fetchone()
-                c_size = cnt_r[0] if cnt_r else None
+            c_size = count_pos_group_cohort(db, pos_group, True, season_id, tournament)
             return build_empty_tournament_season_stats(player_id, cohort_role, c_size)
         return None
     res = dict(row)
 
     # Determine cohort metadata
-    if percentile_basis == "role":
-        if cohort_role and res.get("psrp_role_group"):
-            used_cohort = cohort_role
-            cohort_size = res.get("psrp_cohort_size")
-        else:
-            used_cohort = pos_group
-            cohort_size = res.get("psrp_cohort_size")
+    if (
+        percentile_basis == "role"
+        and cohort_role
+        and res.get("psrp_role_group")
+        and res.get("psrp_cohort_size") is not None
+    ):
+        used_cohort = cohort_role
+        cohort_size = res.get("psrp_cohort_size")
     else:
         used_cohort = pos_group
-        if single_t:
-            min_t = TOURNAMENT_MIN_MINUTES.get(tournament, 450)
-            count_q = db.execute(
-                "SELECT COUNT(*) FROM player_tournament_stats pts JOIN players p ON pts.player_id = p.player_id "
-                "WHERE p.position_group = ? AND pts.season_id = ? AND pts.tournament = ? AND pts.minutes_played >= ?",
-                (pos_group, season_id, tournament, min_t),
-            ).fetchone()
-        else:
-            count_q = db.execute(
-                "SELECT COUNT(*) FROM player_season_stats pss JOIN players p ON pss.player_id = p.player_id WHERE p.position_group = ? AND pss.minutes_played >= 450",
-                (pos_group,)
-            ).fetchone()
-        cohort_size = count_q[0] if count_q else None
+        cohort_size = count_pos_group_cohort(db, pos_group, single_t, season_id, tournament)
 
     # Fetch low confidence metrics for the cohort used
     low_conf_metrics = []
@@ -236,6 +219,20 @@ def get_player_season_stats(
     res["cohort_role_group"] = cohort_role
     res["cohort_size"] = cohort_size
     res["low_confidence_metrics"] = low_conf_metrics
+
+    # Populate goal_conversion_percentage strictly preserving NULL when no valid shots
+    total_shots_val = res.get("total_shots")
+    raw_conv = res.get("goal_conversion_percentage")
+    goals_val = res.get("goals")
+    if total_shots_val is not None and total_shots_val > 0:
+        if raw_conv is not None:
+            res["goal_conversion_percentage"] = round(float(raw_conv), 2)
+        elif goals_val is not None:
+            res["goal_conversion_percentage"] = round((float(goals_val) / float(total_shots_val)) * 100.0, 2)
+        else:
+            res["goal_conversion_percentage"] = None
+    else:
+        res["goal_conversion_percentage"] = None
 
     # Derived Goalkeeper rate metrics for UI
     if pos_group == "Goalkeeper":
@@ -252,8 +249,9 @@ def get_player_season_stats(
                 res["save_pct"] = round((saves_val / (saves_val + gc_total)) * 100.0, 2)
             else:
                 res["save_pct"] = None
-            if mins_val and mins_val > 0:
-                res["goals_conceded_p90"] = round((gc_total / float(mins_val)) * 90.0, 2)
+            if mins_val is not None and mins_val > 0:
+                mins_denom = max(float(mins_val), 90.0)
+                res["goals_conceded_p90"] = round((gc_total / mins_denom) * 90.0, 2)
             else:
                 res["goals_conceded_p90"] = None
         else:
@@ -279,11 +277,16 @@ def get_player_match_stats(
     db: sqlite3.Connection,
     player_id: int,
     tournament: str = "all",
+    season_id: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
-    """Fetch match-by-match stats for a player, including match details, opponent and W/D/L result."""
+    """Fetch match-by-match stats for a player, scoped to a single season and optional tournament."""
+    effective_season_id = season_id if season_id is not None else resolve_latest_season_id(db)
+    if effective_season_id is None:
+        return []
+    single_t = is_single_tournament(tournament)
     t_filter = (
-        " AND pms.match_id IN (SELECT DISTINCT match_id FROM team_match_metrics WHERE tournament = ?)"
-        if is_single_tournament(tournament)
+        " AND pms.match_id IN (SELECT DISTINCT match_id FROM team_match_metrics WHERE season_id = ? AND tournament = ?)"
+        if single_t
         else ""
     )
     query = f"""
@@ -314,10 +317,14 @@ def get_player_match_stats(
         JOIN matches m ON pms.match_id = m.match_id
         JOIN teams home_t ON m.home_team_id = home_t.team_id
         JOIN teams away_t ON m.away_team_id = away_t.team_id
-        WHERE pms.player_id = ?{t_filter}
+        WHERE pms.player_id = ? AND m.season_id = ?{t_filter}
         ORDER BY m.match_date DESC
     """
-    params = (player_id, tournament) if is_single_tournament(tournament) else (player_id,)
+    params = (
+        (player_id, effective_season_id, effective_season_id, tournament)
+        if single_t
+        else (player_id, effective_season_id)
+    )
     rows = db.execute(query, params).fetchall()
 
     results = []
@@ -364,8 +371,7 @@ def get_player_shotmap(
     season_id: Optional[int] = None,
     tournament: str = "all",
 ) -> List[Dict[str, Any]]:
-    """Fetch all shots for a player reading precalculated xG from player_shots_xg (with pipeline fallback)."""
-    
+    """Fetch non-penalty shots for a player reading precalculated xG from player_shots_xg."""
     if season_id is None:
         row = db.execute("SELECT MAX(season_id) as max_season FROM player_shots WHERE player_id = ?", (player_id,)).fetchone()
         if row and row['max_season']:
@@ -390,49 +396,33 @@ def get_player_shotmap(
             psx.calculated_xg
         FROM player_shots ps
         LEFT JOIN player_shots_xg psx ON ps.shot_id = psx.shot_id
-        WHERE ps.player_id = ? AND ps.situation != 'penalty'
+        WHERE ps.player_id = ? AND LOWER(COALESCE(ps.situation, '')) != 'penalty'
     """
     params: List[Any] = [player_id]
 
-    if season_id:
+    if season_id is not None:
         query += " AND ps.season_id = ?"
         params.append(season_id)
     if is_single_tournament(tournament):
-        query += " AND ps.match_id IN (SELECT DISTINCT match_id FROM team_match_metrics WHERE tournament = ?)"
-        params.append(tournament)
+        t_season_id = season_id if season_id is not None else resolve_latest_season_id(db)
+        if t_season_id is None:
+            return []
+        query += " AND ps.match_id IN (SELECT DISTINCT match_id FROM team_match_metrics WHERE season_id = ? AND tournament = ?)"
+        params.extend([t_season_id, tournament])
 
     query += " ORDER BY ps.shot_id DESC"
 
     rows = db.execute(query, tuple(params)).fetchall()
-    
     if not rows:
         return []
-        
-    df = pd.DataFrame([dict(row) for row in rows])
-    
-    # 2. Fallback al pipeline únicamente si algún tiro aún no tuviera registro en player_shots_xg
-    missing_mask = df['calculated_xg'].isna()
-    if missing_mask.any():
-        if xg_model is not None:
-            def group_situation(sit):
-                if sit == 'fast-break': return 'regular'
-                elif sit == 'throw-in-set-piece': return 'set-piece'
-                return sit
-            
-            df_missing = df.loc[missing_mask].copy()
-            df_missing['situation_grouped'] = df_missing['situation'].apply(group_situation)
-            non_pen = df_missing['situation'] != 'penalty'
-            if non_pen.any():
-                X_pred = df_missing.loc[non_pen, ['distance_m', 'angle_rad', 'body_part', 'situation_grouped']]
-                df.loc[missing_mask & (df['situation'] != 'penalty'), 'calculated_xg'] = (
-                    xg_model.predict_proba(X_pred)[:, 1].round(3)
-                )
-            df.loc[missing_mask & (df['situation'] == 'penalty'), 'calculated_xg'] = 0.79
-        else:
-            df.loc[missing_mask, 'calculated_xg'] = 0.0
 
-    df['calculated_xg'] = df['calculated_xg'].astype(float).round(3)
-    return df.to_dict(orient='records')
+    results: List[Dict[str, Any]] = []
+    for row in rows:
+        d = dict(row)
+        raw_xg = d.get("calculated_xg")
+        d["calculated_xg"] = round(float(raw_xg), 3) if raw_xg is not None else None
+        results.append(d)
+    return results
 
 def get_player_passes(
     db: sqlite3.Connection,
@@ -473,8 +463,20 @@ def get_player_passes(
         params.append(season_id)
 
     if is_single_tournament(tournament):
-        query += " AND pp.match_id IN (SELECT DISTINCT match_id FROM team_match_metrics WHERE tournament = ?)"
-        params.append(tournament)
+        t_season_id = season_id
+        if t_season_id is None and match_id is not None:
+            m_row = db.execute("SELECT season_id FROM matches WHERE match_id = ?", (match_id,)).fetchone()
+            t_season_id = (
+                int(m_row["season_id"])
+                if (m_row and m_row["season_id"] is not None)
+                else resolve_latest_season_id(db)
+            )
+        elif t_season_id is None:
+            t_season_id = resolve_latest_season_id(db)
+        if t_season_id is None:
+            return []
+        query += " AND pp.match_id IN (SELECT DISTINCT match_id FROM team_match_metrics WHERE season_id = ? AND tournament = ?)"
+        params.extend([t_season_id, tournament])
 
     query += " ORDER BY pp.id ASC"
 
@@ -511,11 +513,18 @@ def get_player_defending_stats(
         if row and row['max_season']:
             season_id = row['max_season']
         else:
-            season_id = db.execute("SELECT MAX(season_id) FROM matches").fetchone()[0]
+            season_id = resolve_latest_season_id(db)
+
+    if season_id is None:
+        return {"defensive_actions": [], "dribbles": [], "ball_carries": []}
 
     single_t = is_single_tournament(tournament)
-    t_clause = " AND m.match_id IN (SELECT DISTINCT match_id FROM team_match_metrics WHERE tournament = ?)" if single_t else ""
-    q_params = (player_id, season_id, tournament) if single_t else (player_id, season_id)
+    t_clause = (
+        " AND m.match_id IN (SELECT DISTINCT match_id FROM team_match_metrics WHERE season_id = ? AND tournament = ?)"
+        if single_t
+        else ""
+    )
+    q_params = (player_id, season_id, season_id, tournament) if single_t else (player_id, season_id)
 
     def_query = f"""
         SELECT a.id, a.match_id, a.player_id, a.x, a.y, a.action_type, a.end_x, a.end_y, a.is_home, a.created_at

@@ -1,6 +1,6 @@
 import sqlite3
 from datetime import date, datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 import numpy as np
 
 from ..core.roles import get_cohort_role_group
@@ -12,7 +12,7 @@ from ..core.tournaments import (
 
 SIMILARITY_METRICS = [
     'goals_pct', 'assists_pct', 'key_passes_pct', 'successful_dribbles_pct',
-    'tackles_pct', 'interceptions_pct', 'rating_pct', 'accurate_passes_percentage_pct',
+    'tackles_pct', 'interceptions_pct', 'xt_pass_pos_pct', 'accurate_passes_percentage_pct',
     'ground_duels_won_percentage_pct', 'expected_goals_pct', 'accurate_final_third_passes_pct',
     'clearances_pct', 'shots_on_target_pct', 'aerial_duels_won_pct',
     'xt_carry_pos_pct',
@@ -32,7 +32,7 @@ GK_SIMILARITY_METRICS = [
 ]
 
 # Minimum non-null shared metrics required (60%) before computing RMSE similarity
-MIN_SHARED_OUTFIELD_METRICS = 9  # 9 of 15 SIMILARITY_METRICS
+MIN_SHARED_OUTFIELD_METRICS = 9  # 9 of 15 SIMILARITY_METRICS (13-15 active after low_confidence filter)
 MIN_SHARED_GK_METRICS = 6        # 6 of 10 GK_SIMILARITY_METRICS
 
 
@@ -44,6 +44,31 @@ def _compute_age(dob: Any, today: date) -> Optional[int]:
         return today.year - birth_date.year - ((today.month, today.day) < (birth_date.month, birth_date.day))
     except Exception:
         return None
+
+
+def _table_exists(db: sqlite3.Connection, table_name: str) -> bool:
+    row = db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+        (table_name,),
+    ).fetchone()
+    return row is not None
+
+
+def _get_low_confidence_pct_metrics(
+    db: sqlite3.Connection,
+    role_group: Optional[str],
+) -> Set[str]:
+    if not role_group or not _table_exists(db, "role_metric_quality"):
+        return set()
+    rows = db.execute(
+        "SELECT metric FROM role_metric_quality WHERE role_group = ? AND low_confidence = 1",
+        (role_group,),
+    ).fetchall()
+    return {
+        m if m.endswith("_pct") else f"{m}_pct"
+        for (m,) in rows
+        if m
+    }
 
 
 def get_similar_players(
@@ -65,15 +90,31 @@ def get_similar_players(
     if single_t and season_id is None:
         return []
 
-    target_meta = db.execute(
-        """
-        SELECT p.player_id, p.position_group, prg.role_group
-        FROM players p
-        LEFT JOIN player_role_groups prg ON p.player_id = prg.player_id
-        WHERE p.player_id = ?
-        """,
-        (player_id,),
-    ).fetchone()
+    has_ptrg = single_t and _table_exists(db, "player_tournament_role_groups")
+
+    if has_ptrg:
+        target_meta = db.execute(
+            """
+            SELECT p.player_id, p.position_group, prg.role_group
+            FROM players p
+            LEFT JOIN player_tournament_role_groups prg
+              ON p.player_id = prg.player_id
+             AND prg.season_id = ?
+             AND prg.tournament = ?
+            WHERE p.player_id = ?
+            """,
+            (season_id, tournament, player_id),
+        ).fetchone()
+    else:
+        target_meta = db.execute(
+            """
+            SELECT p.player_id, p.position_group, prg.role_group
+            FROM players p
+            LEFT JOIN player_role_groups prg ON p.player_id = prg.player_id
+            WHERE p.player_id = ?
+            """,
+            (player_id,),
+        ).fetchone()
     if not target_meta:
         return None
 
@@ -82,7 +123,6 @@ def get_similar_players(
         return []
 
     is_gk = (pos_group == "Goalkeeper")
-    active_metrics = GK_SIMILARITY_METRICS if is_gk else SIMILARITY_METRICS
     min_shared_metrics = MIN_SHARED_GK_METRICS if is_gk else MIN_SHARED_OUTFIELD_METRICS
 
     if is_gk:
@@ -90,47 +130,52 @@ def get_similar_players(
         use_role_filter = False
         use_role_basis = False
     else:
-        target_cohort_role = get_cohort_role_group(db, target_meta["role_group"])
+        target_cohort_role = get_cohort_role_group(
+            db,
+            target_meta["role_group"],
+            tournament=tournament,
+            season_id=season_id,
+        )
         use_role_filter = bool(same_role and target_cohort_role)
-        use_role_basis = (percentile_basis == "role") and (target_cohort_role is not None)
+        # ML-11: force homogeneous position_group percentiles whenever same_role=False
+        # (or target lacks a qualified cohort role) so distinct role spaces are never mixed.
+        use_role_basis = bool(use_role_filter and percentile_basis == "role")
+
+    effective_cohort = target_cohort_role if use_role_filter else pos_group
+
+    if is_gk:
+        active_metrics = list(GK_SIMILARITY_METRICS)
+    else:
+        active_metrics = list(SIMILARITY_METRICS)
+        if use_role_filter:
+            low_conf_cols = _get_low_confidence_pct_metrics(db, target_cohort_role)
+            active_metrics = [m for m in active_metrics if m not in low_conf_cols]
+
+    if len(active_metrics) < min_shared_metrics:
+        return []
 
     if single_t:
         stats_table = "player_tournament_stats"
         pct_table = "player_tournament_percentiles"
         role_pct_table = "player_tournament_role_percentiles"
-        pct_on = "AND psp.season_id = ? AND psp.tournament = ?"
-        role_on = "AND psrp.season_id = ? AND psrp.tournament = ?"
+        src_on = "AND src.season_id = ? AND src.tournament = ?"
         stats_on = "AND pss.season_id = ? AND pss.tournament = ?"
     else:
         stats_table = "player_season_stats"
         pct_table = "player_season_percentiles"
         role_pct_table = "player_season_role_percentiles"
-        pct_on = ""
-        role_on = ""
+        src_on = ""
         stats_on = ""
 
-    if use_role_basis:
-        metric_cols = ", ".join(f"COALESCE(psrp.{m}, psp.{m}) AS {m}" for m in active_metrics)
-        role_join = f"LEFT JOIN {role_pct_table} psrp ON p.player_id = psrp.player_id {role_on}"
-        cand_psp_join = f"LEFT JOIN {pct_table} psp ON p.player_id = psp.player_id {pct_on}"
-    else:
-        metric_cols = ", ".join(f"psp.{m} AS {m}" for m in active_metrics)
-        role_join = ""
-        cand_psp_join = f"JOIN {pct_table} psp ON p.player_id = psp.player_id {pct_on}"
+    src_table = role_pct_table if use_role_basis else pct_table
+    metric_cols = ", ".join(f"src.{m} AS {m}" for m in active_metrics)
 
-    target_params: List[Any] = []
-    if single_t:
-        if use_role_basis:
-            target_params.extend([season_id, tournament])
-        target_params.extend([season_id, tournament])
-    target_params.append(player_id)
-
+    target_params: List[Any] = [season_id, tournament, player_id] if single_t else [player_id]
     target_row = db.execute(
         f"""
         SELECT {metric_cols}
         FROM players p
-        {role_join}
-        LEFT JOIN {pct_table} psp ON p.player_id = psp.player_id {pct_on}
+        JOIN {src_table} src ON p.player_id = src.player_id {src_on}
         WHERE p.player_id = ?
         """,
         tuple(target_params),
@@ -143,12 +188,7 @@ def get_similar_players(
     if len(target_valid) < min_shared_metrics:
         return []
 
-    cand_join_params: List[Any] = []
-    if single_t:
-        cand_join_params.extend([season_id, tournament])
-        if use_role_basis:
-            cand_join_params.extend([season_id, tournament])
-        cand_join_params.extend([season_id, tournament])
+    cand_join_params: List[Any] = [season_id, tournament, season_id, tournament] if single_t else []
 
     if use_role_filter:
         cand_where = ["prg.role_group = ?", "pss.minutes_played >= ?", "p.player_id != ?"]
@@ -157,6 +197,14 @@ def get_similar_players(
         cand_where = ["p.position_group = ?", "pss.minutes_played >= ?", "p.player_id != ?"]
         cand_where_params = [pos_group, effective_min, player_id]
 
+    role_group_join = (
+        "LEFT JOIN player_tournament_role_groups prg "
+        "ON p.player_id = prg.player_id "
+        "AND prg.season_id = pss.season_id "
+        "AND prg.tournament = pss.tournament"
+        if has_ptrg
+        else "LEFT JOIN player_role_groups prg ON p.player_id = prg.player_id"
+    )
     team_join_expr = "COALESCE(pss.team_id, p.team_id)" if single_t else "p.team_id"
 
     cand_query = f"""
@@ -168,9 +216,8 @@ def get_similar_players(
             {metric_cols}
         FROM players p
         JOIN {stats_table} pss ON p.player_id = pss.player_id {stats_on}
-        {role_join}
-        {cand_psp_join}
-        LEFT JOIN player_role_groups prg ON p.player_id = prg.player_id
+        JOIN {src_table} src ON p.player_id = src.player_id {src_on}
+        {role_group_join}
         LEFT JOIN teams t ON {team_join_expr} = t.team_id
         WHERE {' AND '.join(cand_where)}
     """
@@ -204,7 +251,15 @@ def get_similar_players(
             "shirt_number": c["shirt_number"],
             "date_of_birth": dob,
             "age": _compute_age(dob, today),
+            "shared_metrics_count": len(diffs),
+            "effective_cohort": effective_cohort,
         })
 
-    results.sort(key=lambda x: x["similarity_pct"], reverse=True)
+    results.sort(
+        key=lambda x: (
+            -x["similarity_pct"],
+            -(x["minutes_played"] or 0),
+            x["player_id"],
+        )
+    )
     return results[:limit]

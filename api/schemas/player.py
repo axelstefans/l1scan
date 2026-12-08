@@ -54,6 +54,7 @@ class PlayerSeasonStats(BaseModel):
     tackles: Optional[int] = None
     clearances: Optional[int] = None
     total_shots: Optional[int] = None
+    goal_conversion_percentage: Optional[float] = None
     accurate_crosses: Optional[int] = None
     total_crosses: Optional[int] = None
     saves: Optional[int] = None
@@ -205,6 +206,24 @@ class PlayerPass(BaseModel):
     is_successful: bool
     created_at: str
 
+
+class PlayerShot(BaseModel):
+    shot_id: int
+    match_id: int
+    season_id: Optional[int] = None
+    shot_type: Optional[str] = None
+    situation: Optional[str] = None
+    body_part: Optional[str] = None
+    distance_m: Optional[float] = None
+    angle_rad: Optional[float] = None
+    x: Optional[float] = None
+    y: Optional[float] = None
+    goal_mouth_x: Optional[float] = None
+    goal_mouth_y: Optional[float] = None
+    goal_mouth_z: Optional[float] = None
+    goal_mouth_location: Optional[str] = None
+    calculated_xg: Optional[float] = None
+
 class SimilarPlayer(BaseModel):
     player_id: int
     name: str
@@ -217,3 +236,5 @@ class SimilarPlayer(BaseModel):
     shirt_number: Optional[int] = None
     date_of_birth: Optional[str] = None
     age: Optional[int] = None
+    shared_metrics_count: Optional[int] = None
+    effective_cohort: Optional[str] = None

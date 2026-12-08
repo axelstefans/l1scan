@@ -30,6 +30,8 @@ EXPECTED_KEYS = {
     "shirt_number",
     "date_of_birth",
     "age",
+    "shared_metrics_count",
+    "effective_cohort",
 }
 
 

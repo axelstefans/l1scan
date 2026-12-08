@@ -11,6 +11,7 @@ from ..schemas.player import (
     PlayerSearchResult,
     PlayerHeatmapPoint,
     PlayerPass,
+    PlayerShot,
     SimilarPlayer,
     PlayerXtZonesResponse,
 )
@@ -82,14 +83,14 @@ def get_player_heatmap(
     response.headers["X-Heatmap-Source"] = resolve_heatmap_source(tournament)
     return player_repo.get_player_heatmap(db, player_id, tournament=tournament)
 
-@router.get("/{player_id}/shotmap", response_model=List[Dict[str, Any]])
+@router.get("/{player_id}/shotmap", response_model=List[PlayerShot])
 def get_player_shotmap(
     player_id: int,
     season_id: Optional[int] = None,
     tournament: TournamentParam = Query("all", description="Tournament filter: 'all', 'Apertura', or 'Clausura'"),
     db: sqlite3.Connection = Depends(get_db),
 ):
-    """Get player's shot map with coordinates and dynamically calculated expected goals (xG)."""
+    """Get player's shot map with coordinates and precalculated expected goals (xG)."""
     profile = player_repo.get_player_profile(db, player_id)
     if not profile:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Player not found")

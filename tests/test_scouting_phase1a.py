@@ -326,7 +326,7 @@ def test_gk_rankings_exclude_nulls_and_enforce_min_sample_thresholds():
             ],
         )
 
-        # Single-tournament Apertura check: save_pct MUST still require >= 15 shots faced
+        # Single-tournament Apertura check: save_pct scales proportionally to >= 8 shots faced (ML-20)
         conn.executemany(
             """
             INSERT INTO player_tournament_stats (
@@ -335,8 +335,9 @@ def test_gk_rankings_exclude_nulls_and_enforce_min_sample_thresholds():
             ) VALUES (?, 88529, 'Apertura', 1, ?, ?, ?, ?, ?, ?, ?)
             """,
             [
-                (1, 5, 5, 450, 14, 2, 2, 0),  # 16 shots faced (>=15), 5 apps (>=3) -> INCLUDED
-                (4, 2, 2, 225, 12, 2, 1, 0),  # 13 shots faced (<15), 2 apps (<3) -> EXCLUDED
+                (1, 5, 5, 450, 14, 2, 2, 0),  # 16 shots faced (>=8), 5 apps (>=3) -> INCLUDED (87.5%)
+                (4, 2, 2, 225, 12, 2, 1, 0),  # 13 shots faced (>=8), 2 apps (<3) -> INCLUDED in save_pct (92.3%), EXCLUDED in cs_rate
+                (5, 3, 3, 270, 6, None, 1, 0),  # 7 shots faced (<8), NULL cs -> EXCLUDED in both
                 (3, 5, 5, 450, 15, None, None, None),  # NULLs -> EXCLUDED
             ],
         )
@@ -354,11 +355,11 @@ def test_gk_rankings_exclude_nulls_and_enforce_min_sample_thresholds():
         sv_ids = [r["player_id"] for r in rk_sv]
         assert sv_ids == [2, 1, 5]
 
-        # save_pct in Apertura: still requires >= 15 shots faced
+        # save_pct in Apertura: requires >= 8 shots faced (GK 4 at 13 qualifies, GK 5 at 7 excluded)
         rk_sv_ap = ranking_repo.get_player_rankings(
             conn, stat="save_pct", position_group="Goalkeeper", tournament="Apertura", limit=20
         )
-        assert [r["player_id"] for r in rk_sv_ap] == [1]
+        assert [r["player_id"] for r in rk_sv_ap] == [4, 1]
 
         # clean_sheets_rate: GK 5 (NULL cs) and GK 4 (4 apps < 5) MUST be excluded; 80% > 50% > 40%
         rk_cs = ranking_repo.get_player_rankings(conn, stat="clean_sheets_rate", position_group="Goalkeeper", limit=20)

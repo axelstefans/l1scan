@@ -11,7 +11,8 @@ from ..core.tournaments import (
 )
 
 # Metrics that are counting / volume stats and should be normalized Per 90:
-# Formula: ROUND((CAST(COALESCE(stat_col, 0) AS FLOAT) / pss.minutes_played) * 90.0, 2)
+# Formula: ROUND((CAST(stat_col AS FLOAT) / MAX(CAST(pss.minutes_played AS FLOAT), 90.0)) * 90.0, 2)
+# Returns NULL when minutes_played IS NULL or <= 0 (aligned with S1D-2 and S2A-1).
 VOLUME_STATS = {
     "goals": "pss.goals",
     "assists": "pss.assists",
@@ -106,9 +107,10 @@ PERCENTAGE_STATS = {
     },
 }
 
-# Minimum shots faced required for GK save_pct rankings (enforced in both full
-# season and single tournament modes to avoid small-sample percentage noise).
+# Minimum shots faced required for GK save_pct rankings (15 full season, 8 single tournament;
+# aligned with PERCENTAGE_STATS and S1D-2 to avoid small-sample percentage noise).
 GK_SAVE_PCT_MIN_SHOTS_FACED = 15
+GK_SAVE_PCT_TOURNAMENT_MIN_SHOTS_FACED = 8
 
 # Metrics that are direct numbers without per-90 conversion:
 DIRECT_STATS = {
@@ -128,11 +130,11 @@ DIRECT_STATS = {
         "ELSE NULL END, 1)"
     ),
     "goals_conceded_p90": (
-        "ROUND(CASE WHEN pss.minutes_played > 0 "
+        "ROUND(CASE WHEN pss.minutes_played IS NOT NULL AND pss.minutes_played > 0 "
         "AND pss.goals_conceded_inside_box IS NOT NULL "
         "AND pss.goals_conceded_outside_box IS NOT NULL "
         "THEN (CAST(pss.goals_conceded_inside_box + pss.goals_conceded_outside_box AS FLOAT) "
-        "/ pss.minutes_played) * 90.0 ELSE NULL END, 2)"
+        "/ MAX(CAST(pss.minutes_played AS FLOAT), 90.0)) * 90.0 ELSE NULL END, 2)"
     ),
     "clean_sheets_rate": (
         "ROUND(CASE WHEN pss.clean_sheets IS NOT NULL "
@@ -267,7 +269,12 @@ def get_player_rankings(
     # 3. Determine value expression, sort expression, and extra sample filters
     if stat in VOLUME_STATS:
         raw_col = VOLUME_STATS[stat]
-        val_expr = f"ROUND((CAST(COALESCE({raw_col}, 0) AS FLOAT) / pss.minutes_played) * 90.0, 2)"
+        val_expr = (
+            f"ROUND(CASE WHEN pss.minutes_played IS NOT NULL AND pss.minutes_played > 0 "
+            f"AND {raw_col} IS NOT NULL "
+            f"THEN (CAST({raw_col} AS FLOAT) / MAX(CAST(pss.minutes_played AS FLOAT), 90.0)) * 90.0 "
+            f"ELSE NULL END, 2)"
+        )
         where_clauses.append("pss.minutes_played > 0")
         where_clauses.append(f"{raw_col} IS NOT NULL")
         order_expr = val_expr
@@ -290,10 +297,15 @@ def get_player_rankings(
         val_expr = col
         where_clauses.append(f"({val_expr}) IS NOT NULL")
         if stat == "save_pct":
+            min_shots_faced = (
+                GK_SAVE_PCT_TOURNAMENT_MIN_SHOTS_FACED
+                if single_t
+                else GK_SAVE_PCT_MIN_SHOTS_FACED
+            )
             where_clauses.append(
                 "(pss.saves + pss.goals_conceded_inside_box + pss.goals_conceded_outside_box) >= ?"
             )
-            params.append(GK_SAVE_PCT_MIN_SHOTS_FACED)
+            params.append(min_shots_faced)
         elif stat == "clean_sheets_rate":
             min_appearances = math.ceil(effective_min / 90.0) if effective_min > 0 else 1
             where_clauses.append("pss.appearances >= ?")
@@ -317,6 +329,13 @@ def get_player_rankings(
         extra_join_sql = ""
     order_dir = "ASC" if stat in INVERTED_RANKING_STATS else "DESC"
 
+    has_ptrg = bool(
+        single_t
+        and db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'player_tournament_role_groups'"
+        ).fetchone()
+    )
+
     if single_t:
         stats_table = "player_tournament_stats"
         xt_join = (
@@ -326,14 +345,23 @@ def get_player_rankings(
             "AND psx.tournament = pss.tournament"
         )
         team_join = "LEFT JOIN teams t ON COALESCE(pss.team_id, p.team_id) = t.team_id"
+        role_join = (
+            "LEFT JOIN player_tournament_role_groups prg "
+            "ON p.player_id = prg.player_id "
+            "AND prg.season_id = pss.season_id "
+            "AND prg.tournament = pss.tournament"
+            if has_ptrg
+            else "LEFT JOIN player_role_groups prg ON p.player_id = prg.player_id"
+        )
     else:
         stats_table = "player_season_stats"
         xt_join = (
             "LEFT JOIN player_season_xt psx "
             "ON pss.player_id = psx.player_id "
-            "AND psx.season_id = (SELECT MAX(season_id) FROM matches)"
+            "AND psx.season_id = (SELECT MAX(season_id) FROM player_season_xt)"
         )
         team_join = "LEFT JOIN teams t ON p.team_id = t.team_id"
+        role_join = "LEFT JOIN player_role_groups prg ON p.player_id = prg.player_id"
 
     query = f"""
         {cte_sql}
@@ -353,7 +381,7 @@ def get_player_rankings(
         JOIN players p ON pss.player_id = p.player_id
         {xt_join}
         {extra_join_sql}
-        LEFT JOIN player_role_groups prg ON p.player_id = prg.player_id
+        {role_join}
         {team_join}
         WHERE {where_sql}
         ORDER BY {order_expr} {order_dir}
