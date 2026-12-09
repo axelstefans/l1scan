@@ -33,7 +33,7 @@ export interface ScoutingFloor03Props {
   totalDefendingActions: number;
   tacklesCount: number;
   recoveriesCount: number;
-  aerialCount: number;
+  aerialCount: number | null;
   isDefendingLoading?: boolean;
   getDefendingCellFill: (count: number) => string;
   t: ScoutingTranslations;
@@ -101,6 +101,8 @@ export const ScoutingFloor03: React.FC<ScoutingFloor03Props> = ({
           medianY={scatterResult.medianY}
           xTicks={scatterResult.xTicks}
           yTicks={scatterResult.yTicks}
+          metricXKey={scatterResult.metricXKey}
+          metricYKey={scatterResult.metricYKey}
           metricXLabel={scatterResult.metricXLabel}
           metricYLabel={scatterResult.metricYLabel}
           xStep={scatterResult.xStep}

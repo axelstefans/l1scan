@@ -6,6 +6,7 @@ import {
   PEER_RING_COLORS,
   generateNiceTicks,
   formatScatterTickLabel,
+  formatFloor03TooltipValue,
 } from './scoutingFloor03Utils';
 
 export const DOM_CANVAS_WIDTH = 400;
@@ -265,7 +266,7 @@ export const BeeswarmCard: React.FC<BeeswarmCardProps> = ({
           onHoverPoint?.({
             player_id: node.point.player_id,
             name: node.point.name,
-            team_name: node.point.team_name,
+            team_name: node.point.team_name?.trim() || '—',
             position: node.point.position || node.point.position_group,
             position_group: node.point.position_group,
             minutes_played: node.point.minutes_played,
@@ -348,7 +349,7 @@ export const BeeswarmCard: React.FC<BeeswarmCardProps> = ({
                     onHoverPoint?.({
                       player_id: pt.player_id,
                       name: pt.name,
-                      team_name: pt.team_name,
+                      team_name: pt.team_name?.trim() || '—',
                       position: pt.position || pt.position_group,
                       position_group: pt.position_group,
                       minutes_played: pt.minutes_played,
@@ -425,7 +426,7 @@ export const BeeswarmCard: React.FC<BeeswarmCardProps> = ({
               {hoveredPoint.name}
             </div>
             <div className="text-[10px] text-zinc-400 mt-0.5 leading-snug">
-              {hoveredPoint.team_name || 'Liga 1'} ·{' '}
+              {hoveredPoint.team_name?.trim() || '—'} ·{' '}
               {(() => {
                 const rawPos =
                   hoveredPoint.position === 'D'
@@ -454,9 +455,11 @@ export const BeeswarmCard: React.FC<BeeswarmCardProps> = ({
             <div className="text-[11px] font-medium text-zinc-300 flex justify-between gap-3">
               <span>{hoveredPoint.metricLabel}:</span>
               <span className="font-mono font-bold text-white">
-                {hoveredPoint.val !== null && hoveredPoint.val !== undefined && Number.isFinite(hoveredPoint.val)
-                  ? hoveredPoint.val.toFixed(hoveredPoint.metricLabel.includes('xT') ? 3 : 1)
-                  : '—'}
+                {formatFloor03TooltipValue(
+                  hoveredPoint.val,
+                  hoveredPoint.metricKey,
+                  hoveredPoint.metricLabel
+                )}
               </span>
             </div>
           </div>

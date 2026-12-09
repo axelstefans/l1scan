@@ -121,9 +121,9 @@ export const GkGoalMouthCard: React.FC<GkGoalMouthCardProps> = ({
   const savedTotal = summary?.saved ?? 0;
   const goalsConcededRaw = summary?.goals_conceded ?? 0;
   const savePctStr =
-    summary?.save_pct !== undefined && summary?.save_pct !== null && !Number.isNaN(summary.save_pct)
+    typeof summary?.save_pct === 'number' && Number.isFinite(summary.save_pct)
       ? `${summary.save_pct.toFixed(1)}%`
-      : 'N/A';
+      : '—';
 
   const subtitleText = isEn
     ? `${savedTotal}/${totalSot} saved · ${savePctStr}`
@@ -140,11 +140,13 @@ export const GkGoalMouthCard: React.FC<GkGoalMouthCardProps> = ({
 
   const xgotFaced = hasXgot ? (summary!.xgot_faced as number) : null;
   const goalsPrevented = hasXgot ? (summary!.goals_prevented as number) : null;
-  const kpiConceded =
+  const kpiConceded: number | null =
     hasXgot && xgotFaced !== null && goalsPrevented !== null
       ? Math.round(xgotFaced - goalsPrevented)
-      : goalsConcededRaw;
-  const hasConcededDiff = hasXgot && kpiConceded !== goalsConcededRaw;
+      : totalSot > 0
+      ? goalsConcededRaw
+      : null;
+  const hasConcededDiff = hasXgot && kpiConceded !== null && kpiConceded !== goalsConcededRaw;
   const xgotMinutes = summary?.xgot_minutes ?? 0;
   const isPartialXgotSample =
     typeof minutesPlayed === 'number' &&
@@ -154,7 +156,7 @@ export const GkGoalMouthCard: React.FC<GkGoalMouthCardProps> = ({
 
   const preventedFormatted =
     goalsPrevented === null
-      ? '-'
+      ? '—'
       : goalsPrevented > 0
       ? `+${goalsPrevented.toFixed(1)}`
       : goalsPrevented < 0
@@ -254,7 +256,9 @@ export const GkGoalMouthCard: React.FC<GkGoalMouthCardProps> = ({
               : 0.72;
             const zLabel = formatGoalMouthZoneLabel(z.zone, isEn);
             const pctStr =
-              z.shots === 0 || z.save_pct === null ? '-' : `${Math.round(z.save_pct)}%`;
+              z.shots === 0 || typeof z.save_pct !== 'number' || !Number.isFinite(z.save_pct)
+                ? '—'
+                : `${Math.round(z.save_pct)}%`;
 
             return (
               <rect
@@ -266,7 +270,7 @@ export const GkGoalMouthCard: React.FC<GkGoalMouthCardProps> = ({
                 fill={fill}
                 fillOpacity={fillOpacity}
               >
-                <title>{`${zLabel}: ${pctStr} (${z.saved}/${z.shots})`}</title>
+                <title className="export-ignore">{`${zLabel}: ${pctStr} (${z.saved}/${z.shots})`}</title>
               </rect>
             );
           })}
@@ -304,14 +308,15 @@ export const GkGoalMouthCard: React.FC<GkGoalMouthCardProps> = ({
               const cx = col * CELL_W + CELL_W / 2;
               const cyBase = row * CELL_H;
               const isPrimaryWeak = z.zone === weakZoneKey;
-              const isEmpty = z.shots === 0 || z.save_pct === null;
+              const isEmpty =
+                z.shots === 0 || typeof z.save_pct !== 'number' || !Number.isFinite(z.save_pct);
               const isSmall = z.shots > 0 && z.shots < GOAL_MOUTH_MIN_SAMPLE;
               const isSecondaryWeak =
                 !isPrimaryWeak &&
                 !isEmpty &&
                 !isSmall &&
                 (z.save_pct as number) < GOAL_MOUTH_WEAK_THRESHOLD;
-              const pctLabel = isEmpty ? '-' : `${Math.round(z.save_pct as number)}%`;
+              const pctLabel = isEmpty ? '—' : `${Math.round(z.save_pct as number)}%`;
 
               const pctFill = isPrimaryWeak
                 ? '#dc2626'
@@ -397,7 +402,7 @@ export const GkGoalMouthCard: React.FC<GkGoalMouthCardProps> = ({
         <div className="grid grid-cols-3 gap-1 pt-2 mt-2 border-t border-slate-100 text-center items-center">
           <div className="flex flex-col items-center">
             <span className="text-[14px] font-bold text-slate-800 tabular-nums leading-none inline-flex items-baseline">
-              {totalSot > 0 || hasXgot ? kpiConceded : '-'}
+              {kpiConceded !== null ? kpiConceded : '—'}
               {hasConcededDiff && (
                 <sup className="text-[9px] font-semibold text-slate-400 ml-0.5">*</sup>
               )}
@@ -409,7 +414,7 @@ export const GkGoalMouthCard: React.FC<GkGoalMouthCardProps> = ({
 
           <div className="flex flex-col items-center">
             <span className="text-[14px] font-bold text-slate-800 tabular-nums leading-none">
-              {xgotFaced !== null ? xgotFaced.toFixed(1) : '-'}
+              {xgotFaced !== null ? xgotFaced.toFixed(1) : '—'}
             </span>
             <span className="text-[8.5px] font-medium text-slate-500 mt-1.5 leading-tight">
               {isEn ? 'Expected (xGOT)' : 'Esperados (xGOT)'}

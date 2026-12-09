@@ -1,7 +1,7 @@
 export interface GoalkeeperMeta {
   player_id: number;
   player_name: string;
-  team_id: number;
+  team_id: number | null;
   team_name: string;
   season_id: number;
   minutes_played: number;
@@ -11,24 +11,24 @@ export interface GoalkeeperMeta {
 
 export interface GoalkeeperPillars {
   shot_stopping: {
-    score: number;
+    score: number | null;
     save_pct: number | null;
     goals_conceded_p90: number | null;
     clean_sheets_pct: number | null;
   };
   command_aerial: {
-    score: number;
+    score: number | null;
     high_claims_p90: number | null;
     punches_p90: number | null;
   };
   distribution: {
-    score: number;
+    score: number | null;
     pass_accuracy_pct: number | null;
     long_balls_pct: number | null;
     xt_pass_p90: number | null;
   };
   sweeping: {
-    score: number;
+    score: number | null;
     runs_out_p90: number | null;
     sweeper_actions_p90: number | null;
   };
@@ -56,7 +56,7 @@ export interface GoalkeeperClubMinuteEntry {
 }
 
 export interface GoalkeeperClubMinutes {
-  team_id: number;
+  team_id: number | null;
   team_name: string;
   team_total_gk_minutes: number;
   goalkeepers: GoalkeeperClubMinuteEntry[];
@@ -125,7 +125,7 @@ export interface GoalkeeperSweeperSummary {
   outside_box_sweeper: number;
   avg_action_x: number;
   avg_action_m: number;
-  sweeper_p90: number;
+  sweeper_p90: number | null;
   clearances: number;
   tackles: number;
   recoveries_out_6yd: number;

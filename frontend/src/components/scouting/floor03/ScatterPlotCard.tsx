@@ -10,6 +10,7 @@ import {
   PEER_RING_COLORS,
   generateNiceTicks,
   formatScatterTickLabel,
+  formatFloor03TooltipValue,
 } from './scoutingFloor03Utils';
 
 export interface ScatterPlotCardProps {
@@ -23,6 +24,8 @@ export interface ScatterPlotCardProps {
   medianY?: number;
   xTicks?: number[];
   yTicks?: number[];
+  metricXKey?: string;
+  metricYKey?: string;
   metricXLabel: string;
   metricYLabel: string;
   xStep?: number;
@@ -143,6 +146,8 @@ export const ScatterPlotCard: React.FC<ScatterPlotCardProps> = ({
   medianY,
   xTicks,
   yTicks,
+  metricXKey,
+  metricYKey,
   metricXLabel,
   metricYLabel,
   xStep,
@@ -457,7 +462,7 @@ export const ScatterPlotCard: React.FC<ScatterPlotCardProps> = ({
                 {hoveredPoint.name}
               </div>
               <div className="text-[10px] text-zinc-400 mt-0.5 leading-snug">
-                {hoveredPoint.team_name || 'Liga 1'} ·{' '}
+                {hoveredPoint.team_name?.trim() || '—'} ·{' '}
                 {(() => {
                   const rawPos =
                     hoveredPoint.position === 'D'
@@ -487,17 +492,13 @@ export const ScatterPlotCard: React.FC<ScatterPlotCardProps> = ({
                 <div className="text-[11px] font-medium text-zinc-300 flex justify-between gap-3">
                   <span>{metricXLabel}:</span>
                   <span className="font-mono font-bold text-white">
-                    {hoveredPoint.x !== null && hoveredPoint.x !== undefined && Number.isFinite(hoveredPoint.x)
-                      ? hoveredPoint.x.toFixed(metricXLabel.includes('xT') ? 3 : 1)
-                      : '—'}
+                    {formatFloor03TooltipValue(hoveredPoint.x, metricXKey, metricXLabel)}
                   </span>
                 </div>
                 <div className="text-[11px] font-medium text-zinc-300 flex justify-between gap-3">
                   <span>{metricYLabel}:</span>
                   <span className="font-mono font-bold text-white">
-                    {hoveredPoint.y !== null && hoveredPoint.y !== undefined && Number.isFinite(hoveredPoint.y)
-                      ? hoveredPoint.y.toFixed(metricYLabel.includes('xT') ? 3 : 1)
-                      : '—'}
+                    {formatFloor03TooltipValue(hoveredPoint.y, metricYKey, metricYLabel)}
                   </span>
                 </div>
               </div>

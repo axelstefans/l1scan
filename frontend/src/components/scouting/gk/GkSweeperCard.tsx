@@ -58,10 +58,10 @@ export const GkSweeperCard: React.FC<GkSweeperCardProps> = ({
   const summary = sweeperActions?.summary;
   const totalFiltered = summary?.total_filtered ?? 0;
   const outsideBoxSweeper = summary?.outside_box_sweeper ?? 0;
-  const sweeperP90Str =
-    summary?.sweeper_p90 !== undefined && summary?.sweeper_p90 !== null && Number.isFinite(summary.sweeper_p90)
-      ? summary.sweeper_p90.toFixed(2)
-      : '—';
+  const sweeperP90 =
+    typeof summary?.sweeper_p90 === 'number' && Number.isFinite(summary.sweeper_p90)
+      ? summary.sweeper_p90
+      : null;
 
   const hasEvents = boxControlEvents.length + sweeperEvents.length > 0;
 
@@ -80,7 +80,7 @@ export const GkSweeperCard: React.FC<GkSweeperCardProps> = ({
           {playerName} — {t2.gkSweeperTitle}
         </div>
         <p className="text-[10.5px] font-medium text-[#64748B] font-sans mt-0.5 tabular-nums">
-          {t2.gkSweeperSubtitle(totalFiltered, outsideBoxSweeper, sweeperP90Str)}
+          {t2.gkSweeperSubtitle(totalFiltered, outsideBoxSweeper, sweeperP90)}
         </p>
         <div className="flex items-center justify-center flex-nowrap whitespace-nowrap gap-3.5 mt-1 text-[10px] leading-none text-[#64748B] font-medium">
           <span className="inline-flex items-center shrink-0">
@@ -134,7 +134,7 @@ export const GkSweeperCard: React.FC<GkSweeperCardProps> = ({
                 fillOpacity={0.20}
                 stroke="none"
               >
-                <title>{`${actionLabel} · ${t2.gkBoxControlLegend}`}</title>
+                <title className="export-ignore">{`${actionLabel} · ${t2.gkBoxControlLegend}`}</title>
               </circle>
             );
           })}
@@ -154,7 +154,7 @@ export const GkSweeperCard: React.FC<GkSweeperCardProps> = ({
                 stroke="#ffffff"
                 strokeWidth={0.42}
               >
-                <title>{`${actionLabel} · ${t2.gkSweeperLegend}`}</title>
+                <title className="export-ignore">{`${actionLabel} · ${t2.gkSweeperLegend}`}</title>
               </circle>
             );
           })}

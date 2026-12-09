@@ -259,7 +259,11 @@ export function computeMetricNumericValue(
     return rawVal;
   }
   const minutes = seasonStats.minutes_played ?? 0;
-  return minutes > 0 ? (rawVal / minutes) * 90 : null;
+  if (!Number.isFinite(minutes) || minutes <= 0) {
+    return null;
+  }
+  const minutesDenom = Math.max(minutes, 90);
+  return (rawVal / minutesDenom) * 90;
 }
 
 export function formatRadarMetricValue(

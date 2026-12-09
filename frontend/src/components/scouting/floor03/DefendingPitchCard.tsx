@@ -12,7 +12,7 @@ export interface DefendingPitchCardProps {
   totalDefendingActions: number;
   tacklesCount: number;
   recoveriesCount: number;
-  aerialCount: number;
+  aerialCount: number | null;
   isGoalkeeper?: boolean;
   isLoading?: boolean;
   getDefendingCellFill?: ((count: number) => DefendingCellFillResult) | ((count: number) => string);
@@ -70,16 +70,23 @@ export const DefendingPitchCard: React.FC<DefendingPitchCardProps> = memo(({
     ? (t?.floor3?.gkDefendingTitle || 'Recoveries & Aerial')
     : (t?.floor3?.defendingTitle || 'Acciones Defensivas');
 
+  const noDefendingLabel =
+    t?.floor3?.noDefendingData || 'Sin acciones defensivas registradas';
+  const aerialLabel =
+    typeof aerialCount === 'number' && Number.isFinite(aerialCount)
+      ? String(aerialCount)
+      : '—';
+
   const subtitleText =
     totalDefendingActions === 0
-      ? 'Sin acciones defensivas registradas'
+      ? noDefendingLabel
       : isGoalkeeper
         ? t?.floor3?.gkDefendingSubtitle
           ? t.floor3.gkDefendingSubtitle(totalDefendingActions, recoveriesCount, aerialCount)
-          : `${totalDefendingActions} total · ${recoveriesCount} Recoveries · ${aerialCount} Aerial`
+          : `${totalDefendingActions} tot. · ${recoveriesCount} Rec · ${aerialLabel} Aerial (grid /90)`
         : t?.floor3?.defendingSubtitle
           ? t.floor3.defendingSubtitle(totalDefendingActions, tacklesCount, recoveriesCount, aerialCount)
-          : `${totalDefendingActions} total · ${tacklesCount} Tackles · ${recoveriesCount} Recoveries · ${aerialCount} Aerial`;
+          : `${totalDefendingActions} tot. · ${tacklesCount} Tkl · ${recoveriesCount} Rec · ${aerialLabel} Aer (grid /90)`;
 
   if (isLoading) {
     return (
@@ -270,7 +277,7 @@ export const DefendingPitchCard: React.FC<DefendingPitchCardProps> = memo(({
                   fill="#64748b"
                   fontFamily="ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif"
                 >
-                  Sin acciones defensivas registradas
+                  {noDefendingLabel}
                 </text>
               </g>
             )}

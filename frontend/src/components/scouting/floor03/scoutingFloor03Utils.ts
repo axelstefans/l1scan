@@ -134,3 +134,40 @@ export function formatScatterTickLabel(val: number, step: number): string {
   if (parseFloat(formatted) === 0) return zeroStr;
   return isNeg ? `\u2212${formatted}` : formatted;
 }
+
+const PERCENTAGE_FLOOR03_KEYS = new Set<string>([
+  'goal_conversion_percentage',
+  'accurate_passes_percentage',
+  'successful_dribbles_percentage',
+  'ground_duels_won_percentage',
+  'aerial_duels_won_percentage',
+  'total_duels_won_percentage',
+  'accurate_crosses_percentage',
+  'accurate_long_balls_percentage',
+  'save_pct',
+  'clean_sheets_rate',
+]);
+
+export function formatFloor03TooltipValue(
+  value: number | null | undefined,
+  metricKey?: string,
+  metricLabel?: string
+): string {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '—';
+  const normalized = Math.abs(value) < 1e-9 ? 0 : value;
+  const key = (metricKey || '').trim();
+  const label = metricLabel || '';
+
+  if (key.startsWith('xt_') || label.includes('xT')) {
+    return normalized.toFixed(3);
+  }
+  if (
+    PERCENTAGE_FLOOR03_KEYS.has(key) ||
+    key.endsWith('_percentage') ||
+    key.endsWith('_pct') ||
+    label.includes('%')
+  ) {
+    return `${normalized.toFixed(1)}%`;
+  }
+  return normalized.toFixed(2);
+}

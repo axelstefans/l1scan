@@ -280,6 +280,20 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
 
   const handlePlayerSelect = onSelectPlayer || ((targetId: number) => navigate(`/scouting/${targetId}`));
 
+  const effectiveCohortLabel = useMemo(() => {
+    const rawCohort =
+      similarPlayers?.find((sp) => typeof sp.effective_cohort === 'string' && sp.effective_cohort.trim().length > 0)
+        ?.effective_cohort?.trim() ?? null;
+    if (!rawCohort) return positionLabel;
+    const normalized = rawCohort === 'Center Back' ? 'Centre Back' : rawCohort;
+    return (
+      t.floor1.roles[normalized] ||
+      t.floor1.cohortAbbr[normalized] ||
+      t.floor1.cohortPlural[normalized] ||
+      normalized
+    );
+  }, [similarPlayers, positionLabel, t.floor1.roles, t.floor1.cohortAbbr, t.floor1.cohortPlural]);
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-stretch w-full">
       {/* FLOOR 2 LEFT: "Most similar to [Player]" Table (Cols 1-4) */}
@@ -291,7 +305,7 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
               {t.floor2.mostSimilarTo(playerName)}
             </h3>
             <p className="text-[10.5px] text-slate-400 font-sans mt-0.5">
-              {t.floor2.closestSubtitle(positionLabel, isGoalkeeper ? 10 : 15, similarPlayers?.length ?? 10)}
+              {t.floor2.closestSubtitle(effectiveCohortLabel, isGoalkeeper ? 10 : 15, similarPlayers?.length ?? 10)}
             </p>
           </div>
 
@@ -320,8 +334,16 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
               similarPlayers.slice(0, 10).map((p, idx) => {
                 const team = p.team_id && teamMap ? teamMap.get(p.team_id) : null;
                 const clubCrestUrl = getTeamCrestUrl(p.team_id, team?.logo_url);
-                const clubName = team?.short_name || team?.name || p.team_name || 'Liga 1';
-                const similarityColorClass = getSimilarityColorClass(Number(p.similarity_pct) || 0);
+                const clubName = team?.short_name || team?.name || p.team_name?.trim() || '—';
+                const hasValidPct =
+                  typeof p.similarity_pct === 'number' && Number.isFinite(p.similarity_pct);
+                const similarityColorClass = hasValidPct
+                  ? getSimilarityColorClass(p.similarity_pct)
+                  : 'text-slate-400';
+                const sharedMetricsTooltip =
+                  typeof p.shared_metrics_count === 'number' && Number.isFinite(p.shared_metrics_count)
+                    ? t.floor2.sharedMetricsTooltip(p.shared_metrics_count)
+                    : undefined;
 
                 return (
                   <SimilarPlayerRow
@@ -331,6 +353,7 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
                     clubCrestUrl={clubCrestUrl}
                     clubName={clubName}
                     similarityColorClass={similarityColorClass}
+                    sharedMetricsTooltip={sharedMetricsTooltip}
                     onSelect={handlePlayerSelect}
                   />
                 );

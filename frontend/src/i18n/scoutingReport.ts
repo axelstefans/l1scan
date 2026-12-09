@@ -105,6 +105,7 @@ export interface ScoutingTranslations {
   floor2: {
     mostSimilarTo: (name: string) => string;
     closestSubtitle: (pos: string, count: number, similarCount?: number) => string;
+    sharedMetricsTooltip: (shared: number) => string;
     noSimilarFound: string;
     shotsTitle: string;
     shotsSubtitle: (shots: number, goals: number, xg: string) => string;
@@ -137,13 +138,13 @@ export interface ScoutingTranslations {
     gkGoalMouthSubtitle: (savePct: string, vsXg: string) => string;
     gkNoGoalMouthData: string;
     gkSweeperTitle: string;
-    gkSweeperSubtitle: (totalFiltered: number, sweeperCount: number, sweeperP90: string) => string;
+    gkSweeperSubtitle: (totalFiltered: number, sweeperCount: number, sweeperP90: number | null) => string;
     gkBoxControlLegend: string;
     gkSweeperLegend: string;
     gkDefensiveActionFallback: string;
     gkNoSweeperData: string;
     gkPassingTitle: string;
-    gkPassingSubtitle: (total: number, accuracyPct: string) => string;
+    gkPassingSubtitle: (total: number, accuracyPct: number | null) => string;
     gkPassAccurateLegend: string;
     gkPassInaccurateLegend: string;
     gkNoPassesData: string;
@@ -153,9 +154,9 @@ export interface ScoutingTranslations {
     minLabel: string;
     playerFallback: string;
     defendingTitle: string;
-    defendingSubtitle: (total: number, tackles: number, rec: number, aerial: number) => string;
+    defendingSubtitle: (total: number, tackles: number, rec: number, aerial: number | null) => string;
     gkDefendingTitle: string;
-    gkDefendingSubtitle: (total: number, rec: number, aerial: number) => string;
+    gkDefendingSubtitle: (total: number, rec: number, aerial: number | null) => string;
     noDefendingData: string;
   };
   export: {
@@ -537,6 +538,7 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
     floor2: {
       mostSimilarTo: (name) => `Más similares a ${name}`,
       closestSubtitle: (pos, count, similarCount = 10) => `${similarCount} más cercanos en ${pos} · ${count} métricas`,
+      sharedMetricsTooltip: (shared) => `${shared} métricas compartidas`,
       noSimilarFound: 'No se encontraron jugadores similares.',
       shotsTitle: 'Tiros',
       shotsSubtitle: (shots, goals, xg) => `${shots} Tiros · ${goals} Goles · ${xg} xG`,
@@ -582,16 +584,18 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
       gkNoGoalMouthData: 'Sin remates al arco',
       gkSweeperTitle: 'Líbero y Área',
       gkSweeperSubtitle: (totalFiltered, sweeperCount, sweeperP90) =>
-        `${totalFiltered} fuera área chica · ${sweeperCount} líbero (${sweeperP90}/90)`,
+        typeof sweeperP90 === 'number' && Number.isFinite(sweeperP90)
+          ? `${totalFiltered} fuera área chica · ${sweeperCount} líbero (${sweeperP90.toFixed(2)}/90)`
+          : `${totalFiltered} fuera área chica · ${sweeperCount} líbero · —`,
       gkBoxControlLegend: 'Control de área',
       gkSweeperLegend: 'Líbero',
       gkDefensiveActionFallback: 'acción defensiva',
       gkNoSweeperData: 'Sin acciones fuera del área chica',
       gkPassingTitle: 'Pases largos',
       gkPassingSubtitle: (total, accuracyPct) =>
-        accuracyPct === 'N/A'
-          ? `${total} pases largos · N/A precisión`
-          : `${total} pases largos · ${accuracyPct}% precisión`,
+        typeof accuracyPct === 'number' && Number.isFinite(accuracyPct)
+          ? `${total} pases largos · ${accuracyPct.toFixed(1)}% precisión`
+          : `${total} pases largos · —`,
       gkPassAccurateLegend: 'Preciso',
       gkPassInaccurateLegend: 'Fallado',
       gkNoPassesData: 'Sin pases largos registrados',
@@ -601,11 +605,15 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
       minLabel: 'Min',
       playerFallback: 'Jugador',
       defendingTitle: 'Acciones Defensivas',
-      defendingSubtitle: (total, tackles, rec, aerial) =>
-        `${total} total · ${tackles} Entradas · ${rec} Recup. · ${aerial} Aéreos`,
+      defendingSubtitle: (total, tackles, rec, aerial) => {
+        const aerialStr = typeof aerial === 'number' && Number.isFinite(aerial) ? String(aerial) : '—';
+        return `${total} tot. · ${tackles} Entr. · ${rec} Rec. · ${aerialStr} Aér. (mapa /90)`;
+      },
       gkDefendingTitle: 'Recuperaciones y Aéreo',
-      gkDefendingSubtitle: (total, rec, aerial) =>
-        `${total} total · ${rec} Recup. · ${aerial} Aéreos`,
+      gkDefendingSubtitle: (total, rec, aerial) => {
+        const aerialStr = typeof aerial === 'number' && Number.isFinite(aerial) ? String(aerial) : '—';
+        return `${total} tot. · ${rec} Recup. · ${aerialStr} Aéreos (mapa /90)`;
+      },
       noDefendingData: 'Sin acciones defensivas registradas',
     },
     export: {
@@ -1154,6 +1162,7 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
     floor2: {
       mostSimilarTo: (name) => `Most similar to ${name}`,
       closestSubtitle: (pos, count, similarCount = 10) => `${similarCount} closest in ${pos} · ${count} metrics`,
+      sharedMetricsTooltip: (shared) => `${shared} shared metrics`,
       noSimilarFound: 'No similar players found.',
       shotsTitle: 'Shots',
       shotsSubtitle: (shots, goals, xg) => `${shots} Shots · ${goals} Goals · ${xg} xG`,
@@ -1199,16 +1208,18 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
       gkNoGoalMouthData: 'No shots on target',
       gkSweeperTitle: 'Sweeper & Box',
       gkSweeperSubtitle: (totalFiltered, sweeperCount, sweeperP90) =>
-        `${totalFiltered} outside 6-yd · ${sweeperCount} sweeper (${sweeperP90}/90)`,
+        typeof sweeperP90 === 'number' && Number.isFinite(sweeperP90)
+          ? `${totalFiltered} outside 6-yd · ${sweeperCount} sweeper (${sweeperP90.toFixed(2)}/90)`
+          : `${totalFiltered} outside 6-yd · ${sweeperCount} sweeper · —`,
       gkBoxControlLegend: 'Box control',
       gkSweeperLegend: 'Sweeper',
       gkDefensiveActionFallback: 'defensive action',
       gkNoSweeperData: 'No actions outside 6-yd box',
       gkPassingTitle: 'Long Passes',
       gkPassingSubtitle: (total, accuracyPct) =>
-        accuracyPct === 'N/A'
-          ? `${total} long passes · N/A accurate`
-          : `${total} long passes · ${accuracyPct}% accurate`,
+        typeof accuracyPct === 'number' && Number.isFinite(accuracyPct)
+          ? `${total} long passes · ${accuracyPct.toFixed(1)}% accurate`
+          : `${total} long passes · —`,
       gkPassAccurateLegend: 'Accurate',
       gkPassInaccurateLegend: 'Inaccurate',
       gkNoPassesData: 'No long passes recorded',
@@ -1218,11 +1229,15 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
       minLabel: 'Min',
       playerFallback: 'Player',
       defendingTitle: 'Defending',
-      defendingSubtitle: (total, tackles, rec, aerial) =>
-        `${total} total · ${tackles} Tackles · ${rec} Recoveries · ${aerial} Aerial`,
+      defendingSubtitle: (total, tackles, rec, aerial) => {
+        const aerialStr = typeof aerial === 'number' && Number.isFinite(aerial) ? String(aerial) : '—';
+        return `${total} tot. · ${tackles} Tkl · ${rec} Rec · ${aerialStr} Aer (grid /90)`;
+      },
       gkDefendingTitle: 'Recoveries & Aerial',
-      gkDefendingSubtitle: (total, rec, aerial) =>
-        `${total} total · ${rec} Recoveries · ${aerial} Aerial`,
+      gkDefendingSubtitle: (total, rec, aerial) => {
+        const aerialStr = typeof aerial === 'number' && Number.isFinite(aerial) ? String(aerial) : '—';
+        return `${total} tot. · ${rec} Rec · ${aerialStr} Aerial (grid /90)`;
+      },
       noDefendingData: 'No defensive actions recorded',
     },
     export: {

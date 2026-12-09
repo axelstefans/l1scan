@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { SimilarPlayer } from '../../../services/api';
 
 export interface SimilarPlayerRowProps {
@@ -7,6 +7,7 @@ export interface SimilarPlayerRowProps {
   clubCrestUrl: string;
   clubName: string;
   similarityColorClass?: string;
+  sharedMetricsTooltip?: string;
   onSelect: (id: number) => void;
 }
 
@@ -16,17 +17,34 @@ export const SimilarPlayerRow: React.FC<SimilarPlayerRowProps> = ({
   clubCrestUrl,
   clubName,
   similarityColorClass,
+  sharedMetricsTooltip,
   onSelect,
 }) => {
   const [imgError, setImgError] = useState(false);
-  const pct = Number(player.similarity_pct) || 0;
-  const resolvedColorClass =
-    similarityColorClass ||
-    (pct >= 75.0 ? 'text-[#16a34a]' : pct >= 68.0 ? 'text-[#d97706]' : 'text-[#dc4c41]');
+
+  useEffect(() => {
+    setImgError(false);
+  }, [player.player_id]);
+
+  const rawPct = player.similarity_pct;
+  const hasValidPct = typeof rawPct === 'number' && Number.isFinite(rawPct);
+  const resolvedColorClass = !hasValidPct
+    ? 'text-slate-400'
+    : similarityColorClass ||
+      (rawPct >= 75.0 ? 'text-[#16a34a]' : rawPct >= 68.0 ? 'text-[#d97706]' : 'text-[#dc4c41]');
+  const safeClubName = clubName?.trim() || player.team_name?.trim() || '—';
+  const sharedCount =
+    typeof player.shared_metrics_count === 'number' && Number.isFinite(player.shared_metrics_count)
+      ? player.shared_metrics_count
+      : null;
+  const rowTitle =
+    sharedMetricsTooltip ??
+    (sharedCount !== null ? `${sharedCount} métricas compartidas` : undefined);
 
   return (
     <div
       onClick={() => onSelect(player.player_id)}
+      title={rowTitle}
       className="grid grid-cols-[16px_24px_115px_1fr_48px] items-center gap-2.5 px-1 rounded-[4px] border-b border-slate-100 last:border-b-0 hover:bg-slate-50/80 transition-colors cursor-pointer group flex-1 min-h-0"
     >
       {/* Col 1 (Rank) */}
@@ -57,7 +75,7 @@ export const SimilarPlayerRow: React.FC<SimilarPlayerRowProps> = ({
       <div className="flex items-center gap-1.5 min-w-0 overflow-hidden">
         <img
           src={clubCrestUrl}
-          alt={clubName}
+          alt={safeClubName}
           onError={(e) => {
             const target = e.currentTarget;
             if (target.src !== '/liga1-logo.png') {
@@ -66,12 +84,12 @@ export const SimilarPlayerRow: React.FC<SimilarPlayerRowProps> = ({
           }}
           className="w-[18px] h-[18px] max-w-[18px] max-h-[18px] object-contain shrink-0"
         />
-        <span className="text-[10px] font-medium text-slate-500 truncate">{clubName}</span>
+        <span className="text-[10px] font-medium text-slate-500 truncate">{safeClubName}</span>
       </div>
 
       {/* Col 5 (Similarity %) */}
       <span className={`text-[12px] font-bold ${resolvedColorClass} tabular-nums text-right font-sans shrink-0 py-1`}>
-        {pct.toFixed(1)}%
+        {hasValidPct ? `${rawPct.toFixed(1)}%` : '—'}
       </span>
     </div>
   );

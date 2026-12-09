@@ -6,7 +6,6 @@ import ScoutingFloor03 from '../components/scouting/ScoutingFloor03';
 import ScoutingExportBar from '../components/scouting/ScoutingExportBar';
 import { PlayerNodeAvatar } from '../components/scouting/PlayerNodeAvatar';
 import { useScoutingReportData } from '../components/scouting/useScoutingReportData';
-import { useGoalkeeperScoutingData } from '../components/scouting/gk/useGoalkeeperScoutingData';
 import type {
   BeeswarmPoint,
   BeeswarmTick,
@@ -54,8 +53,8 @@ export type {
 
 const ScoutingReport: React.FC = () => {
   const {
-    lang, setLang, t, playerId, playerName, playerAge, countryCode, positionLabel, cohortHeaderLabel, isGoalkeeper, onSelectPlayer,
-    minAge, setMinAge, maxAge, setMaxAge, selectedLeagues, toggleLeague, tournament,
+    lang, setLang, t, playerId, playerName, playerAge, countryCode, positionLabel, cohortHeaderLabel, isGoalkeeper, gkProfile, gkProfileLoading, onSelectPlayer,
+    minAge, setMinAge, maxAge, setMaxAge, selectedLeagues, toggleLeague,
     excludeDropdownRef, isExcludeDropdownOpen, setIsExcludeDropdownOpen,
     appliedExcludedTeams, setAppliedExcludedTeams, pendingExcludedTeams, setPendingExcludedTeams,
     teamSearchQuery, setTeamSearchQuery, teams, filteredTeams,
@@ -77,8 +76,6 @@ const ScoutingReport: React.FC = () => {
     defendingGrid, totalDefendingActions, tacklesCount, recoveriesCount, aerialCount, getDefendingCellFill,
     isExportingPng, isExportingPdf, handleDownloadPNG, handleDownloadPDF,
   } = useScoutingReportData();
-
-  const { gkProfile, loading: gkProfileLoading } = useGoalkeeperScoutingData(playerId, isGoalkeeper, tournament);
 
   return (
     <div className="min-h-screen bg-white text-slate-800 antialiased font-sans p-[12px] w-full flex flex-col gap-3">

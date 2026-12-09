@@ -5,6 +5,7 @@ import type {
   SimilarPlayer,
   PlayerDefendingStats,
 } from '../../../services/api';
+import type { GoalkeeperProfile } from '../gk/gkTypes';
 import type { ScoutingTranslations } from '../../../i18n/scoutingReport';
 import type {
   BeeswarmPoint,
@@ -45,13 +46,111 @@ export interface DefendingGridResult {
   totalDefendingActions: number;
   tacklesCount: number;
   recoveriesCount: number;
-  aerialCount: number;
+  aerialCount: number | null;
 }
 
 const toFiniteNumber = (val: unknown): number | null => {
   if (val === null || val === undefined || val === '') return null;
   const num = Number(val);
   return Number.isFinite(num) ? num : null;
+};
+
+const normalizeTeamName = (name?: string | null): string =>
+  typeof name === 'string' && name.trim().length > 0 ? name.trim() : '—';
+
+const normalizeTeamKey = (name?: string | null): string =>
+  typeof name === 'string' ? name.trim().toLowerCase() : '';
+
+const isGoalkeeperItem = (
+  positionGroup?: string | null,
+  position?: string | null
+): boolean => {
+  if (positionGroup === 'Goalkeeper') return true;
+  const posUpper = (position || '').trim().toUpperCase();
+  return posUpper === 'G' || posUpper === 'GK';
+};
+
+const computePer90 = (raw: number | null, minutes: number | null): number | null => {
+  if (raw === null || minutes === null || minutes <= 0) return null;
+  return (raw / Math.max(minutes, 90)) * 90;
+};
+
+const resolveTargetFallbackMetricValue = (
+  metricKey: string,
+  seasonStats: PlayerSeasonStats,
+  gkProfile?: GoalkeeperProfile | null
+): number | null => {
+  const minutes = toFiniteNumber(seasonStats.minutes_played);
+  if (minutes === null || minutes <= 0) return null;
+
+  const validGkProfile =
+    gkProfile && gkProfile.meta?.player_id === seasonStats.player_id ? gkProfile : null;
+  const gkTargetCohort =
+    validGkProfile?.gk_cohort?.find(
+      (entry) => entry.is_target || entry.player_id === seasonStats.player_id
+    ) ?? null;
+
+  if (metricKey === 'xgot_faced_p90') {
+    return toFiniteNumber(
+      validGkProfile?.shots_faced?.summary?.xgot_faced_p90 ?? gkTargetCohort?.xgot_faced_p90
+    );
+  }
+  if (metricKey === 'goals_prevented_p90') {
+    return toFiniteNumber(
+      validGkProfile?.shots_faced?.summary?.goals_prevented_p90 ??
+        gkTargetCohort?.goals_prevented_p90
+    );
+  }
+
+  const rawSeasonVal = toFiniteNumber(
+    (seasonStats as unknown as Record<string, unknown>)[metricKey]
+  );
+
+  if (VOLUME_STAT_KEYS.has(metricKey) || GK_VOLUME_STAT_KEYS.has(metricKey)) {
+    const per90 = computePer90(rawSeasonVal, minutes);
+    if (per90 !== null) return per90;
+    if (validGkProfile) {
+      if (metricKey === 'saves') return toFiniteNumber(gkTargetCohort?.saves_p90);
+      if (metricKey === 'high_claims') {
+        return toFiniteNumber(validGkProfile.pillars?.command_aerial?.high_claims_p90);
+      }
+      if (metricKey === 'punches') {
+        return toFiniteNumber(validGkProfile.pillars?.command_aerial?.punches_p90);
+      }
+      if (metricKey === 'runs_out') {
+        return toFiniteNumber(validGkProfile.pillars?.sweeping?.runs_out_p90);
+      }
+    }
+    return null;
+  }
+
+  if (rawSeasonVal !== null) return rawSeasonVal;
+
+  if (validGkProfile) {
+    if (metricKey === 'save_pct') {
+      return toFiniteNumber(
+        validGkProfile.shots_faced?.summary?.save_pct ??
+          validGkProfile.pillars?.shot_stopping?.save_pct
+      );
+    }
+    if (metricKey === 'goals_conceded_p90') {
+      return toFiniteNumber(validGkProfile.pillars?.shot_stopping?.goals_conceded_p90);
+    }
+    if (metricKey === 'clean_sheets_rate') {
+      return toFiniteNumber(validGkProfile.pillars?.shot_stopping?.clean_sheets_pct);
+    }
+    if (metricKey === 'accurate_passes_percentage') {
+      return toFiniteNumber(validGkProfile.pillars?.distribution?.pass_accuracy_pct);
+    }
+    if (metricKey === 'accurate_long_balls_percentage') {
+      return toFiniteNumber(validGkProfile.pillars?.distribution?.long_balls_pct);
+    }
+    if (metricKey === 'xt_pass_pos_p90') {
+      return toFiniteNumber(validGkProfile.pillars?.distribution?.xt_pass_p90);
+    }
+  }
+
+  return null;
 };
 
 export function computeDefendingGrid(
@@ -81,16 +180,17 @@ export function computeDefendingGrid(
     }
   });
 
-  const minutes = seasonStats?.minutes_played ?? 0;
+  const minutes = toFiniteNumber(seasonStats?.minutes_played);
+  const denom = minutes !== null && minutes > 0 ? Math.max(minutes, 90) : null;
   const grid =
-    minutes > 0
-      ? rawGrid.map((row) => row.map((count) => (count > 0 ? (count / minutes) * 90 : 0)))
+    denom !== null
+      ? rawGrid.map((row) => row.map((count) => (count > 0 ? (count / denom) * 90 : 0)))
       : Array.from({ length: numDefRows }, () => Array(numDefCols).fill(0));
 
   const totalDefendingActions = defensiveActionsList.length;
   const tacklesCount = defensiveActionsList.filter((a) => a.action_type === 'tackle').length;
   const recoveriesCount = defensiveActionsList.filter((a) => a.action_type === 'ball-recovery').length;
-  const aerialCount = seasonStats?.aerial_duels_won ?? 0;
+  const aerialCount = toFiniteNumber(seasonStats?.aerial_duels_won);
 
   return {
     defendingGrid: grid,
@@ -117,6 +217,7 @@ export interface Floor03CohortFilterContext {
   playerId: number;
   profile: PlayerProfile | undefined;
   seasonStats: PlayerSeasonStats | undefined;
+  gkProfile?: GoalkeeperProfile | null;
   similarPlayers: SimilarPlayer[] | undefined;
   similarPlayersMap: Map<number, SimilarPlayer>;
   selectedPositionGroup: string;
@@ -161,6 +262,8 @@ export interface ScatterPlotProcessedResult {
   yStep: number;
   invertedX?: boolean;
   invertedY?: boolean;
+  metricXKey: string;
+  metricYKey: string;
   metricXLabel: string;
   metricYLabel: string;
 }
@@ -176,6 +279,7 @@ export function buildScatterPlotData(
     playerId,
     profile,
     seasonStats,
+    gkProfile,
     similarPlayers,
     similarPlayersMap,
     selectedPositionGroup,
@@ -226,10 +330,13 @@ export function buildScatterPlotData(
       if (minutes < minMinutesThreshold) return;
 
       const posGroup = itemX.position_group || yObj.entry.position_group;
+      const itemPos = itemX.position || yObj.entry.position;
       const itemRole = itemX.role_group ?? yObj.entry.role_group ?? null;
 
       if (cohortScope.mode === 'gk') {
         if (posGroup && posGroup !== 'Goalkeeper') return;
+      } else if (cohortScope.mode === 'all') {
+        if (isGoalkeeperItem(posGroup, itemPos)) return;
       } else if (cohortScope.mode === 'role') {
         if (itemRole !== cohortScope.rankingRoleGroupParam) return;
       } else if (cohortScope.mode === 'position_group') {
@@ -246,27 +353,27 @@ export function buildScatterPlotData(
           : resolvePlayerAge(itemX) ?? resolvePlayerAge(yObj.entry) ?? resolvePlayerAge(simMatch);
 
       if (!isTarget) {
-        const teamLower = (itemX.team_name || '').toLowerCase();
+        const teamLower = normalizeTeamKey(itemX.team_name ?? yObj.entry.team_name);
 
-        if (excludedTeamNames.has(teamLower)) return;
+        if (teamLower && excludedTeamNames.has(teamLower)) return;
         if (computedAge !== null && (computedAge < minAge || computedAge > maxAge)) return;
 
         if (benchmarkMode === 'own') {
-          const myTeam = (profile?.team?.name || '').toLowerCase();
-          if (myTeam && !teamLower.includes(myTeam) && !myTeam.includes(teamLower)) return;
+          const myTeam = normalizeTeamKey(profile?.team?.name);
+          if (!myTeam || !teamLower || teamLower !== myTeam) return;
         } else if (benchmarkMode === 'target') {
           if (targetGroup === 'top6' && !TOP_6_CLUBS.has(teamLower)) return;
           if (targetGroup === 'lima' && !LIMA_CLUBS.has(teamLower)) return;
           if (targetGroup === 'altitude' && !ALTITUDE_CLUBS.has(teamLower)) return;
-          if (targetGroup === 'provincial' && LIMA_CLUBS.has(teamLower)) return;
+          if (targetGroup === 'provincial' && (!teamLower || LIMA_CLUBS.has(teamLower))) return;
         }
       }
 
       cohortScatterPoints.push({
         player_id: itemX.player_id,
         name: itemX.name,
-        team_name: itemX.team_name,
-        position: itemX.position || yObj.entry.position,
+        team_name: normalizeTeamName(itemX.team_name ?? yObj.entry.team_name),
+        position: itemPos,
         position_group: posGroup,
         minutes_played: minutes,
         x: xVal,
@@ -278,20 +385,14 @@ export function buildScatterPlotData(
 
     const targetInList = cohortScatterPoints.some((p) => p.player_id === playerId);
     if (!targetInList && profile && seasonStats && profile.player_id === playerId && seasonStats.player_id === playerId) {
-      let rawX = toFiniteNumber((seasonStats as any)[scatterMetricX]);
-      let rawY = toFiniteNumber((seasonStats as any)[scatterMetricY]);
-      const min = seasonStats.minutes_played || 0;
-      if (min > 0 && rawX !== null && rawY !== null) {
-        if (VOLUME_STAT_KEYS.has(scatterMetricX) || GK_VOLUME_STAT_KEYS.has(scatterMetricX)) {
-          rawX = Number(((rawX / min) * 90).toFixed(2));
-        }
-        if (VOLUME_STAT_KEYS.has(scatterMetricY) || GK_VOLUME_STAT_KEYS.has(scatterMetricY)) {
-          rawY = Number(((rawY / min) * 90).toFixed(2));
-        }
+      const min = toFiniteNumber(seasonStats.minutes_played);
+      const rawX = resolveTargetFallbackMetricValue(scatterMetricX, seasonStats, gkProfile);
+      const rawY = resolveTargetFallbackMetricValue(scatterMetricY, seasonStats, gkProfile);
+      if (min !== null && min > 0 && rawX !== null && rawY !== null) {
         injectedTargetScatter = {
           player_id: playerId,
           name: profile.name,
-          team_name: profile.team?.name || '-',
+          team_name: normalizeTeamName(profile.team?.name),
           position: profile.position,
           position_group: profile.position_group,
           minutes_played: min,
@@ -451,6 +552,8 @@ export function buildScatterPlotData(
     yStep,
     invertedX,
     invertedY,
+    metricXKey: scatterMetricX,
+    metricYKey: scatterMetricY,
     metricXLabel,
     metricYLabel,
   };
@@ -466,6 +569,7 @@ export function computeBeeswarmStrip(
     playerId,
     profile,
     seasonStats,
+    gkProfile,
     similarPlayersMap,
     selectedPositionGroup,
     targetRoleGroup,
@@ -538,6 +642,8 @@ export function computeBeeswarmStrip(
 
     if (cohortScope.mode === 'gk') {
       if (item.position_group && item.position_group !== 'Goalkeeper') return;
+    } else if (cohortScope.mode === 'all') {
+      if (isGoalkeeperItem(item.position_group, item.position)) return;
     } else if (cohortScope.mode === 'role') {
       if ((item.role_group ?? null) !== cohortScope.rankingRoleGroupParam) return;
     } else if (cohortScope.mode === 'position_group') {
@@ -547,27 +653,27 @@ export function computeBeeswarmStrip(
     }
 
     if (!isTarget) {
-      const teamLower = (item.team_name || '').toLowerCase();
+      const teamLower = normalizeTeamKey(item.team_name);
 
-      if (excludedTeamNames.has(teamLower)) return;
+      if (teamLower && excludedTeamNames.has(teamLower)) return;
 
       if (computedAge !== null && (computedAge < minAge || computedAge > maxAge)) return;
 
       if (benchmarkMode === 'own') {
-        const myTeam = (profile?.team?.name || '').toLowerCase();
-        if (myTeam && !teamLower.includes(myTeam) && !myTeam.includes(teamLower)) return;
+        const myTeam = normalizeTeamKey(profile?.team?.name);
+        if (!myTeam || !teamLower || teamLower !== myTeam) return;
       } else if (benchmarkMode === 'target') {
         if (targetGroup === 'top6' && !TOP_6_CLUBS.has(teamLower)) return;
         if (targetGroup === 'lima' && !LIMA_CLUBS.has(teamLower)) return;
         if (targetGroup === 'altitude' && !ALTITUDE_CLUBS.has(teamLower)) return;
-        if (targetGroup === 'provincial' && LIMA_CLUBS.has(teamLower)) return;
+        if (targetGroup === 'provincial' && (!teamLower || LIMA_CLUBS.has(teamLower))) return;
       }
     }
 
     cohortPoints.push({
       player_id: item.player_id,
       name: item.name,
-      team_name: item.team_name,
+      team_name: normalizeTeamName(item.team_name),
       position: item.position || item.position_group,
       position_group: item.position_group,
       minutes_played: item.minutes_played,
@@ -583,17 +689,14 @@ export function computeBeeswarmStrip(
     : null;
 
   if (!targetInList && profile && seasonStats && profile.player_id === playerId && seasonStats.player_id === playerId) {
-    let rawTarget = toFiniteNumber((seasonStats as any)[metricKey]);
-    const min = seasonStats.minutes_played || 0;
-    if (min > 0 && rawTarget !== null) {
-      if (VOLUME_STAT_KEYS.has(metricKey) || GK_VOLUME_STAT_KEYS.has(metricKey)) {
-        rawTarget = Number(((rawTarget / min) * 90).toFixed(2));
-      }
+    const min = toFiniteNumber(seasonStats.minutes_played);
+    const rawTarget = resolveTargetFallbackMetricValue(metricKey, seasonStats, gkProfile);
+    if (min !== null && min > 0 && rawTarget !== null) {
       targetVal = rawTarget;
       injectedTargetPoint = {
         player_id: playerId,
         name: profile.name,
-        team_name: profile.team?.name || '-',
+        team_name: normalizeTeamName(profile.team?.name),
         position: profile.position || profile.position_group,
         position_group: profile.position_group,
         minutes_played: min,

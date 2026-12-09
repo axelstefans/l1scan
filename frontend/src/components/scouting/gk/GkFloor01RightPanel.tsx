@@ -17,6 +17,9 @@ export interface GkFloor01RightPanelProps {
 
 const MAX_HEATMAP_RENDER_POINTS = 240;
 
+const isFiniteNumber = (value: number | null | undefined): value is number =>
+  typeof value === 'number' && Number.isFinite(value);
+
 const GkFloor01RightPanel: React.FC<GkFloor01RightPanelProps> = ({
   gkProfile,
   heatmapData,
@@ -46,11 +49,35 @@ const GkFloor01RightPanel: React.FC<GkFloor01RightPanelProps> = ({
 
   const pillarRows = useMemo(() => {
     if (!gkProfile) return [];
+    const hasMinutes =
+      isFiniteNumber(gkProfile.meta?.minutes_played) && gkProfile.meta.minutes_played > 0;
     const { shot_stopping, command_aerial, distribution, sweeping } = gkProfile.pillars;
-    const hasShot = shot_stopping.save_pct !== null || shot_stopping.goals_conceded_p90 !== null || shot_stopping.clean_sheets_pct !== null;
-    const hasAir = command_aerial.high_claims_p90 !== null || command_aerial.punches_p90 !== null;
-    const hasDist = distribution.pass_accuracy_pct !== null || distribution.long_balls_pct !== null || distribution.xt_pass_p90 !== null;
-    const hasSwp = sweeping.runs_out_p90 !== null || sweeping.sweeper_actions_p90 !== null;
+    const exits = gkProfile.exits_aerial;
+    const hasShot =
+      hasMinutes &&
+      isFiniteNumber(shot_stopping.score) &&
+      (isFiniteNumber(shot_stopping.save_pct) ||
+        isFiniteNumber(shot_stopping.goals_conceded_p90) ||
+        isFiniteNumber(shot_stopping.clean_sheets_pct));
+    const hasAir =
+      hasMinutes &&
+      isFiniteNumber(command_aerial.score) &&
+      (isFiniteNumber(command_aerial.high_claims_p90) ||
+        isFiniteNumber(command_aerial.punches_p90) ||
+        isFiniteNumber(exits?.high_claims_pct) ||
+        isFiniteNumber(exits?.punches_pct));
+    const hasDist =
+      hasMinutes &&
+      isFiniteNumber(distribution.score) &&
+      (isFiniteNumber(distribution.pass_accuracy_pct) ||
+        isFiniteNumber(distribution.long_balls_pct) ||
+        isFiniteNumber(distribution.xt_pass_p90));
+    const hasSwp =
+      hasMinutes &&
+      isFiniteNumber(sweeping.score) &&
+      (isFiniteNumber(sweeping.runs_out_p90) ||
+        isFiniteNumber(sweeping.sweeper_actions_p90) ||
+        isFiniteNumber(exits?.runs_out_pct));
     return [
       { code: 'SHOT', label: t1.gkPillarShotStopping, score: hasShot ? shot_stopping.score : null },
       { code: 'AIR', label: t1.gkPillarCommandAerial, score: hasAir ? command_aerial.score : null },
@@ -82,11 +109,10 @@ const GkFloor01RightPanel: React.FC<GkFloor01RightPanelProps> = ({
     );
   }
 
-  const displayName = gkProfile?.meta.player_name || playerName || '-';
-  const minutesStr =
-    gkProfile?.meta.minutes_played !== undefined && gkProfile?.meta.minutes_played !== null
-      ? gkProfile.meta.minutes_played.toLocaleString()
-      : '-';
+  const displayName = gkProfile?.meta.player_name || playerName || '—';
+  const minutesStr = isFiniteNumber(gkProfile?.meta.minutes_played)
+    ? gkProfile.meta.minutes_played.toLocaleString()
+    : '—';
   const subtitle =
     heatmapCount > 0
       ? t1.gkMinutesAndActions(minutesStr, heatmapCount)
@@ -222,8 +248,9 @@ const GkFloor01RightPanel: React.FC<GkFloor01RightPanelProps> = ({
         ) : (
           <div className="flex flex-col justify-center gap-0.5">
             {pillarRows.map((row) => {
-              const hasScore = row.score !== null && row.score !== undefined && !Number.isNaN(row.score);
-              const clamped = hasScore ? Math.max(0, Math.min(100, Math.round(row.score as number))) : 0;
+              const scoreVal = isFiniteNumber(row.score) ? row.score : null;
+              const hasScore = scoreVal !== null;
+              const clamped = hasScore ? Math.max(0, Math.min(100, Math.round(scoreVal))) : 0;
               return (
                 <div
                   key={row.code}
@@ -246,7 +273,7 @@ const GkFloor01RightPanel: React.FC<GkFloor01RightPanelProps> = ({
                       />
                     </div>
                     <span className="tabular-nums font-bold text-[#1a1d1c] text-right min-w-[22px]">
-                      {hasScore ? clamped : 'N/A'}
+                      {hasScore ? clamped : '—'}
                     </span>
                   </div>
                 </div>

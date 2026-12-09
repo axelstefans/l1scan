@@ -33,7 +33,7 @@ export const GkPassingMapCard: React.FC<GkPassingMapCardProps> = ({
 }) => {
   const t2 = t.floor2;
 
-  const { inaccuratePasses, accuratePasses, totalCount, accuracyPctStr } = useMemo(() => {
+  const { inaccuratePasses, accuratePasses, totalCount, accuracyPct } = useMemo(() => {
     const raw = passesData ?? [];
     const inaccurate: ProjectedPass[] = [];
     const accurate: ProjectedPass[] = [];
@@ -62,12 +62,12 @@ export const GkPassingMapCard: React.FC<GkPassingMapCardProps> = ({
     });
 
     const total = accurate.length + inaccurate.length;
-    const pctStr = total > 0 ? ((accurate.length / total) * 100).toFixed(1) : 'N/A';
+    const pct = total > 0 ? (accurate.length / total) * 100 : null;
     return {
       inaccuratePasses: inaccurate,
       accuratePasses: accurate,
       totalCount: total,
-      accuracyPctStr: pctStr,
+      accuracyPct: pct,
     };
   }, [passesData]);
 
@@ -91,7 +91,7 @@ export const GkPassingMapCard: React.FC<GkPassingMapCardProps> = ({
           {playerName} — {t2.gkPassingTitle}
         </div>
         <p className="text-[10.5px] font-medium text-[#64748B] font-sans mt-0.5 tabular-nums">
-          {t2.gkPassingSubtitle(totalCount, accuracyPctStr)}
+          {t2.gkPassingSubtitle(totalCount, accuracyPct)}
         </p>
         <div className="flex items-center justify-center flex-nowrap whitespace-nowrap gap-3.5 mt-1 text-[10px] leading-none text-[#64748B] font-medium">
           <span className="inline-flex items-center shrink-0">
