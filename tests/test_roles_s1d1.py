@@ -182,7 +182,7 @@ def _file_sha256(path: str) -> str:
 def test_migration_031_schema_indexes_and_idempotency(migrated_db):
     max_v = migrated_db.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
     v31 = migrated_db.execute("SELECT version FROM schema_version WHERE version = 31").fetchone()
-    assert max_v == 31
+    assert max_v >= 31
     assert v31 is not None
 
     obj_types = {
@@ -226,7 +226,7 @@ def test_migration_031_schema_indexes_and_idempotency(migrated_db):
     # Idempotencia de segunda corrida de migraciones e init_roles_schema
     run_migrations(migrated_db, MIGRATIONS_DIR)
     init_roles_schema(migrated_db)
-    assert migrated_db.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 31
+    assert migrated_db.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == max_v
 
 
 # =============================================================================

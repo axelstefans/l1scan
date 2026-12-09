@@ -3,11 +3,59 @@ import random
 import sqlite3
 import time
 from datetime import datetime
+from typing import Any, Optional, Tuple
 from scraper.db import is_cached, log_scrape
 from scraper.http_client import is_challenge_response
 from scraper import config
 
 logger = logging.getLogger(__name__)
+
+
+def _parse_bool_flag(val: Any) -> int:
+    """Normalizes Sofascore boolean qualifier flags (absent/False -> 0, True/1 -> 1)."""
+    if val is True or val == 1:
+        return 1
+    if isinstance(val, str) and val.strip().lower() in ("true", "1"):
+        return 1
+    return 0
+
+
+def extract_passes_from_payload(data: Any) -> list[dict]:
+    """Extracts the passes[] bucket from a Sofascore rating-breakdown payload."""
+    if not isinstance(data, dict):
+        return []
+    passes = data.get("passes")
+    if isinstance(passes, list) and passes:
+        return passes
+    if isinstance(data.get("events"), dict):
+        ev_passes = data["events"].get("passes")
+        if isinstance(ev_passes, list) and ev_passes:
+            return ev_passes
+    if isinstance(data.get("event"), dict):
+        ev_passes = data["event"].get("passes")
+        if isinstance(ev_passes, list) and ev_passes:
+            return ev_passes
+    return passes if isinstance(passes, list) else []
+
+
+def extract_pass_qualifiers(pass_event: dict) -> Tuple[Optional[str], int, int, int]:
+    """
+    Extracts the 4 verified Sofascore pass qualifiers from a passes[] item:
+    - event_action_type: lowercased 'eventActionType' (e.g. 'pass', 'cross') or None if absent/blank
+    - is_key_pass: 0/1 from 'keypass'
+    - is_assist: 0/1 from 'isAssist' (absent -> 0)
+    - is_long_ball: 0/1 from 'isLongBall' (absent -> 0)
+    """
+    raw_action = pass_event.get("eventActionType")
+    if isinstance(raw_action, str) and raw_action.strip():
+        event_action_type: Optional[str] = raw_action.strip().lower()
+    else:
+        event_action_type = None
+
+    is_key_pass = _parse_bool_flag(pass_event.get("keypass"))
+    is_assist = _parse_bool_flag(pass_event.get("isAssist"))
+    is_long_ball = _parse_bool_flag(pass_event.get("isLongBall"))
+    return event_action_type, is_key_pass, is_assist, is_long_ball
 
 
 def _is_match_complete(conn: sqlite3.Connection, match_id: int) -> tuple[bool, int, list]:
@@ -149,12 +197,17 @@ def scrape_and_store_spatial_events(conn: sqlite3.Connection, api_client, matche
                         # outcome is the boolean indicating success
                         outcome = p.get('outcome')
                         is_successful = True if outcome in (True, 'Successful', 'successful', 1) else False
+                        event_action_type, is_key_pass, is_assist, is_long_ball = extract_pass_qualifiers(p)
                             
                         cursor.execute('''
                             INSERT OR IGNORE INTO player_passes 
-                            (match_id, player_id, x_start, y_start, x_end, y_end, is_successful, created_at)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                        ''', (match_id, player_id, x_start, y_start, x_end, y_end, is_successful, now))
+                            (match_id, player_id, x_start, y_start, x_end, y_end, is_successful, created_at,
+                             event_action_type, is_key_pass, is_assist, is_long_ball)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ''', (
+                            match_id, player_id, x_start, y_start, x_end, y_end, is_successful, now,
+                            event_action_type, is_key_pass, is_assist, is_long_ball,
+                        ))
                         
                         inserted_count += 1
                     
