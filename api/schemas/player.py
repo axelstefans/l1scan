@@ -205,6 +205,10 @@ class PlayerPass(BaseModel):
     y_end: Optional[float] = None
     is_successful: bool
     created_at: str
+    event_action_type: Optional[str] = None
+    is_key_pass: Optional[bool] = None
+    is_assist: Optional[bool] = None
+    is_long_ball: Optional[bool] = None
 
 
 class PlayerShot(BaseModel):

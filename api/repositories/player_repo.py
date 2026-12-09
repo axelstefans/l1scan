@@ -427,38 +427,36 @@ def get_player_passes(
     match_id: Optional[int] = None,
     tournament: str = "all",
 ) -> List[Dict[str, Any]]:
-    """Fetch passes for a specific player."""
+    """Fetch passes for a specific player (with optional Migration 032 qualifiers)."""
     season_id = None
     if match_id is None:
         row = db.execute(
-            "SELECT MAX(m.season_id) as max_season "
-            "FROM matches m "
-            "JOIN player_passes pp ON m.match_id = pp.match_id "
-            "WHERE pp.player_id = ?", 
-            (player_id,)
+            "SELECT MAX(m.season_id) as max_season FROM matches m "
+            "JOIN player_passes pp ON m.match_id = pp.match_id WHERE pp.player_id = ?",
+            (player_id,),
         ).fetchone()
-        if row and row['max_season']:
-            season_id = row['max_season']
+        if row and row["max_season"]:
+            season_id = row["max_season"]
 
-    query = """
-        SELECT 
-            pp.id, pp.match_id, pp.player_id, pp.x_start, pp.y_start, pp.x_end, pp.y_end, pp.is_successful, pp.created_at
-        FROM player_passes pp
-    """
+    existing_cols = {r[1] for r in db.execute("PRAGMA table_info(player_passes)").fetchall()}
+    qual_select = ", ".join(
+        f"pp.{c}" if c in existing_cols else f"NULL AS {c}"
+        for c in ("event_action_type", "is_key_pass", "is_assist", "is_long_ball")
+    )
+    query = (
+        "SELECT pp.id, pp.match_id, pp.player_id, pp.x_start, pp.y_start, pp.x_end, pp.y_end, "
+        f"pp.is_successful, pp.created_at, {qual_select} FROM player_passes pp"
+    )
     if season_id is not None:
         query += " JOIN matches m ON pp.match_id = m.match_id"
-
     query += " WHERE pp.player_id = ?"
     params: List[Any] = [player_id]
-
     if match_id is not None:
         query += " AND pp.match_id = ?"
         params.append(match_id)
-
     if season_id is not None:
         query += " AND m.season_id = ?"
         params.append(season_id)
-
     if is_single_tournament(tournament):
         t_season_id = season_id
         if t_season_id is None and match_id is not None:
@@ -474,18 +472,16 @@ def get_player_passes(
             return []
         query += " AND pp.match_id IN (SELECT DISTINCT match_id FROM team_match_metrics WHERE season_id = ? AND tournament = ?)"
         params.extend([t_season_id, tournament])
-
     query += " ORDER BY pp.id ASC"
 
     rows = db.execute(query, tuple(params)).fetchall()
-    
-    # Convert bool mapping
     results = []
     for row in rows:
         d = dict(row)
-        d['is_successful'] = bool(d['is_successful'])
+        d["is_successful"] = bool(d["is_successful"])
+        for col in ("is_key_pass", "is_assist", "is_long_ball"):
+            d[col] = None if d.get(col) is None else bool(d[col])
         results.append(d)
-        
     return results
 
 def get_player_defending_stats(
