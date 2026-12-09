@@ -131,8 +131,15 @@ export const PassingShapeModule: React.FC<PassingShapeModuleProps> = ({
               {sectors.map((sector) => {
                 const { angle_deg, pass_count, completion_pct, median_distance_m } = sector;
 
-                // Skip wedge if no passes or zero distance
-                if (pass_count <= 0 || median_distance_m <= 0) {
+                // Skip wedge if no passes, non-finite inputs, or zero distance
+                if (
+                  !Number.isFinite(angle_deg) ||
+                  !Number.isFinite(pass_count) ||
+                  !Number.isFinite(completion_pct) ||
+                  !Number.isFinite(median_distance_m) ||
+                  pass_count <= 0 ||
+                  median_distance_m <= 0
+                ) {
                   return null;
                 }
 
@@ -313,7 +320,10 @@ export const BoxEntriesPitchModule: React.FC<BoxEntriesPitchModuleProps> = ({
 
   const entries: BoxEntryVector[] = moduleData?.entries ?? [];
   const density = moduleData?.density ?? null;
-  const totalEntries = moduleData?.total_entries ?? entries.length;
+  const totalEntries =
+    moduleData?.total_entries != null && Number.isFinite(moduleData.total_entries)
+      ? moduleData.total_entries
+      : entries.length;
   const passesCount = entries.filter((e) => e.entry_type === 'pass').length;
   const crossesCount = entries.filter((e) => e.entry_type === 'cross').length;
   const carriesCount = entries.filter((e) => e.entry_type === 'carry').length;
@@ -561,7 +571,8 @@ const DumbbellDotPlotModule: React.FC<DumbbellDotPlotModuleProps> = ({
   const AXIS_Y = axisY;
 
   const finiteRowVals = rows.flatMap((r) => [r.home_val, r.away_val]).filter((v): v is number => v != null && Number.isFinite(v));
-  const rawMax = maxVal > 0 ? maxVal : Math.max(1, ...finiteRowVals);
+  const hasFiniteData = rows.length > 0 && finiteRowVals.length > 0;
+  const rawMax = Number.isFinite(maxVal) && maxVal > 0 ? maxVal : Math.max(1, ...finiteRowVals);
   const { maxScale, ticks } = computeDumbbellScale(rawMax);
 
   const safeMax = Math.max(1, maxScale);
@@ -585,7 +596,7 @@ const DumbbellDotPlotModule: React.FC<DumbbellDotPlotModuleProps> = ({
       </div>
 
       {/* SVG Cleveland Dot Plot */}
-      {rows.length === 0 ? (
+      {!hasFiniteData ? (
         <div className="h-[210px] flex items-center justify-center font-mono text-xs text-slate-400">
           — {emptyText} —
         </div>
@@ -672,19 +683,25 @@ export const NestedPossessionStagesModule05: React.FC<NestedPossessionStagesModu
 }) => {
   const isEs = lang === 'es';
   const stages = moduleData?.stages ?? [];
+  const isNested = moduleData?.is_nested_possession === true;
+  const title = isNested
+    ? 'Nested possession stages'
+    : isEs
+    ? 'Etapas de progresión'
+    : 'Progression stages';
   const rowStartY = stages.length <= 2 ? 54 : stages.length <= 4 ? 28 : 22;
   const rowStepY = stages.length <= 2 ? 52 : stages.length <= 4 ? 38 : 34;
   const axisY = stages.length <= 4 ? 175 : 190;
   return (
     <DumbbellDotPlotModule
       moduleNumber="05"
-      title="Nested possession stages"
+      title={title}
       subtitle={
         isEs
           ? 'Conteos auditables por etapa; eventos independientes (sin encadenamiento de posesión)'
           : 'Auditable event counts by stage; independent events (not nested possessions)'
       }
-      emptyText={isEs ? 'Sin datos de etapas de posesión' : 'No possession stages data'}
+      emptyText={isEs ? 'Sin datos de etapas de progresión' : 'No progression stages data'}
       rows={stages}
       maxVal={moduleData?.max_val ?? 1}
       rowStartY={rowStartY}

@@ -4,7 +4,7 @@ import type {
   MatchSheetModule01XgFlow,
   MatchSheetXgFlowPoint,
 } from '../../../services/api';
-import type { MatchSheet01Translations } from '../../../i18n/scoutingReport';
+import type { MatchSheet01Translations, ScoutingLang } from '../../../i18n/scoutingReport';
 import {
   PlacedGoalLabel,
   SVG_FONT_MONO,
@@ -17,6 +17,8 @@ export interface XgFlowModule01Props {
   module01: MatchSheetModule01XgFlow | null;
   fallbackXgFlow?: MatchSheetXgFlowPoint[];
   finalMinute?: number | null;
+  hasExactShotMinutes?: boolean;
+  lang?: ScoutingLang;
   homeLabel: string;
   awayLabel: string;
   homeColor: string;
@@ -38,6 +40,8 @@ export const XgFlowModule01: React.FC<XgFlowModule01Props> = ({
   module01,
   fallbackXgFlow,
   finalMinute,
+  hasExactShotMinutes,
+  lang = 'es',
   homeLabel,
   awayLabel,
   homeColor,
@@ -45,6 +49,15 @@ export const XgFlowModule01: React.FC<XgFlowModule01Props> = ({
   areColorsSimilar,
   ms,
 }) => {
+  const isEs = lang === 'es';
+  const showEstimatedNote =
+    module01?.has_exact_shot_minutes === false || hasExactShotMinutes === false;
+  const resolvedSubtitle = showEstimatedNote
+    ? isEs
+      ? 'xG acumulado por tiro | cada escalón es un remate | goles en minuto exacto, resto estimado'
+      : 'Cumulative shot xG | each step is one attempt | exact goal minutes, non-goal shots estimated'
+    : ms.module01.editorialSubtitle;
+
   const m01Points = useMemo<MatchSheetXgFlowPoint[]>(() => {
     if (module01?.points?.length) return module01.points;
     return Array.isArray(fallbackXgFlow) ? fallbackXgFlow : [];
@@ -56,21 +69,33 @@ export const XgFlowModule01: React.FC<XgFlowModule01Props> = ({
   }, [module01]);
 
   const m01MaxMin = useMemo(() => {
-    const finalM = finalMinute ?? 90;
+    const finalM = finalMinute != null && Number.isFinite(finalMinute) ? finalMinute : 90;
     const maxPointM = m01Points.reduce((acc, pt) => {
       const m = pt.effective_minute ?? pt.minute;
       return Number.isFinite(m) ? Math.max(acc, m) : acc;
     }, 90);
     const maxGoalM = m01Goals.reduce((acc, g) => {
-      const eff = g.minute + (g.minute >= 90 && g.added_time ? g.added_time : 0);
-      return Math.max(acc, eff);
+      if (!Number.isFinite(g.minute)) return acc;
+      const pUpper = (g.period || '').trim().toUpperCase();
+      const is1T = pUpper === '1T' || pUpper === '1ST';
+      const added = !is1T && g.minute >= 90 && g.added_time != null && Number.isFinite(g.added_time) && g.added_time > 0
+        ? g.added_time
+        : 0;
+      return Math.max(acc, g.minute + added);
     }, 90);
     return Math.max(90, finalM, maxPointM, maxGoalM);
   }, [finalMinute, m01Points, m01Goals]);
 
   const m01YAxis = useMemo(() => {
-    const maxPointXg = m01Points.reduce((acc, p) => Math.max(acc, p.home_xg, p.away_xg), 0);
-    const maxGoalXg = m01Goals.reduce((acc, g) => Math.max(acc, g.cum_team_xg), 0);
+    const maxPointXg = m01Points.reduce((acc, p) => {
+      const h = Number.isFinite(p.home_xg) ? p.home_xg : 0;
+      const a = Number.isFinite(p.away_xg) ? p.away_xg : 0;
+      return Math.max(acc, h, a);
+    }, 0);
+    const maxGoalXg = m01Goals.reduce(
+      (acc, g) => (Number.isFinite(g.cum_team_xg) ? Math.max(acc, g.cum_team_xg) : acc),
+      0
+    );
     return computeNiceXgAxis(Math.max(maxPointXg, maxGoalXg));
   }, [m01Points, m01Goals]);
 
@@ -107,24 +132,31 @@ export const XgFlowModule01: React.FC<XgFlowModule01Props> = ({
     const buildStepAndArea = (key: 'home_xg' | 'away_xg') => {
       const cmds: string[] = [];
       const baseY = m01XgToY(0);
+      let prevX = m01MinToX(0);
       let prevY = baseY;
-      cmds.push(`M ${m01MinToX(0).toFixed(1)} ${prevY.toFixed(1)}`);
+      cmds.push(`M ${prevX.toFixed(1)} ${prevY.toFixed(1)}`);
       for (const pt of m01Points) {
-        const x = m01MinToX(pt.effective_minute ?? pt.minute);
-        const y = m01XgToY(pt[key]);
+        const rawMin = pt.effective_minute ?? pt.minute;
+        const safeMin = Number.isFinite(rawMin) ? rawMin : 0;
+        const x = Math.max(prevX, m01MinToX(safeMin));
+        const rawVal = pt[key];
+        const y = Number.isFinite(rawVal) ? m01XgToY(rawVal) : prevY;
         cmds.push(`L ${x.toFixed(1)} ${prevY.toFixed(1)}`);
         cmds.push(`L ${x.toFixed(1)} ${y.toFixed(1)}`);
+        prevX = x;
         prevY = y;
       }
-      const endX = m01MinToX(m01MaxMin);
+      const endX = Math.max(prevX, m01MinToX(m01MaxMin));
       cmds.push(`L ${endX.toFixed(1)} ${prevY.toFixed(1)}`);
       const stepPath = cmds.join(' ');
       const areaPath = `${stepPath} L ${endX.toFixed(1)} ${baseY.toFixed(1)} Z`;
       return { stepPath, areaPath };
     };
     const last = m01Points[m01Points.length - 1];
-    let hEnd = m01XgToY(last.home_xg);
-    let aEnd = m01XgToY(last.away_xg);
+    const safeLastHome = Number.isFinite(last.home_xg) ? last.home_xg : 0;
+    const safeLastAway = Number.isFinite(last.away_xg) ? last.away_xg : 0;
+    let hEnd = m01XgToY(safeLastHome);
+    let aEnd = m01XgToY(safeLastAway);
     if (Math.abs(hEnd - aEnd) < 11) {
       if (hEnd <= aEnd) {
         hEnd -= 5.5;
@@ -177,7 +209,7 @@ export const XgFlowModule01: React.FC<XgFlowModule01Props> = ({
             </h2>
           </div>
           <p className="font-mono text-[10px] text-slate-500 mt-0.5">
-            {ms.module01.editorialSubtitle}
+            {resolvedSubtitle}
           </p>
         </div>
 
@@ -309,7 +341,7 @@ export const XgFlowModule01: React.FC<XgFlowModule01Props> = ({
               className="font-mono text-[9px] font-bold"
               fill={homeColor}
             >
-              {homeLabel} {finalHomeXg.toFixed(2)}
+              {homeLabel} {Number.isFinite(finalHomeXg) ? finalHomeXg.toFixed(2) : '—'}
             </text>
             <text
               x={M01_PAD_L + M01_PLOT_W + 8}
@@ -320,7 +352,7 @@ export const XgFlowModule01: React.FC<XgFlowModule01Props> = ({
               className="font-mono text-[9px] font-bold"
               fill={awayColor}
             >
-              {awayLabel} {finalAwayXg.toFixed(2)}
+              {awayLabel} {Number.isFinite(finalAwayXg) ? finalAwayXg.toFixed(2) : '—'}
             </text>
 
             {/* Goal circles & minute-only labels anchored at the step */}

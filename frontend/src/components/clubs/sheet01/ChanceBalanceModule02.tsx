@@ -1,6 +1,6 @@
 import React from 'react';
 import type { MatchSheetModule02ChanceBalance } from '../../../services/api';
-import type { MatchSheet01Translations } from '../../../i18n/scoutingReport';
+import type { MatchSheet01Translations, ScoutingLang } from '../../../i18n/scoutingReport';
 import { SVG_FONT_MONO, SVG_FONT_SANS, buildM02Rows } from '../matchReportSheet01Utils';
 
 export interface ChanceBalanceModule02Props {
@@ -9,6 +9,7 @@ export interface ChanceBalanceModule02Props {
   homeColor: string;
   awayColor: string;
   ms: MatchSheet01Translations;
+  lang?: ScoutingLang;
 }
 
 export const ChanceBalanceModule02: React.FC<ChanceBalanceModule02Props> = ({
@@ -17,8 +18,10 @@ export const ChanceBalanceModule02: React.FC<ChanceBalanceModule02Props> = ({
   homeColor,
   awayColor,
   ms,
+  lang = 'es',
 }) => {
-  const m02Rows = buildM02Rows(module02, ms);
+  const m02Rows = buildM02Rows(module02, ms, lang);
+  const isDerivedBigChances = module02?.big_chances_source === 'derived_xg_030';
   const BAR_X = 115;
   const BAR_MAX_W = 205;
 
@@ -34,7 +37,9 @@ export const ChanceBalanceModule02: React.FC<ChanceBalanceModule02Props> = ({
               {ms.module02.title}
             </h2>
           </div>
-          <p className="font-mono text-[10px] text-slate-500 mt-0.5">{ms.module02.subtitle}</p>
+          <p className="font-mono text-[10px] text-slate-500 mt-0.5">
+            {ms.module02.subtitle}{isDerivedBigChances ? ' · *xG≥0.30' : ''}
+          </p>
         </div>
 
         {!module02 ? (
@@ -72,6 +77,7 @@ export const ChanceBalanceModule02: React.FC<ChanceBalanceModule02Props> = ({
                   className="border-b border-slate-100 pb-1.5 last:border-b-0 last:pb-0"
                 >
                   <svg viewBox="0 0 380 26" className="w-full h-[26px] block select-none">
+                    {row.tooltip && <title>{row.tooltip}</title>}
                     <defs>
                       <pattern
                         id={hatchId}

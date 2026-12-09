@@ -26,19 +26,30 @@ export interface MatchReportSheet03Props {
   matchId: number | null;
 }
 
+const TWO_DECIMAL_KEYS = new Set(['xg_sofascore', 'xg_flashscore', 'npxg', 'xgot']);
+const EMPTY_PLACEHOLDER_RE = /^(?:-|n\/a|n\/d|\?|null)$/i;
+
 function formatDisplayValue(
   val: number | string | null | undefined,
-  unit?: string | null
+  unit?: string | null,
+  metricKey?: string
 ): string {
   if (val === null || val === undefined) return '—';
   if (typeof val === 'number') {
     if (!Number.isFinite(val)) return '—';
-    if (unit === '%') return `${val}%`;
-    if (unit === 'm') return `${val} m`;
+    if (metricKey === 'goals_prevented') {
+      const normalized = Math.abs(val) < 0.005 ? 0 : val;
+      return normalized >= 0 ? `+${normalized.toFixed(2)}` : normalized.toFixed(2);
+    }
+    if (metricKey && TWO_DECIMAL_KEYS.has(metricKey)) {
+      return val.toFixed(2);
+    }
+    if (unit === '%') return `${val.toFixed(1)}%`;
+    if (unit === 'm') return `${val.toFixed(1)} m`;
     return String(val);
   }
   const trimmed = val.trim();
-  if (trimmed === '' || trimmed === '-' || trimmed.toLowerCase() === 'null') return '—';
+  if (trimmed === '' || EMPTY_PLACEHOLDER_RE.test(trimmed)) return '—';
   return trimmed;
 }
 
@@ -109,8 +120,8 @@ const DataHubRow: React.FC<DataHubRowProps> = ({ row, homeColor, awayColor }) =>
   return (
     <div className="py-1.5 border-b border-slate-100 flex items-center justify-between text-xs">
       {/* Valor Local (izquierda) */}
-      <span className="w-[60px] text-right font-mono font-bold text-slate-800 shrink-0">
-        {formatDisplayValue(row.home_val, row.unit)}
+      <span className="min-w-[74px] whitespace-nowrap text-right font-mono font-bold text-slate-800 shrink-0">
+        {formatDisplayValue(row.home_val, row.unit, row.key)}
       </span>
 
       {/* Columna Central (métrica y fuente) */}
@@ -147,8 +158,8 @@ const DataHubRow: React.FC<DataHubRowProps> = ({ row, homeColor, awayColor }) =>
       </div>
 
       {/* Valor Visitante (derecha) */}
-      <span className="w-[60px] text-left font-mono font-bold text-slate-800 shrink-0">
-        {formatDisplayValue(row.away_val, row.unit)}
+      <span className="min-w-[74px] whitespace-nowrap text-left font-mono font-bold text-slate-800 shrink-0">
+        {formatDisplayValue(row.away_val, row.unit, row.key)}
       </span>
     </div>
   );
@@ -157,13 +168,15 @@ const DataHubRow: React.FC<DataHubRowProps> = ({ row, homeColor, awayColor }) =>
 export const MatchReportSheet03: React.FC<MatchReportSheet03Props> = ({ matchId }) => {
   const sheetRef = useRef<HTMLDivElement>(null);
   const [isExporting, setIsExporting] = useState(false);
+  const [exportError, setExportError] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copyError, setCopyError] = useState(false);
   const { lang, setLang, t } = useScoutingLanguage();
 
   const { data, isLoading, isError, error, refetch } = useQuery<MatchSheet03DataHubResponse>({
     queryKey: ['matches', matchId, 'sheet-03-datahub'],
     queryFn: () => getMatchSheet03DataHub(matchId!),
-    enabled: Boolean(matchId),
+    enabled: Boolean(matchId && Number.isFinite(matchId)),
     staleTime: 1000 * 60 * 10,
   });
 
@@ -184,12 +197,15 @@ export const MatchReportSheet03: React.FC<MatchReportSheet03Props> = ({ matchId 
   const handleCopyClipboard = async () => {
     if (!data) return;
     try {
+      setCopyError(false);
       const text = formatMatchReportText(data, isEs) || data.clipboard_text || '';
       await navigator.clipboard.writeText(text);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch (err) {
       console.error('Error al copiar al portapapeles:', err);
+      setCopyError(true);
+      setTimeout(() => setCopyError(false), 2500);
     }
   };
 
@@ -199,6 +215,7 @@ export const MatchReportSheet03: React.FC<MatchReportSheet03Props> = ({ matchId 
 
     try {
       setIsExporting(true);
+      setExportError(false);
 
       if (document.fonts?.ready) {
         await document.fonts.ready;
@@ -254,6 +271,8 @@ export const MatchReportSheet03: React.FC<MatchReportSheet03Props> = ({ matchId 
       link.click();
     } catch (err) {
       console.error('Error exporting Match Report Sheet 03 PNG:', err);
+      setExportError(true);
+      setTimeout(() => setExportError(false), 2500);
     } finally {
       setIsExporting(false);
     }
@@ -278,7 +297,7 @@ export const MatchReportSheet03: React.FC<MatchReportSheet03Props> = ({ matchId 
     );
   }
 
-  if (isError || !data) {
+  if (isError || !data || !data.metadata?.home_team || !data.metadata?.away_team) {
     return (
       <div className="bg-white border border-rose-200 p-8 flex flex-col items-center justify-center gap-3 text-rose-700">
         <AlertCircle className="w-8 h-8 text-rose-500" />
@@ -313,9 +332,7 @@ export const MatchReportSheet03: React.FC<MatchReportSheet03Props> = ({ matchId 
   const { homeColor, awayColor } = palette;
   const homeCrest = getTeamCrestUrl(home_team.team_id, home_team.logo_url ?? undefined);
   const awayCrest = getTeamCrestUrl(away_team.team_id, away_team.logo_url ?? undefined);
-  const formattedDate = formatEditorialDate(metadata.match_date, [
-    'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Set', 'Oct', 'Nov', 'Dic'
-  ]);
+  const formattedDate = formatEditorialDate(metadata.match_date, t.matchSheet01.months);
 
   return (
     <div className="w-full flex flex-col items-center pb-12">
@@ -351,7 +368,9 @@ export const MatchReportSheet03: React.FC<MatchReportSheet03Props> = ({ matchId 
             className="border border-slate-300 text-slate-700 bg-white hover:bg-slate-50 text-xs font-semibold px-3 py-1.5 rounded transition cursor-pointer flex items-center gap-1.5"
           >
             <span>
-              {copied
+              {copyError
+                ? (isEs ? 'Error al copiar' : 'Copy failed')
+                : copied
                 ? (isEs ? 'Copiado al portapapeles' : 'Copied to clipboard')
                 : (isEs ? 'Copiar estadísticas' : 'Copy statistics')}
             </span>
@@ -370,7 +389,13 @@ export const MatchReportSheet03: React.FC<MatchReportSheet03Props> = ({ matchId 
           ) : (
             <Download className="w-3.5 h-3.5" />
           )}
-          <span>{isExporting ? (isEs ? 'EXPORTANDO...' : 'EXPORTING...') : (isEs ? 'EXPORTAR PNG' : 'EXPORT PNG')}</span>
+          <span>
+            {exportError
+              ? (isEs ? 'ERROR AL EXPORTAR' : 'EXPORT FAILED')
+              : isExporting
+              ? (isEs ? 'EXPORTANDO...' : 'EXPORTING...')
+              : (isEs ? 'EXPORTAR PNG' : 'EXPORT PNG')}
+          </span>
         </button>
       </div>
 
@@ -403,6 +428,9 @@ export const MatchReportSheet03: React.FC<MatchReportSheet03Props> = ({ matchId 
               <img
                 src={getTeamCrestUrl(home_team.team_id, home_team.logo_url ?? undefined)}
                 alt={home_team.name}
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
                 className="w-9 h-9 object-contain shrink-0"
               />
               <span className="text-lg font-bold text-slate-900 truncate">
@@ -428,6 +456,9 @@ export const MatchReportSheet03: React.FC<MatchReportSheet03Props> = ({ matchId 
               <img
                 src={getTeamCrestUrl(away_team.team_id, away_team.logo_url ?? undefined)}
                 alt={away_team.name}
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
                 className="w-9 h-9 object-contain shrink-0"
               />
             </div>

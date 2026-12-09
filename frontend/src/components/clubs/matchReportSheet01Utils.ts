@@ -3,7 +3,7 @@ import {
   MatchSheetModule02ChanceBalance,
   MatchSheetModule06TeamStats,
 } from '../../services/api';
-import { MatchSheet01Translations } from '../../i18n/scoutingReport';
+import { MatchSheet01Translations, ScoutingLang } from '../../i18n/scoutingReport';
 import { TEAM_COLORS, getTeamThemeColor } from '../../utils/teams';
 
 export const SVG_FONT_SANS = "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
@@ -44,7 +44,8 @@ export function formatShortPlayerName(fullName: string | null): string {
 }
 
 export function getShotBubbleRadius(xg: number): number {
-  return Math.max(4.2, Math.min(14.5, Math.sqrt(Math.max(0.015, xg)) * 21));
+  const safeXg = Number.isFinite(xg) ? xg : 0.015;
+  return Math.max(4.2, Math.min(14.5, Math.sqrt(Math.max(0.015, safeXg)) * 21));
 }
 
 export function buildStarPoints(cx: number, cy: number, outerR: number, innerR: number): string {
@@ -255,15 +256,24 @@ export function computeGoalLabelLayout(
     return 3;
   };
 
-  const indexed = goals.map((goal, idx) => ({ goal, idx }));
+  const indexed = goals.map((goal, idx) => {
+    const pRank = periodRank(goal.period);
+    const safeMin = Number.isFinite(goal.minute) ? goal.minute : 0;
+    const safeAdded =
+      goal.added_time != null && Number.isFinite(goal.added_time) && goal.added_time > 0
+        ? goal.added_time
+        : 0;
+    const sortEffMin =
+      pRank === 1 && safeMin === 45 && safeAdded > 0
+        ? 45 + Math.min(safeAdded, 5) * 0.15
+        : safeMin + safeAdded;
+    return { goal, idx, pRank, safeMin, safeAdded, sortEffMin };
+  });
   indexed.sort((a, b) => {
-    const prA = periodRank(a.goal.period);
-    const prB = periodRank(b.goal.period);
-    if (prA !== prB) return prA - prB;
-    if (a.goal.minute !== b.goal.minute) return a.goal.minute - b.goal.minute;
-    const addA = a.goal.added_time != null ? a.goal.added_time : 0;
-    const addB = b.goal.added_time != null ? b.goal.added_time : 0;
-    if (addA !== addB) return addA - addB;
+    if (a.pRank !== b.pRank) return a.pRank - b.pRank;
+    if (a.sortEffMin !== b.sortEffMin) return a.sortEffMin - b.sortEffMin;
+    if (a.safeMin !== b.safeMin) return a.safeMin - b.safeMin;
+    if (a.safeAdded !== b.safeAdded) return a.safeAdded - b.safeAdded;
     return a.idx - b.idx;
   });
 
@@ -272,27 +282,23 @@ export function computeGoalLabelLayout(
   const MIN_GAP_X = 4;
   const MIN_GAP_Y = 12;
 
-  return indexed.map(({ goal }) => {
-    const key = `${goal.period || '2T'}-${goal.minute}-${goal.added_time ?? 'null'}`;
+  return indexed.map(({ goal, pRank, safeMin, safeAdded }) => {
+    const key = `${goal.period || '2T'}-${safeMin}-${safeAdded || 'null'}`;
     const occ = sameMinCounts.get(key) ?? 0;
     sameMinCounts.set(key, occ + 1);
 
-    let effectiveMin = goal.minute;
-    if (goal.added_time !== null && goal.added_time > 0) {
-      const pUpper = (goal.period || '').toUpperCase();
-      if (goal.minute === 45 && (pUpper === '1T' || pUpper === '1ST')) {
-        effectiveMin = Number((45 + Math.min(goal.added_time, 5) * 0.15).toFixed(2));
+    let effectiveMin = safeMin;
+    if (safeAdded > 0) {
+      if (safeMin === 45 && pRank === 1) {
+        effectiveMin = Number((45 + Math.min(safeAdded, 5) * 0.15).toFixed(2));
       } else {
-        effectiveMin = goal.minute + goal.added_time;
+        effectiveMin = safeMin + safeAdded;
       }
     } else if (occ > 0) {
-      effectiveMin = goal.minute + occ * 0.9;
+      effectiveMin = safeMin + occ * 0.9;
     }
 
-    const minuteText =
-      goal.added_time !== null && goal.added_time > 0
-        ? `${goal.minute}+${goal.added_time}'`
-        : `${goal.minute}'`;
+    const minuteText = safeAdded > 0 ? `${safeMin}+${safeAdded}'` : `${safeMin}'`;
 
     let labelText = minuteText;
     if (goal.incident_type === 'ownGoal' && tags?.ownGoalTag) {
@@ -303,7 +309,8 @@ export function computeGoalLabelLayout(
 
     const halfW = Math.max(12, labelText.length * 3.2);
     const gx = minToX(effectiveMin);
-    const gy = xgToY(goal.cum_team_xg);
+    const safeCumXg = Number.isFinite(goal.cum_team_xg) ? goal.cum_team_xg : 0;
+    const gy = xgToY(safeCumXg);
     const lx = Math.max(minLx + halfW - 12, Math.min(maxLx - halfW + 12, gx));
 
     const candidates: Array<{ ly: number; stepLevel: number; direction: 'up' | 'down' }> = [
@@ -354,8 +361,10 @@ export function computeGoalLabelLayout(
 
 export function buildM02Rows(
   module02: MatchSheetModule02ChanceBalance | null,
-  ms: MatchSheet01Translations
+  ms: MatchSheet01Translations,
+  lang: ScoutingLang = 'es'
 ) {
+  const isDerivedBigChances = module02?.big_chances_source === 'derived_xg_030';
   return [
     {
       key: 'goals',
@@ -364,6 +373,7 @@ export function buildM02Rows(
       awayVal: module02?.away?.goals ?? null,
       format: (v: number | null) => formatNullableInt(v),
       fixedMax: null as number | null,
+      tooltip: undefined as string | undefined,
     },
     {
       key: 'xg_per_shot',
@@ -372,14 +382,20 @@ export function buildM02Rows(
       awayVal: module02?.away?.xg_per_shot ?? null,
       format: (v: number | null) => formatNullableDecimal(v, 2),
       fixedMax: null as number | null,
+      tooltip: undefined as string | undefined,
     },
     {
       key: 'big_chances',
-      label: ms.module02.metrics.bigChances,
+      label: isDerivedBigChances ? `${ms.module02.metrics.bigChances}*` : ms.module02.metrics.bigChances,
       homeVal: module02?.home?.big_chances ?? null,
       awayVal: module02?.away?.big_chances ?? null,
       format: (v: number | null) => formatNullableInt(v),
       fixedMax: null as number | null,
+      tooltip: isDerivedBigChances
+        ? lang === 'es'
+          ? 'Grandes ocasiones estimadas por proxy (xG ≥ 0.30)'
+          : 'Big chances derived via xG ≥ 0.30 proxy'
+        : undefined,
     },
     {
       key: 'box_entries',
@@ -388,6 +404,7 @@ export function buildM02Rows(
       awayVal: module02?.away?.box_entries ?? null,
       format: (v: number | null) => formatNullableInt(v),
       fixedMax: null as number | null,
+      tooltip: undefined as string | undefined,
     },
     {
       key: 'field_tilt_pct',
@@ -397,6 +414,7 @@ export function buildM02Rows(
       format: (v: number | null) =>
         v === null || v === undefined || !Number.isFinite(v) ? '—' : `${v.toFixed(1)}%`,
       fixedMax: 100 as number | null,
+      tooltip: undefined as string | undefined,
     },
     {
       key: 'deep_completions',
@@ -405,6 +423,7 @@ export function buildM02Rows(
       awayVal: module02?.away?.deep_completions ?? null,
       format: (v: number | null) => formatNullableInt(v),
       fixedMax: null as number | null,
+      tooltip: undefined as string | undefined,
     },
   ];
 }

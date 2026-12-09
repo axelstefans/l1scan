@@ -37,8 +37,16 @@ export const ClubMatchReportView: React.FC<ClubMatchReportViewProps> = ({
               PARTIDO SELECCIONADO
             </span>
             <select
-              value={validReportMatchId || ''}
-              onChange={(e) => setReportMatchId(Number(e.target.value))}
+              value={validReportMatchId ?? ''}
+              onChange={(e) => {
+                const raw = e.target.value;
+                if (!raw) {
+                  setReportMatchId(null);
+                  return;
+                }
+                const parsed = Number(raw);
+                setReportMatchId(Number.isFinite(parsed) && parsed > 0 ? parsed : null);
+              }}
               disabled={isLoadingMatches || !matches || matches.length === 0}
               className="px-3 py-1.5 bg-slate-50 border border-slate-300 rounded-md text-xs font-mono font-medium text-slate-900 focus:outline-none focus:ring-1 focus:ring-slate-900 focus:border-slate-900 cursor-pointer min-w-[300px] sm:min-w-[430px]"
             >

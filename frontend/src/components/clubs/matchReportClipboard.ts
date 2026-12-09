@@ -3,22 +3,24 @@ import {
   PlayerMatchPerformance,
   CardIncident,
   DataHubMetricRow,
-  GoalIncident,
 } from '../../services/api';
+
+const EMPTY_PLACEHOLDER_RE = /^(?:-|n\/a|n\/d|\?|null)$/i;
 
 /**
  * Truncates or formats long player names for fixed-width text export.
  */
 function formatPlayerName(name: string, maxLen: number = 20): string {
-  if (!name) return 'N/A';
-  if (name.length <= maxLen) return name;
-  const parts = name.trim().split(/\s+/);
+  const clean = (name || '').trim();
+  if (!clean) return '—';
+  if (clean.length <= maxLen) return clean;
+  const parts = clean.split(/\s+/);
   if (parts.length > 1) {
     const abbr = `${parts[0][0]}. ${parts.slice(1).join(' ')}`;
     if (abbr.length <= maxLen) return abbr;
     return abbr.slice(0, maxLen - 1) + '…';
   }
-  return name.slice(0, maxLen - 1) + '…';
+  return clean.slice(0, maxLen - 1) + '…';
 }
 
 /**
@@ -26,10 +28,37 @@ function formatPlayerName(name: string, maxLen: number = 20): string {
  */
 function getCardLabel(cardType: string, isEs: boolean): string {
   const ct = (cardType || '').toLowerCase();
-  if (ct.includes('red') || ct === 'red' || ct === 'yellowred' || ct === 'secondyellow') {
+  if (ct === 'yellowred' || ct === 'secondyellow') {
+    return isEs ? 'DOBLE AMARILLA / ROJA' : 'SECOND YELLOW / RED';
+  }
+  if (ct.includes('red') || ct === 'red') {
     return isEs ? 'ROJA' : 'RED';
   }
   return isEs ? 'AMARILLA' : 'YELLOW';
+}
+
+function getCardShortCode(cardType: string, isEs: boolean): string {
+  const ct = (cardType || '').toLowerCase();
+  if (ct === 'yellowred' || ct === 'secondyellow') {
+    return isEs ? '2A/TR' : '2Y/RC';
+  }
+  if (ct.includes('red') || ct === 'red') {
+    return isEs ? 'TR' : 'RC';
+  }
+  return isEs ? 'TA' : 'YC';
+}
+
+function formatCardMinuteDisplay(c: CardIncident, isEs: boolean): string {
+  const isPostMatch = Boolean(c.is_post_match) || c.minute < 0;
+  if (isPostMatch) {
+    const disp = (c.minute_display || '').trim();
+    return disp && !disp.startsWith('-') ? disp : (isEs ? 'Final' : 'FT');
+  }
+  if (c.minute_display && !c.minute_display.trim().startsWith('-')) {
+    return c.minute_display.trim();
+  }
+  const extraMin = c.extra_minute != null && Number.isFinite(c.extra_minute) && c.extra_minute > 0 ? c.extra_minute : 0;
+  return extraMin > 0 ? `${c.minute}+${extraMin}'` : `${c.minute}'`;
 }
 
 /**
@@ -47,7 +76,7 @@ function sanitizeDisplay(
   val: number | string | null | undefined,
   fallback: string = '—'
 ): string {
-  if (val === null || val === undefined || val === '' || val === '-' || val === 'N/A') {
+  if (val === null || val === undefined) {
     return fallback;
   }
   if (typeof val === 'number') {
@@ -55,7 +84,7 @@ function sanitizeDisplay(
     return String(val);
   }
   const trimmed = String(val).trim();
-  if (trimmed === '' || trimmed.toLowerCase() === 'null') return fallback;
+  if (trimmed === '' || EMPTY_PLACEHOLDER_RE.test(trimmed)) return fallback;
   return trimmed;
 }
 
@@ -68,20 +97,11 @@ function toFiniteNumber(val: number | string | null | undefined): number | null 
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function sumPlayerStat(
-  players: PlayerMatchPerformance[],
-  getter: (p: PlayerMatchPerformance) => number | null | undefined
-): number | null {
-  let total = 0;
-  let hasAny = false;
-  for (const p of players) {
-    const val = getter(p);
-    if (val != null && Number.isFinite(val)) {
-      total += val;
-      hasAny = true;
-    }
-  }
-  return hasAny ? total : null;
+function formatSigned2(val: number | string | null | undefined): string {
+  const n = toFiniteNumber(val);
+  if (n === null) return '—';
+  const normalized = Math.abs(n) < 0.005 ? 0 : n;
+  return normalized >= 0 ? `+${normalized.toFixed(2)}` : normalized.toFixed(2);
 }
 
 function getPeriodRank(period?: string | null, fallbackMinute?: number): number {
@@ -92,13 +112,6 @@ function getPeriodRank(period?: string | null, fallbackMinute?: number): number 
   return 3;
 }
 
-function isFirstHalfGoal(g: GoalIncident): boolean {
-  const p = (g.period || '').trim().toUpperCase();
-  if (p === '1T' || p === '1ST') return true;
-  if (p === '2T' || p === '2ND') return false;
-  return g.minute <= 45;
-}
-
 function formatSubMinute(minute: number, extraMinute?: number | null): string {
   return extraMinute != null && Number.isFinite(extraMinute) && extraMinute > 0
     ? `${minute}+${extraMinute}'`
@@ -107,16 +120,16 @@ function formatSubMinute(minute: number, extraMinute?: number | null): string {
 
 /**
  * Formats an individual player row with all performance columns,
- * including FAL/REC (fouls / was_fouled) and TAR (🟨 37' / 🟥 82').
+ * including FAL/REC (fouls / was_fouled) and TAR (TA 37' / TR 82').
  */
 function formatPlayerRow(
   p: PlayerMatchPerformance,
   cardIncidents: CardIncident[] = [],
   isEs: boolean = true
 ): string {
-  const dor = p.jersey_number != null ? String(p.jersey_number) : '—';
-  const name = formatPlayerName(p.name || 'N/A', 20);
-  const pos = (p.position || 'N/A').trim().slice(0, 3);
+  const dor = p.jersey_number != null && Number.isFinite(p.jersey_number) ? String(p.jersey_number) : '—';
+  const name = formatPlayerName(p.name || '', 20);
+  const pos = (p.position || '—').trim().slice(0, 3);
   const mins = p.minutes_played != null && Number.isFinite(p.minutes_played) ? `${p.minutes_played}'` : '—';
   const rat = p.sofascore_rating != null && Number.isFinite(p.sofascore_rating) ? p.sofascore_rating.toFixed(1) : '—';
   const g = p.goals != null && Number.isFinite(p.goals) ? String(p.goals) : '—';
@@ -133,18 +146,31 @@ function formatPlayerRow(
     sh = sot != null && Number.isFinite(sot) ? `${tot}(${sot})` : `${tot}(—)`;
   }
 
-  // Pases: comp (pct%)
+  // Pases: comp (pct%) aligned with Sheet 03 player table & backend
   const pComp = p.passes_completed != null && Number.isFinite(p.passes_completed) ? p.passes_completed : null;
   const pTot = p.passes_total != null && Number.isFinite(p.passes_total) ? p.passes_total : null;
-  const pct = p.accurate_passes_pct;
+  const rawPct = p.accurate_passes_pct != null && Number.isFinite(p.accurate_passes_pct) ? p.accurate_passes_pct : null;
+  const pctVal =
+    rawPct != null
+      ? Math.round(rawPct)
+      : pTot != null && pTot > 0 && pComp != null
+      ? Math.round((pComp * 100) / pTot)
+      : null;
+
   let pas = '—';
   if (pTot != null && pTot > 0 && pComp != null && pComp > 0) {
-    const pctVal = pct != null && Number.isFinite(pct) ? Math.round(pct) : Math.round((pComp * 100) / pTot);
-    pas = `${pComp} (${pctVal}%)`;
+    pas = pctVal != null ? `${pComp} (${pctVal}%)` : `${pComp}`;
   } else if (pTot != null && pTot > 0 && pComp === 0) {
-    pas = '0 (0%)';
+    pas =
+      pctVal != null && pctVal > 0
+        ? `${Math.max(1, Math.round((pTot * pctVal) / 100))} (${pctVal}%)`
+        : '0 (0%)';
   } else if (pComp != null && pComp > 0) {
-    pas = String(pComp);
+    pas = pctVal != null && pctVal > 0 ? `${pComp} (${pctVal}%)` : `${pComp}`;
+  } else if (pctVal != null && pctVal > 0) {
+    pas = `${pctVal}%`;
+  } else if (rawPct === 0) {
+    pas = '0 (0%)';
   }
 
   // Recuperaciones / Entradas
@@ -157,16 +183,15 @@ function formatPlayerRow(
   const wfValid = p.was_fouled != null && Number.isFinite(p.was_fouled);
   const falRec = !fValid && !wfValid ? '—' : `${fValid ? p.fouls : '—'}/${wfValid ? p.was_fouled : '—'}`;
 
-  // Distintivo de tarjetas recibidas en el partido (TAR)
+  // Distintivo de tarjetas recibidas en el partido (TAR, sin emojis)
   const playerCards = cardIncidents.filter((c) => c.player_id === p.player_id);
   let tar = '—';
   if (playerCards.length > 0) {
     tar = playerCards
       .map((c) => {
-        const isRed = (c.card_type || '').toLowerCase().includes('red');
-        const icon = isRed ? '🟥' : '🟨';
-        const m = c.minute_display || (c.extra_minute ? `${c.minute}+${c.extra_minute}'` : `${c.minute}'`);
-        return `${icon} ${m}`;
+        const code = getCardShortCode(c.card_type, isEs);
+        const m = formatCardMinuteDisplay(c, isEs);
+        return `${code} ${m}`;
       })
       .join(' ');
   }
@@ -278,45 +303,43 @@ export function formatMatchReportText(
   ) =>
     `${(h == null ? '—' : String(h)).padStart(8, ' ')}    ${lbl.padEnd(28, ' ')}    ${(a == null ? '—' : String(a)).padStart(8, ' ')}`;
 
-  // 0. AGREGACIONES INDIVIDUALES EN MEMORIA (ESTRICTAMENTE NULL-SAFE)
-  const homePlayerShotsSum = sumPlayerStat(home_players, (p) => p.total_shots);
-  const homePlayerSotSum = sumPlayerStat(home_players, (p) => p.shots_on_target);
-  const awayPlayerShotsSum = sumPlayerStat(away_players, (p) => p.total_shots);
-  const awayPlayerSotSum = sumPlayerStat(away_players, (p) => p.shots_on_target);
-
-  const homePassesTotalSum = sumPlayerStat(home_players, (p) => p.passes_total);
-  const homePassesCompSum = sumPlayerStat(home_players, (p) => p.passes_completed);
-  const awayPassesTotalSum = sumPlayerStat(away_players, (p) => p.passes_total);
-  const awayPassesCompSum = sumPlayerStat(away_players, (p) => p.passes_completed);
-
-  const homeKeyPassesSum = sumPlayerStat(home_players, (p) => p.key_passes);
-  const awayKeyPassesSum = sumPlayerStat(away_players, (p) => p.key_passes);
-
-  const homeInterceptionsSum = sumPlayerStat(home_players, (p) => p.interceptions);
-  const awayInterceptionsSum = sumPlayerStat(away_players, (p) => p.interceptions);
-
-  const homeTacklesSum = sumPlayerStat(home_players, (p) => p.tackles);
-  const awayTacklesSum = sumPlayerStat(away_players, (p) => p.tackles);
-
-  // 1. ENCABEZADO PRINCIPAL DEL PARTIDO
-  const matchDate = (metadata.match_date || '').slice(0, 10);
-  const headerLines = [
-    `${isEs ? 'REPORTE ESTADÍSTICO' : 'MATCH REPORT'}: ${homeName} ${homeScore} - ${awayScore} ${awayName}`,
-    `${isEs ? 'Competición' : 'Competition'}: ${metadata.tournament || '—'} | ${isEs ? 'Jornada' : 'Round'}: ${metadata.round ?? '—'} | ${isEs ? 'Fecha' : 'Date'}: ${matchDate || '—'}`,
-    data.venue?.stadium
-      ? `${isEs ? 'Sede' : 'Venue'}: ${data.venue.stadium} (${data.venue.city || '—'}, ${data.venue.altitude != null ? `${data.venue.altitude} m` : '—'}, ${data.venue.surface || '—'})`
-      : `${isEs ? 'Sede' : 'Venue'}: —`,
-    data.referee?.name
-      ? `${isEs ? 'Árbitro' : 'Referee'}: ${data.referee.name} (${data.referee.sample_matches != null ? data.referee.sample_matches : '—'} ${isEs ? 'partidos' : 'matches'}, ${data.referee.yellow_cards_per_match ?? '—'} AM/p, ${data.referee.red_cards_per_match ?? '—'} RO/p)`
-      : `${isEs ? 'Árbitro' : 'Referee'}: —`,
-  ];
-
   const fmt2 = (val: number | string | null | undefined): string => {
     const n = toFiniteNumber(val);
     return n != null ? n.toFixed(2) : '—';
   };
+  const fmt1 = (val: number | string | null | undefined): string => {
+    const n = toFiniteNumber(val);
+    return n != null ? n.toFixed(1) : '—';
+  };
+  const fmtPct1 = (val: number | string | null | undefined): string => {
+    const n = toFiniteNumber(val);
+    return n != null ? `${n.toFixed(1)}%` : '—';
+  };
 
-  // 2. MÉTRICAS COMPARATIVAS DE EQUIPO (PRESERVACIÓN ESTRICTA DE NULL -> '—')
+  // 1. ENCABEZADO PRINCIPAL DEL PARTIDO
+  const matchDate = (metadata.match_date || '').slice(0, 10);
+  const venueAltStr =
+    data.venue?.altitude != null && Number.isFinite(data.venue.altitude)
+      ? `${data.venue.altitude} m`
+      : '—';
+  const refMatchesStr =
+    data.referee?.sample_matches != null && Number.isFinite(data.referee.sample_matches)
+      ? String(data.referee.sample_matches)
+      : '—';
+  const refYcStr = fmt2(data.referee?.yellow_cards_per_match);
+  const refRcStr = fmt2(data.referee?.red_cards_per_match);
+  const headerLines = [
+    `${isEs ? 'REPORTE ESTADÍSTICO' : 'MATCH REPORT'}: ${homeName} ${homeScore} - ${awayScore} ${awayName}`,
+    `${isEs ? 'Competición' : 'Competition'}: ${metadata.tournament || '—'} | ${isEs ? 'Jornada' : 'Round'}: ${metadata.round ?? '—'} | ${isEs ? 'Fecha' : 'Date'}: ${matchDate || '—'}`,
+    data.venue?.stadium
+      ? `${isEs ? 'Sede' : 'Venue'}: ${data.venue.stadium} (${data.venue.city || '—'}, ${venueAltStr}, ${data.venue.surface || '—'})`
+      : `${isEs ? 'Sede' : 'Venue'}: —`,
+    data.referee?.name
+      ? `${isEs ? 'Árbitro' : 'Referee'}: ${data.referee.name} (${refMatchesStr} ${isEs ? 'partidos' : 'matches'}, ${refYcStr} AM/p, ${refRcStr} RO/p)`
+      : `${isEs ? 'Árbitro' : 'Referee'}: —`,
+  ];
+
+  // 2. MÉTRICAS COMPARATIVAS DE EQUIPO (PRESERVACIÓN ESTRICTA DE NULL -> '—', SIN FALLBACKS DE JUGADORES)
   const xgSofaRow = getMetricRow(data.attack_metrics, 'xg_sofascore') || getMetricRow(data.attack_metrics, 'xg_for');
   const xgFlashRow = getMetricRow(data.attack_metrics, 'xg_flashscore') || getMetricRow(data.attack_metrics, 'xg');
   const npxgRow = getMetricRow(data.attack_metrics, 'npxg') || getMetricRow(data.attack_metrics, 'npxg_for');
@@ -329,20 +352,22 @@ export function formatMatchReportText(
   const outBoxRow = getMetricRow(data.attack_metrics, 'shots_outside_box');
   const distRow = getMetricRow(data.attack_metrics, 'avg_shot_distance');
 
-  const hShotsTot = toFiniteNumber(shotsTotalRow?.home_val) ?? homePlayerShotsSum;
-  const aShotsTot = toFiniteNumber(shotsTotalRow?.away_val) ?? awayPlayerShotsSum;
-  const hSot = toFiniteNumber(sotRow?.home_val) ?? homePlayerSotSum;
-  const aSot = toFiniteNumber(sotRow?.away_val) ?? awayPlayerSotSum;
+  const hShotsTot = toFiniteNumber(shotsTotalRow?.home_val);
+  const aShotsTot = toFiniteNumber(shotsTotalRow?.away_val);
+  const hSot = toFiniteNumber(sotRow?.home_val);
+  const aSot = toFiniteNumber(sotRow?.away_val);
   const hOff = toFiniteNumber(offTargetRow?.home_val);
   const aOff = toFiniteNumber(offTargetRow?.away_val);
   const hBlk = toFiniteNumber(blockedRow?.home_val);
   const aBlk = toFiniteNumber(blockedRow?.away_val);
-  const hDist = toFiniteNumber(distRow?.home_val) != null ? `${distRow?.home_val} m` : '—';
-  const aDist = toFiniteNumber(distRow?.away_val) != null ? `${distRow?.away_val} m` : '—';
+  const hDistNum = toFiniteNumber(distRow?.home_val);
+  const aDistNum = toFiniteNumber(distRow?.away_val);
+  const hDist = hDistNum != null ? `${fmt1(hDistNum)} m` : '—';
+  const aDist = aDistNum != null ? `${fmt1(aDistNum)} m` : '—';
 
   const chanceLines = [
     isEs ? '-- CALIDAD DE OCASIONES Y REMATE -----------------' : '-- CHANCE QUALITY & SHOOTING --------------------',
-    rFmt(fmt2(xgSofaRow?.home_val), 'xG (Sofascore)', fmt2(xgSofaRow?.away_val)),
+    rFmt(fmt2(xgSofaRow?.home_val), 'xG (L1Scan)', fmt2(xgSofaRow?.away_val)),
     rFmt(fmt2(xgFlashRow?.home_val), 'xG (Flashscore)', fmt2(xgFlashRow?.away_val)),
     rFmt(fmt2(npxgRow?.home_val), 'npxG (Sin Penales)', fmt2(npxgRow?.away_val)),
     rFmt(fmt2(xgotRow?.home_val), 'xGOT', fmt2(xgotRow?.away_val)),
@@ -360,40 +385,38 @@ export function formatMatchReportText(
   ];
 
   const possRow = getMetricRow(data.passing_metrics, 'possession');
-  const hPossNum = toFiniteNumber(possRow?.home_val);
-  const aPossNum = toFiniteNumber(possRow?.away_val);
-  const hPoss = hPossNum != null ? `${Math.round(hPossNum)}%` : '—';
-  const aPoss = aPossNum != null ? `${Math.round(aPossNum)}%` : '—';
+  const hPoss = fmtPct1(possRow?.home_val);
+  const aPoss = fmtPct1(possRow?.away_val);
 
-  // Pases Totales y Completados (sin coerción null -> 0)
+  // Pases Totales y Completados (estrictamente desde passing_metrics, sin coerción null -> 0)
   const passesTotRow = getMetricRow(data.passing_metrics, 'passes_total');
   const passesCompRow = getMetricRow(data.passing_metrics, 'passes_completed');
 
-  const hPassTot = toFiniteNumber(passesTotRow?.home_val) ?? (homePassesTotalSum != null && homePassesTotalSum > 0 ? homePassesTotalSum : null);
-  const aPassTot = toFiniteNumber(passesTotRow?.away_val) ?? (awayPassesTotalSum != null && awayPassesTotalSum > 0 ? awayPassesTotalSum : null);
-  const hPassComp = toFiniteNumber(passesCompRow?.home_val) ?? (homePassesCompSum != null && homePassesCompSum > 0 ? homePassesCompSum : null);
-  const aPassComp = toFiniteNumber(passesCompRow?.away_val) ?? (awayPassesCompSum != null && awayPassesCompSum > 0 ? awayPassesCompSum : null);
+  const hPassTot = toFiniteNumber(passesTotRow?.home_val);
+  const aPassTot = toFiniteNumber(passesTotRow?.away_val);
+  const hPassComp = toFiniteNumber(passesCompRow?.home_val);
+  const aPassComp = toFiniteNumber(passesCompRow?.away_val);
 
   const passAccRow = getMetricRow(data.passing_metrics, 'pass_accuracy_pct');
   const hPassAccNum = toFiniteNumber(passAccRow?.home_val);
   const aPassAccNum = toFiniteNumber(passAccRow?.away_val);
   const hPassAcc =
     hPassAccNum != null
-      ? `${Math.round(hPassAccNum)}%`
+      ? `${hPassAccNum.toFixed(1)}%`
       : hPassTot != null && hPassTot > 0 && hPassComp != null
-      ? `${Math.round((hPassComp * 100) / hPassTot)}%`
+      ? `${((hPassComp * 100) / hPassTot).toFixed(1)}%`
       : '—';
   const aPassAcc =
     aPassAccNum != null
-      ? `${Math.round(aPassAccNum)}%`
+      ? `${aPassAccNum.toFixed(1)}%`
       : aPassTot != null && aPassTot > 0 && aPassComp != null
-      ? `${Math.round((aPassComp * 100) / aPassTot)}%`
+      ? `${((aPassComp * 100) / aPassTot).toFixed(1)}%`
       : '—';
 
-  // Pases clave
+  // Pases clave (estrictamente desde passing_metrics, alineado con pantalla)
   const keyPassRow = getMetricRow(data.passing_metrics, 'key_passes');
-  const hKey = toFiniteNumber(keyPassRow?.home_val) ?? (homeKeyPassesSum != null && homeKeyPassesSum > 0 ? homeKeyPassesSum : null);
-  const aKey = toFiniteNumber(keyPassRow?.away_val) ?? (awayKeyPassesSum != null && awayKeyPassesSum > 0 ? awayKeyPassesSum : null);
+  const hKey = toFiniteNumber(keyPassRow?.home_val);
+  const aKey = toFiniteNumber(keyPassRow?.away_val);
 
   const f3Row = getMetricRow(data.passing_metrics, 'passes_final_third');
   const hF3Display = sanitizeDisplay(f3Row?.home_val);
@@ -425,49 +448,33 @@ export function formatMatchReportText(
     rFmt(sanitizeDisplay(getMetricRow(data.passing_metrics, 'successful_dribbles')?.home_val), isEs ? 'Regates Exitosos' : 'Successful Dribbles', sanitizeDisplay(getMetricRow(data.passing_metrics, 'successful_dribbles')?.away_val)),
   ];
 
-  // Field Tilt: preservar null -> '—'
+  // Cobertura espacial de canales (solo para sección Canales de Ataque)
   const hacTot = data.home_attack_channels?.total_passes;
   const aacTot = data.away_attack_channels?.total_passes;
   const hasSpatialChannels =
     hacTot != null && aacTot != null && Number.isFinite(hacTot) && Number.isFinite(aacTot) && hacTot + aacTot > 0;
+
+  // Field Tilt: estrictamente desde defense_metrics (preservar null -> '—', 1 decimal)
   const tiltRow = getMetricRow(data.defense_metrics, 'field_tilt');
-  const hTiltNum = toFiniteNumber(tiltRow?.home_val);
-  const aTiltNum = toFiniteNumber(tiltRow?.away_val);
-  let hTiltDisplay = '—';
-  let aTiltDisplay = '—';
-  if (hTiltNum != null && aTiltNum != null) {
-    hTiltDisplay = `${hTiltNum}%`;
-    aTiltDisplay = `${aTiltNum}%`;
-  } else if (hasSpatialChannels && hacTot != null && aacTot != null) {
-    const hPct = Math.round((hacTot * 100) / (hacTot + aacTot));
-    hTiltDisplay = `${hPct}%`;
-    aTiltDisplay = `${100 - hPct}%`;
-  }
+  const hTiltDisplay = fmtPct1(tiltRow?.home_val);
+  const aTiltDisplay = fmtPct1(tiltRow?.away_val);
 
   // Paradas del Portero: respetar Opción B simétrica del backend (nunca coercionar null a 0)
   const savesRow = getMetricRow(data.defense_metrics, 'saves');
   const hSaves = toFiniteNumber(savesRow?.home_val);
   const aSaves = toFiniteNumber(savesRow?.away_val);
 
-  // Intercepciones
+  // Intercepciones (estrictamente desde defense_metrics)
   const intRow = getMetricRow(data.defense_metrics, 'interceptions');
-  const hInt = toFiniteNumber(intRow?.home_val) ?? (homeInterceptionsSum != null && homeInterceptionsSum > 0 ? homeInterceptionsSum : null);
-  const aInt = toFiniteNumber(intRow?.away_val) ?? (awayInterceptionsSum != null && awayInterceptionsSum > 0 ? awayInterceptionsSum : null);
+  const hInt = toFiniteNumber(intRow?.home_val);
+  const aInt = toFiniteNumber(intRow?.away_val);
 
-  // Entradas
+  // Entradas (estrictamente desde defense_metrics)
   const tacklesRow = getMetricRow(data.defense_metrics, 'tackles_breakdown');
-  const hTackles =
-    tacklesRow?.home_val != null
-      ? sanitizeDisplay(tacklesRow.home_val)
-      : homeTacklesSum != null && homeTacklesSum > 0
-      ? String(homeTacklesSum)
-      : '—';
-  const aTackles =
-    tacklesRow?.away_val != null
-      ? sanitizeDisplay(tacklesRow.away_val)
-      : awayTacklesSum != null && awayTacklesSum > 0
-      ? String(awayTacklesSum)
-      : '—';
+  const hTackles = sanitizeDisplay(tacklesRow?.home_val);
+  const aTackles = sanitizeDisplay(tacklesRow?.away_val);
+
+  const goalsPreventedRow = getMetricRow(data.defense_metrics, 'goals_prevented');
 
   const defenseLines = [
     isEs ? '-- PRESIÓN, DUELOS Y PORTERÍA --------------------' : '-- PRESSING, DUELS & GOALKEEPING -----------------',
@@ -480,7 +487,7 @@ export function formatMatchReportText(
     rFmt(sanitizeDisplay(getMetricRow(data.defense_metrics, 'defensive_actions_high')?.home_val), isEs ? 'Acciones Defensivas Altas' : 'High Defensive Actions', sanitizeDisplay(getMetricRow(data.defense_metrics, 'defensive_actions_high')?.away_val)),
     rFmt(sanitizeDisplay(getMetricRow(data.defense_metrics, 'high_recoveries')?.home_val), isEs ? 'Recuperaciones Altas' : 'High Recoveries', sanitizeDisplay(getMetricRow(data.defense_metrics, 'high_recoveries')?.away_val)),
     rFmt(hSaves ?? '—', isEs ? 'Paradas del Portero' : 'Goalkeeper Saves', aSaves ?? '—'),
-    rFmt(sanitizeDisplay(getMetricRow(data.defense_metrics, 'goals_prevented')?.home_val), isEs ? 'Goles Prevenidos' : 'Goals Prevented', sanitizeDisplay(getMetricRow(data.defense_metrics, 'goals_prevented')?.away_val)),
+    rFmt(formatSigned2(goalsPreventedRow?.home_val), isEs ? 'Goles Prevenidos' : 'Goals Prevented', formatSigned2(goalsPreventedRow?.away_val)),
   ];
 
   // Faltas Cometidas: preservar null -> '—' (sin coerción a 0 cuando fouls_source es null)
@@ -525,6 +532,7 @@ export function formatMatchReportText(
   interface RawGoalEvent {
     type: 'goal';
     periodRank: number;
+    effectiveMinute: number;
     minute: number;
     extraMinute: number;
     minuteDisplay: string;
@@ -536,6 +544,7 @@ export function formatMatchReportText(
   interface RawCardEvent {
     type: 'card';
     periodRank: number;
+    effectiveMinute: number;
     minute: number;
     extraMinute: number;
     minuteDisplay: string;
@@ -553,11 +562,14 @@ export function formatMatchReportText(
   // Recolectar goles
   if (data.goals_chronology && data.goals_chronology.length > 0) {
     for (const g of data.goals_chronology) {
-      const minDisplay = g.minute_display || `${g.minute}'`;
+      const safeMin = Number.isFinite(g.minute) ? g.minute : 0;
+      const pRank = getPeriodRank(g.period, safeMin);
+      const minDisplay = g.minute_display || `${safeMin}'`;
       rawEvents.push({
         type: 'goal',
-        periodRank: getPeriodRank(g.period, g.minute),
-        minute: g.minute,
+        periodRank: pRank,
+        effectiveMinute: safeMin,
+        minute: safeMin,
         extraMinute: 0,
         minuteDisplay: minDisplay,
         team_id: g.team_id,
@@ -567,15 +579,21 @@ export function formatMatchReportText(
     }
   }
 
-  // Recolectar tarjetas
+  // Recolectar tarjetas (soportando tiempo añadido y tarjetas post-partido con periodRank = 3)
   if (data.card_incidents && data.card_incidents.length > 0) {
     for (const c of data.card_incidents) {
-      const extraMin = c.extra_minute != null && Number.isFinite(c.extra_minute) ? c.extra_minute : 0;
-      const minDisplay =
-        c.minute_display || (extraMin > 0 ? `${c.minute}+${extraMin}'` : `${c.minute}'`);
+      const isPostMatch = Boolean(c.is_post_match) || c.minute < 0;
+      const extraMin =
+        !isPostMatch && c.extra_minute != null && Number.isFinite(c.extra_minute) && c.extra_minute > 0
+          ? c.extra_minute
+          : 0;
+      const periodRank = isPostMatch ? 3 : c.minute <= 45 ? 1 : 2;
+      const effectiveMinute = isPostMatch ? 999 : c.minute + extraMin;
+      const minDisplay = formatCardMinuteDisplay(c, isEs);
       rawEvents.push({
         type: 'card',
-        periodRank: c.minute <= 45 ? 1 : 2,
+        periodRank,
+        effectiveMinute,
         minute: c.minute,
         extraMinute: extraMin,
         minuteDisplay: minDisplay,
@@ -588,9 +606,10 @@ export function formatMatchReportText(
     }
   }
 
-  // Ordenar estrictamente por periodo, minuto y tiempo extra (goles antes que tarjetas si coinciden)
+  // Ordenar estrictamente por periodo, minuto efectivo (minute + extraMinute), minuto base y tiempo extra
   rawEvents.sort((a, b) => {
     if (a.periodRank !== b.periodRank) return a.periodRank - b.periodRank;
+    if (a.effectiveMinute !== b.effectiveMinute) return a.effectiveMinute - b.effectiveMinute;
     if (a.minute !== b.minute) return a.minute - b.minute;
     if (a.extraMinute !== b.extraMinute) return a.extraMinute - b.extraMinute;
     return a.type === 'goal' ? -1 : 1;
@@ -639,12 +658,23 @@ export function formatMatchReportText(
   // Estado de juego
   if (data.game_state) {
     const gs = data.game_state;
+    const totalDur = Number.isFinite(gs.total_duration_minutes) ? gs.total_duration_minutes : 90;
+    const durSuffix =
+      totalDur > 90
+        ? (isEs ? 'min efectivos' : 'effective mins')
+        : (isEs ? 'min reglamentarios' : 'regulation mins');
+    const leadMinStr = Number.isFinite(gs.lead_minutes) ? String(gs.lead_minutes).padStart(2, ' ') : '—';
+    const drawMinStr = Number.isFinite(gs.draw_minutes) ? String(gs.draw_minutes).padStart(2, ' ') : '—';
+    const trailMinStr = Number.isFinite(gs.trail_minutes) ? String(gs.trail_minutes).padStart(2, ' ') : '—';
+    const leadPctStr = Number.isFinite(gs.lead_pct) ? `${gs.lead_pct.toFixed(1)}%` : '—';
+    const drawPctStr = Number.isFinite(gs.draw_pct) ? `${gs.draw_pct.toFixed(1)}%` : '—';
+    const trailPctStr = Number.isFinite(gs.trail_pct) ? `${gs.trail_pct.toFixed(1)}%` : '—';
     incidentsLines.push(
       sep52Dash,
-      `${isEs ? 'ESTADO DE JUEGO' : 'GAME STATE'} (${gs.total_duration_minutes} ${isEs ? 'min reglamentarios' : 'regulation mins'}):`,
-      `  ${(isEs ? 'Ventaja Local:' : 'Home Lead:').padEnd(20, ' ')} ${String(gs.lead_minutes).padStart(2, ' ')} min  (${gs.lead_pct.toFixed(1)}%)`,
-      `  ${(isEs ? 'Empate:' : 'Draw:').padEnd(20, ' ')} ${String(gs.draw_minutes).padStart(2, ' ')} min  (${gs.draw_pct.toFixed(1)}%)`,
-      `  ${(isEs ? 'Ventaja Visitante:' : 'Away Lead:').padEnd(20, ' ')} ${String(gs.trail_minutes).padStart(2, ' ')} min  (${gs.trail_pct.toFixed(1)}%)`
+      `${isEs ? 'ESTADO DE JUEGO' : 'GAME STATE'} (${totalDur} ${durSuffix}):`,
+      `  ${(isEs ? 'Ventaja Local:' : 'Home Lead:').padEnd(20, ' ')} ${leadMinStr} min  (${leadPctStr})`,
+      `  ${(isEs ? 'Empate:' : 'Draw:').padEnd(20, ' ')} ${drawMinStr} min  (${drawPctStr})`,
+      `  ${(isEs ? 'Ventaja Visitante:' : 'Away Lead:').padEnd(20, ' ')} ${trailMinStr} min  (${trailPctStr})`
     );
   }
   incidentsLines.push(sep52);
@@ -654,34 +684,14 @@ export function formatMatchReportText(
   if (data.half_period_stats && data.half_period_stats.length > 0) {
     halvesLines.push(isEs ? 'DESGLOSE POR PERIODOS (1T / 2T)' : 'HALF-BY-HALF BREAKDOWN (1H / 2H)', sep52);
 
-    const goalsChronology = data.goals_chronology || [];
-    const goals1THome = goalsChronology.filter((g) => g.team_id === homeTeam.team_id && isFirstHalfGoal(g)).length;
-    const goals1TAway = goalsChronology.filter((g) => g.team_id === awayTeam.team_id && isFirstHalfGoal(g)).length;
-    const goals2THome = goalsChronology.filter((g) => g.team_id === homeTeam.team_id && !isFirstHalfGoal(g)).length;
-    const goals2TAway = goalsChronology.filter((g) => g.team_id === awayTeam.team_id && !isFirstHalfGoal(g)).length;
-
     for (const h of data.half_period_stats) {
       const is1T = h.period === '1ST' || h.period === '1T';
       const pLabel = is1T
         ? (isEs ? 'PRIMER TIEMPO' : 'FIRST HALF')
         : (isEs ? 'SEGUNDO TIEMPO' : 'SECOND HALF');
 
-      const hGoals =
-        h.home_goals != null && Number.isFinite(h.home_goals)
-          ? h.home_goals
-          : goalsChronology.length > 0
-          ? is1T
-            ? goals1THome
-            : goals2THome
-          : '—';
-      const aGoals =
-        h.away_goals != null && Number.isFinite(h.away_goals)
-          ? h.away_goals
-          : goalsChronology.length > 0
-          ? is1T
-            ? goals1TAway
-            : goals2TAway
-          : '—';
+      const hGoals = h.home_goals != null && Number.isFinite(h.home_goals) ? h.home_goals : '—';
+      const aGoals = h.away_goals != null && Number.isFinite(h.away_goals) ? h.away_goals : '—';
 
       const hHalfXg = h.home_xg != null && Number.isFinite(h.home_xg) ? h.home_xg.toFixed(2) : '—';
       const aHalfXg = h.away_xg != null && Number.isFinite(h.away_xg) ? h.away_xg.toFixed(2) : '—';
@@ -694,8 +704,8 @@ export function formatMatchReportText(
       const hHalfFouls = h.home_fouls != null && Number.isFinite(h.home_fouls) ? h.home_fouls : '—';
       const aHalfFouls = h.away_fouls != null && Number.isFinite(h.away_fouls) ? h.away_fouls : '—';
 
-      const hHalfPoss = h.home_possession != null && Number.isFinite(h.home_possession) ? `${Math.round(h.home_possession)}%` : '—';
-      const aHalfPoss = h.away_possession != null && Number.isFinite(h.away_possession) ? `${Math.round(h.away_possession)}%` : '—';
+      const hHalfPoss = fmtPct1(h.home_possession);
+      const aHalfPoss = fmtPct1(h.away_possession);
 
       halvesLines.push(
         `   ${(isEs ? 'LOCAL' : 'HOME').padEnd(8, ' ')}    ${pLabel.padEnd(28, ' ')}    ${(isEs ? 'VISITANTE' : 'AWAY').padStart(8, ' ')}`,
@@ -724,19 +734,19 @@ export function formatMatchReportText(
       `   ${(isEs ? 'LOCAL' : 'HOME').padEnd(8, ' ')}    ${(isEs ? 'ZONA / PASILLO' : 'LANE / ZONE').padEnd(28, ' ')}    ${(isEs ? 'VISITANTE' : 'AWAY').padStart(8, ' ')}`,
       sep52Dash,
       rFmt(
-        hac.left_pct != null && Number.isFinite(hac.left_pct) ? `${hac.left_passes_completed} (${Math.round(hac.left_pct)}%)` : '—',
+        hac.left_pct != null && Number.isFinite(hac.left_pct) ? `${hac.left_passes_completed} (${hac.left_pct.toFixed(1)}%)` : '—',
         isEs ? 'Banda Izquierda' : 'Left Wing',
-        aac.left_pct != null && Number.isFinite(aac.left_pct) ? `${aac.left_passes_completed} (${Math.round(aac.left_pct)}%)` : '—'
+        aac.left_pct != null && Number.isFinite(aac.left_pct) ? `${aac.left_passes_completed} (${aac.left_pct.toFixed(1)}%)` : '—'
       ),
       rFmt(
-        hac.center_pct != null && Number.isFinite(hac.center_pct) ? `${hac.center_passes_completed} (${Math.round(hac.center_pct)}%)` : '—',
+        hac.center_pct != null && Number.isFinite(hac.center_pct) ? `${hac.center_passes_completed} (${hac.center_pct.toFixed(1)}%)` : '—',
         isEs ? 'Pasillo Central' : 'Central Lane',
-        aac.center_pct != null && Number.isFinite(aac.center_pct) ? `${aac.center_passes_completed} (${Math.round(aac.center_pct)}%)` : '—'
+        aac.center_pct != null && Number.isFinite(aac.center_pct) ? `${aac.center_passes_completed} (${aac.center_pct.toFixed(1)}%)` : '—'
       ),
       rFmt(
-        hac.right_pct != null && Number.isFinite(hac.right_pct) ? `${hac.right_passes_completed} (${Math.round(hac.right_pct)}%)` : '—',
+        hac.right_pct != null && Number.isFinite(hac.right_pct) ? `${hac.right_passes_completed} (${hac.right_pct.toFixed(1)}%)` : '—',
         isEs ? 'Banda Derecha' : 'Right Wing',
-        aac.right_pct != null && Number.isFinite(aac.right_pct) ? `${aac.right_passes_completed} (${Math.round(aac.right_pct)}%)` : '—'
+        aac.right_pct != null && Number.isFinite(aac.right_pct) ? `${aac.right_passes_completed} (${aac.right_pct.toFixed(1)}%)` : '—'
       ),
       sep52Dash
     );
@@ -753,7 +763,14 @@ export function formatMatchReportText(
         rFmt(hst.open_play, isEs ? 'Jugada Abierta' : 'Open Play', ast.open_play),
         rFmt(hst.set_piece, isEs ? 'Balón Parado' : 'Set Piece', ast.set_piece),
         rFmt(hst.counter_attack, isEs ? 'Contraataque' : 'Counter Attack', ast.counter_attack),
-        rFmt(hst.penalty, isEs ? 'Penalti' : 'Penalty', ast.penalty),
+        rFmt(hst.penalty, isEs ? 'Penalti' : 'Penalty', ast.penalty)
+      );
+      if (hst.other > 0 || ast.other > 0) {
+        tacticsLines.push(
+          rFmt(hst.other, isEs ? 'Otros' : 'Other', ast.other)
+        );
+      }
+      tacticsLines.push(
         rFmt(hst.total, isEs ? 'Total Remates' : 'Total Shots', ast.total),
         sep52
       );

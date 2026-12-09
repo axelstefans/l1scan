@@ -26,12 +26,13 @@ export const MatchReportSheet02: React.FC<MatchReportSheet02Props> = ({ matchId 
   // ALL HOOKS MUST RUN UNCONDITIONALLY AT THE TOP
   const sheetRef = useRef<HTMLDivElement>(null);
   const [isExporting, setIsExporting] = useState(false);
-  const { lang, setLang } = useScoutingLanguage();
+  const [exportError, setExportError] = useState(false);
+  const { lang, setLang, t } = useScoutingLanguage();
 
   const { data, isLoading, isError, error, refetch } = useQuery<MatchSheet02Response>({
     queryKey: ['matches', matchId, 'sheet-02'],
     queryFn: () => getMatchReportSheet02(matchId!),
-    enabled: Boolean(matchId),
+    enabled: Boolean(matchId && Number.isFinite(matchId)),
     staleTime: 1000 * 60 * 10,
   });
 
@@ -55,6 +56,7 @@ export const MatchReportSheet02: React.FC<MatchReportSheet02Props> = ({ matchId 
 
     try {
       setIsExporting(true);
+      setExportError(false);
 
       // 1. Garantizar carga previa de fuentes tipográficas e imágenes
       if (document.fonts?.ready) {
@@ -73,13 +75,15 @@ export const MatchReportSheet02: React.FC<MatchReportSheet02Props> = ({ matchId 
         })
       );
 
-      // 2. Exportación canónica determinista: 2400 x 3000 px exactos (4:5)
+      // 2. Exportación canónica sin recorte vertical (2400px de ancho, alto proporcional a scrollHeight)
+      const contentHeight = Math.max(1350, node.scrollHeight || 1350);
+      const canvasHeight = Math.round((contentHeight / 1080) * 2400);
       const dataUrl = await toPng(node, {
         backgroundColor: '#ffffff',
         width: 1080,
-        height: 1350,
+        height: contentHeight,
         canvasWidth: 2400,
-        canvasHeight: 3000,
+        canvasHeight,
         pixelRatio: 1,
         filter: (domNode) => {
           if (domNode instanceof HTMLElement && domNode.classList.contains('export-ignore')) {
@@ -91,12 +95,12 @@ export const MatchReportSheet02: React.FC<MatchReportSheet02Props> = ({ matchId 
           width: '1080px',
           maxWidth: '1080px',
           minWidth: '1080px',
-          height: '1350px',
-          maxHeight: '1350px',
-          minHeight: '1350px',
+          height: `${contentHeight}px`,
+          maxHeight: `${contentHeight}px`,
+          minHeight: `${contentHeight}px`,
           margin: '0',
           transform: 'none',
-          overflow: 'hidden',
+          overflow: 'visible',
         },
       });
 
@@ -112,6 +116,8 @@ export const MatchReportSheet02: React.FC<MatchReportSheet02Props> = ({ matchId 
       link.click();
     } catch (err) {
       console.error('Error exporting Match Report Sheet 02 PNG:', err);
+      setExportError(true);
+      setTimeout(() => setExportError(false), 2500);
     } finally {
       setIsExporting(false);
     }
@@ -137,7 +143,7 @@ export const MatchReportSheet02: React.FC<MatchReportSheet02Props> = ({ matchId 
     );
   }
 
-  if (isError || !data) {
+  if (isError || !data || !data.metadata?.home_team || !data.metadata?.away_team) {
     return (
       <div className="bg-white border border-rose-200 p-8 flex flex-col items-center justify-center gap-3 text-rose-700">
         <AlertCircle className="w-8 h-8 text-rose-500" />
@@ -169,9 +175,7 @@ export const MatchReportSheet02: React.FC<MatchReportSheet02Props> = ({ matchId 
   } = data;
   const { home_team, away_team } = metadata;
   const { homeColor, awayColor } = palette;
-  const formattedDate = formatEditorialDate(metadata.match_date, [
-    'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Set', 'Oct', 'Nov', 'Dic'
-  ]);
+  const formattedDate = formatEditorialDate(metadata.match_date, t.matchSheet01.months);
 
   const computeKpiMaxScale = (
     home: number | null | undefined,
@@ -251,7 +255,13 @@ export const MatchReportSheet02: React.FC<MatchReportSheet02Props> = ({ matchId 
           ) : (
             <Download className="w-3.5 h-3.5" />
           )}
-          <span>{isExporting ? (isEs ? 'EXPORTANDO...' : 'EXPORTING...') : (isEs ? 'EXPORTAR PNG' : 'EXPORT PNG')}</span>
+          <span>
+            {exportError
+              ? (isEs ? 'ERROR AL EXPORTAR' : 'EXPORT FAILED')
+              : isExporting
+              ? (isEs ? 'EXPORTANDO...' : 'EXPORTING...')
+              : (isEs ? 'EXPORTAR PNG' : 'EXPORT PNG')}
+          </span>
         </button>
       </div>
 
@@ -274,7 +284,7 @@ export const MatchReportSheet02: React.FC<MatchReportSheet02Props> = ({ matchId 
               Build-up and penalty-area access
             </h1>
             <p className="text-xs text-slate-500 mt-1 mb-4">
-              The shape of the passing, the routes into the box and the possessions that reached a shot.
+              The shape of the passing, the routes into the box and the progression events reaching a shot.
             </p>
           </div>
 
@@ -285,6 +295,9 @@ export const MatchReportSheet02: React.FC<MatchReportSheet02Props> = ({ matchId 
               <img
                 src={getTeamCrestUrl(home_team.team_id, home_team.logo_url ?? undefined)}
                 alt={home_team.name}
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
                 className="w-9 h-9 object-contain shrink-0"
               />
               <span className="text-lg font-bold text-slate-900 truncate">
@@ -310,6 +323,9 @@ export const MatchReportSheet02: React.FC<MatchReportSheet02Props> = ({ matchId 
               <img
                 src={getTeamCrestUrl(away_team.team_id, away_team.logo_url ?? undefined)}
                 alt={away_team.name}
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
                 className="w-9 h-9 object-contain shrink-0"
               />
             </div>

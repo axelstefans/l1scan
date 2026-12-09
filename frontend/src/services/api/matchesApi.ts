@@ -56,6 +56,7 @@ export interface MatchSheetShotItem {
   outcome: MatchSheetShotOutcome;
   raw_outcome: string;
   is_goal: boolean;
+  is_own_goal?: boolean;
   is_woodwork: boolean;
   from_own_half: boolean;
   situation: 'open_play' | 'set_piece' | 'corner' | 'penalty' | 'fast_break';
@@ -66,8 +67,8 @@ export interface MatchSheetShotItem {
   minute: number | null;
   added_time: number | null;
   minute_is_estimated?: boolean;
-  period: '1T' | '2T' | null;
-  incident_type: 'regular' | 'penalty' | 'ownGoal' | null;
+  period: '1T' | '2T' | '1ST' | '2ND' | string | null;
+  incident_type: 'regular' | 'penalty' | 'ownGoal' | string | null;
 }
 
 export interface MatchSheetScoreboardTeamKpi {
@@ -85,11 +86,11 @@ export interface MatchSheetScoreboardKpis {
 export interface MatchSheetModule01GoalItem {
   minute: number;
   added_time: number | null;
-  period: '1T' | '2T' | null;
+  period: '1T' | '2T' | '1ST' | '2ND' | string | null;
   team_id: number;
   is_home: boolean;
   player_name: string;
-  incident_type: 'regular' | 'penalty' | 'ownGoal';
+  incident_type: 'regular' | 'penalty' | 'ownGoal' | string;
   shot_xg: number;
   cum_team_xg: number;
 }
@@ -200,7 +201,7 @@ export interface MatchSheet01EditorialResponse {
   match_id: number;
   match_date: string;
   round: number | null;
-  tournament: string;
+  tournament: string | null;
   season: string;
   has_xgot: boolean;
   has_flashscore_big_chances: boolean;
@@ -393,6 +394,7 @@ export interface CardIncident {
   card_type: string;
   reason?: string | null;
   rescinded?: boolean;
+  is_post_match?: boolean;
 }
 
 export interface SubstitutionIncident {

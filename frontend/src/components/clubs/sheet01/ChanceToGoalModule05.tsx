@@ -1,6 +1,6 @@
 import React from 'react';
 import type { MatchSheetModule05TeamStats } from '../../../services/api';
-import type { MatchSheet01Translations } from '../../../i18n/scoutingReport';
+import type { MatchSheet01Translations, ScoutingLang } from '../../../i18n/scoutingReport';
 import { SVG_FONT_MONO, SVG_FONT_SANS, computeNiceXgAxis } from '../matchReportSheet01Utils';
 import { resolveM05LabelOffset } from './sheet01GeometryAndUtils';
 
@@ -8,6 +8,8 @@ export interface ChanceToGoalModule05Props {
   m05Home: MatchSheetModule05TeamStats | null;
   m05Away: MatchSheetModule05TeamStats | null;
   hasXgot: boolean;
+  mixedProviders?: boolean;
+  lang?: ScoutingLang;
   homeColor: string;
   awayColor: string;
   areColorsSimilar: boolean;
@@ -18,11 +20,19 @@ export const ChanceToGoalModule05: React.FC<ChanceToGoalModule05Props> = ({
   m05Home,
   m05Away,
   hasXgot,
+  mixedProviders,
+  lang = 'es',
   homeColor,
   awayColor,
   areColorsSimilar,
   ms,
 }) => {
+  const isEs = lang === 'es';
+  const resolvedSubtitle = mixedProviders
+    ? isEs
+      ? 'xG pre-tiro (L1Scan), al arco, xGOT post-tiro (Flashscore) y goles'
+      : 'Pre-shot xG (L1Scan), on-frame, post-shot xGOT (Flashscore), and goals'
+    : ms.module05.subtitle;
   const VB_W = 460;
   const VB_H = 210;
   const originX = 95;
@@ -79,7 +89,7 @@ export const ChanceToGoalModule05: React.FC<ChanceToGoalModule05Props> = ({
             </h2>
           </div>
           <p className="font-mono text-[10px] text-slate-500 mt-0.5">
-            {ms.module05.subtitle}
+            {resolvedSubtitle}
           </p>
         </div>
 

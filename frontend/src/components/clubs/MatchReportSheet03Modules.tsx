@@ -47,7 +47,10 @@ export interface MatchContextFriezeProps {
 export const MatchContextFrieze: React.FC<MatchContextFriezeProps> = ({ venue, referee, t }) => {
   const stadium = venue?.stadium?.trim() || null;
   const city = venue?.city?.trim() || null;
-  const altitude = venue?.altitude != null ? `${venue.altitude} ${t.venue.altitude}` : null;
+  const altitude =
+    venue?.altitude != null && Number.isFinite(venue.altitude)
+      ? `${venue.altitude} ${t.venue.altitude}`
+      : null;
   const surface = venue?.surface?.trim() || null;
 
   const venueParts = [stadium, city, altitude, surface].filter(Boolean);
@@ -264,7 +267,14 @@ export const GoalsAndGameStateModule: React.FC<GoalsAndGameStateModuleProps> = (
                       {g.score}
                     </span>
                   )}
-                  <img src={teamCrest} alt="" className="w-3.5 h-3.5 object-contain" />
+                  <img
+                    src={teamCrest}
+                    alt=""
+                    onError={(e) => {
+                      e.currentTarget.style.display = 'none';
+                    }}
+                    className="w-3.5 h-3.5 object-contain"
+                  />
                   <span
                     className="font-bold underline decoration-2 underline-offset-2"
                     style={{ textDecorationColor: scorerColor }}
@@ -295,13 +305,17 @@ export const GoalsAndGameStateModule: React.FC<GoalsAndGameStateModuleProps> = (
               const cardTypeLower = (c.card_type || '').toLowerCase();
               const isRed = cardTypeLower === 'red' || cardTypeLower === 'directred';
               const isYellowRed = cardTypeLower === 'yellowred' || cardTypeLower === 'secondyellow';
+              const isPostMatch = Boolean(c.is_post_match) || c.minute < 0;
+              const minuteLabel = isPostMatch
+                ? (c.minute_display?.trim() || 'Final')
+                : (c.minute_display || `${c.minute}'`);
 
               return (
                 <div
                   key={`${c.id ?? idx}-${c.minute}-${c.player_id}`}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white border border-slate-200 text-xs font-mono text-slate-800 shadow-2xs"
                 >
-                  <span className="font-bold text-slate-900">{c.minute_display || `${c.minute}'`}</span>
+                  <span className="font-bold text-slate-900">{minuteLabel}</span>
                   {isYellowRed ? (
                     <span className="flex items-center gap-0.5" title="Segunda amarilla / Roja">
                       <span className="w-2.5 h-3.5 rounded-[1px] bg-amber-400 inline-block shadow-xs" />
@@ -312,9 +326,16 @@ export const GoalsAndGameStateModule: React.FC<GoalsAndGameStateModuleProps> = (
                   ) : (
                     <span className="w-2.5 h-3.5 rounded-[1px] bg-amber-400 inline-block shadow-xs" title="Tarjeta amarilla" />
                   )}
-                  <img src={teamCrest} alt="" className="w-3.5 h-3.5 object-contain" />
+                  <img
+                    src={teamCrest}
+                    alt=""
+                    onError={(e) => {
+                      e.currentTarget.style.display = 'none';
+                    }}
+                    className="w-3.5 h-3.5 object-contain"
+                  />
                   <span className="font-semibold text-slate-800">
-                    {c.player_name || '-'}
+                    {c.player_name || '—'}
                   </span>
                   {c.reason && (
                     <span className="text-[10px] text-slate-400">({c.reason})</span>
@@ -347,60 +368,58 @@ export const HalvesBreakdownModule: React.FC<HalvesBreakdownModuleProps> = ({
   awayColor,
   t,
 }) => {
-  const firstHalf = halves.find((h) => h.period === '1ST') || halves[0];
-  const secondHalf = halves.find((h) => h.period === '2ND') || halves[1];
+  const firstHalf = halves.find((h) => h.period === '1ST' || h.period === '1T');
+  const secondHalf = halves.find((h) => h.period === '2ND' || h.period === '2T');
 
   const renderHalfCard = (half: HalfPeriodStats | undefined, title: string) => {
-    if (!half) return null;
-
     const metrics = [
       {
         label: t.halves.goals,
-        hVal: fmtNullableInt(half.home_goals),
-        aVal: fmtNullableInt(half.away_goals),
-        ratio: computeRatio(half.home_goals, half.away_goals),
+        hVal: fmtNullableInt(half?.home_goals),
+        aVal: fmtNullableInt(half?.away_goals),
+        ratio: computeRatio(half?.home_goals, half?.away_goals),
       },
       {
         label: t.halves.xg,
-        hVal: fmtNullableFixed(half.home_xg, 2),
-        aVal: fmtNullableFixed(half.away_xg, 2),
-        ratio: computeRatio(half.home_xg, half.away_xg),
+        hVal: fmtNullableFixed(half?.home_xg, 2),
+        aVal: fmtNullableFixed(half?.away_xg, 2),
+        ratio: computeRatio(half?.home_xg, half?.away_xg),
       },
       {
         label: t.halves.shotsTotal || t.halves.shots,
-        hVal: fmtNullableInt(half.home_shots),
-        aVal: fmtNullableInt(half.away_shots),
-        ratio: computeRatio(half.home_shots, half.away_shots),
+        hVal: fmtNullableInt(half?.home_shots),
+        aVal: fmtNullableInt(half?.away_shots),
+        ratio: computeRatio(half?.home_shots, half?.away_shots),
       },
       {
         label: t.halves.shotsOnTarget || 'Tiros a Puerta',
-        hVal: fmtNullableInt(half.home_shots_on_target),
-        aVal: fmtNullableInt(half.away_shots_on_target),
-        ratio: computeRatio(half.home_shots_on_target, half.away_shots_on_target),
+        hVal: fmtNullableInt(half?.home_shots_on_target),
+        aVal: fmtNullableInt(half?.away_shots_on_target),
+        ratio: computeRatio(half?.home_shots_on_target, half?.away_shots_on_target),
       },
       {
         label: t.halves.corners,
-        hVal: fmtNullableInt(half.home_corners),
-        aVal: fmtNullableInt(half.away_corners),
-        ratio: computeRatio(half.home_corners, half.away_corners),
+        hVal: fmtNullableInt(half?.home_corners),
+        aVal: fmtNullableInt(half?.away_corners),
+        ratio: computeRatio(half?.home_corners, half?.away_corners),
       },
       {
         label: t.halves.fouls,
-        hVal: fmtNullableInt(half.home_fouls),
-        aVal: fmtNullableInt(half.away_fouls),
-        ratio: computeRatio(half.home_fouls, half.away_fouls),
+        hVal: fmtNullableInt(half?.home_fouls),
+        aVal: fmtNullableInt(half?.away_fouls),
+        ratio: computeRatio(half?.home_fouls, half?.away_fouls),
       },
       {
         label: t.halves.yellowCards,
-        hVal: fmtNullableInt(half.home_yellow_cards),
-        aVal: fmtNullableInt(half.away_yellow_cards),
-        ratio: computeRatio(half.home_yellow_cards, half.away_yellow_cards),
+        hVal: fmtNullableInt(half?.home_yellow_cards),
+        aVal: fmtNullableInt(half?.away_yellow_cards),
+        ratio: computeRatio(half?.home_yellow_cards, half?.away_yellow_cards),
       },
       {
         label: t.halves.possession,
-        hVal: fmtNullablePct(half.home_possession, 1),
-        aVal: fmtNullablePct(half.away_possession, 1),
-        ratio: computeRatio(half.home_possession, half.away_possession),
+        hVal: fmtNullablePct(half?.home_possession, 1),
+        aVal: fmtNullablePct(half?.away_possession, 1),
+        ratio: computeRatio(half?.home_possession, half?.away_possession),
       },
     ];
 
@@ -536,52 +555,60 @@ export const TacticalChannelsAndTypologyModule: React.FC<TacticalChannelsAndTypo
     },
   ];
 
+  const hasShotTypologyData = Boolean(
+    (homeShots && Number.isFinite(homeShots.total) && homeShots.total > 0) ||
+      (awayShots && Number.isFinite(awayShots.total) && awayShots.total > 0)
+  );
+  const effHomeShots = hasShotTypologyData ? homeShots : null;
+  const effAwayShots = hasShotTypologyData ? awayShots : null;
+
   const shotRows = [
     {
       label: t.shotTypology.openPlay,
-      hVal: fmtNullableInt(homeShots?.open_play),
-      aVal: fmtNullableInt(awayShots?.open_play),
-      ratio: computeRatio(homeShots?.open_play, awayShots?.open_play),
+      hVal: fmtNullableInt(effHomeShots?.open_play),
+      aVal: fmtNullableInt(effAwayShots?.open_play),
+      ratio: computeRatio(effHomeShots?.open_play, effAwayShots?.open_play),
     },
     {
       label: t.shotTypology.setPiece,
-      hVal: fmtNullableInt(homeShots?.set_piece),
-      aVal: fmtNullableInt(awayShots?.set_piece),
-      ratio: computeRatio(homeShots?.set_piece, awayShots?.set_piece),
+      hVal: fmtNullableInt(effHomeShots?.set_piece),
+      aVal: fmtNullableInt(effAwayShots?.set_piece),
+      ratio: computeRatio(effHomeShots?.set_piece, effAwayShots?.set_piece),
     },
     {
       label: t.shotTypology.counterAttack,
-      hVal: fmtNullableInt(homeShots?.counter_attack),
-      aVal: fmtNullableInt(awayShots?.counter_attack),
-      ratio: computeRatio(homeShots?.counter_attack, awayShots?.counter_attack),
+      hVal: fmtNullableInt(effHomeShots?.counter_attack),
+      aVal: fmtNullableInt(effAwayShots?.counter_attack),
+      ratio: computeRatio(effHomeShots?.counter_attack, effAwayShots?.counter_attack),
     },
     {
       label: t.shotTypology.penalty,
-      hVal: fmtNullableInt(homeShots?.penalty),
-      aVal: fmtNullableInt(awayShots?.penalty),
-      ratio: computeRatio(homeShots?.penalty, awayShots?.penalty),
+      hVal: fmtNullableInt(effHomeShots?.penalty),
+      aVal: fmtNullableInt(effAwayShots?.penalty),
+      ratio: computeRatio(effHomeShots?.penalty, effAwayShots?.penalty),
     },
   ];
 
   // Include 'other' if present in either team
   if (
-    (homeShots?.other != null && homeShots.other > 0) ||
-    (awayShots?.other != null && awayShots.other > 0)
+    hasShotTypologyData &&
+    ((effHomeShots?.other != null && effHomeShots.other > 0) ||
+      (effAwayShots?.other != null && effAwayShots.other > 0))
   ) {
     shotRows.push({
       label: t.shotTypology.other,
-      hVal: fmtNullableInt(homeShots?.other),
-      aVal: fmtNullableInt(awayShots?.other),
-      ratio: computeRatio(homeShots?.other, awayShots?.other),
+      hVal: fmtNullableInt(effHomeShots?.other),
+      aVal: fmtNullableInt(effAwayShots?.other),
+      ratio: computeRatio(effHomeShots?.other, effAwayShots?.other),
     });
   }
 
   // Total row
   shotRows.push({
     label: t.shotTypology.total,
-    hVal: fmtNullableInt(homeShots?.total),
-    aVal: fmtNullableInt(awayShots?.total),
-    ratio: computeRatio(homeShots?.total, awayShots?.total),
+    hVal: fmtNullableInt(effHomeShots?.total),
+    aVal: fmtNullableInt(effAwayShots?.total),
+    ratio: computeRatio(effHomeShots?.total, effAwayShots?.total),
   });
 
   return (

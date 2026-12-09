@@ -40,6 +40,7 @@ export const MatchReportSheet01: React.FC<MatchReportSheet01Props> = ({ matchId 
   // ALL HOOKS MUST RUN UNCONDITIONALLY AT THE TOP BEFORE ANY EARLY RETURN
   const sheetRef = useRef<HTMLDivElement>(null);
   const [isExporting, setIsExporting] = useState(false);
+  const [exportError, setExportError] = useState(false);
   const [hoveredShot, setHoveredShot] = useState<MatchSheetShotItem | null>(null);
   const { lang, setLang, t } = useScoutingLanguage();
   const ms = t.matchSheet01;
@@ -77,7 +78,12 @@ export const MatchReportSheet01: React.FC<MatchReportSheet01Props> = ({ matchId 
         const sx = s.raw_x ?? s.x;
         return s.has_coordinates !== false && sx != null && s.y != null && Number.isFinite(sx) && Number.isFinite(s.y);
       })
-      .sort((a, b) => (a.is_goal === b.is_goal ? a.xg - b.xg : a.is_goal ? 1 : -1))
+      .sort((a, b) => {
+        if (a.is_goal !== b.is_goal) return a.is_goal ? 1 : -1;
+        const xgA = Number.isFinite(a.xg) ? a.xg : 0;
+        const xgB = Number.isFinite(b.xg) ? b.xg : 0;
+        return xgA - xgB;
+      })
       .map((s) => {
         const sx = (s.raw_x ?? s.x) as number;
         const sy = s.y as number;
@@ -97,7 +103,12 @@ export const MatchReportSheet01: React.FC<MatchReportSheet01Props> = ({ matchId 
         const sx = s.raw_x ?? s.x;
         return s.has_coordinates !== false && sx != null && s.y != null && Number.isFinite(sx) && Number.isFinite(s.y);
       })
-      .sort((a, b) => (a.is_goal === b.is_goal ? a.xg - b.xg : a.is_goal ? 1 : -1))
+      .sort((a, b) => {
+        if (a.is_goal !== b.is_goal) return a.is_goal ? 1 : -1;
+        const xgA = Number.isFinite(a.xg) ? a.xg : 0;
+        const xgB = Number.isFinite(b.xg) ? b.xg : 0;
+        return xgA - xgB;
+      })
       .map((s) => {
         const sx = (s.raw_x ?? s.x) as number;
         const sy = s.y as number;
@@ -116,6 +127,9 @@ export const MatchReportSheet01: React.FC<MatchReportSheet01Props> = ({ matchId 
 
     try {
       setIsExporting(true);
+      setExportError(false);
+      setHoveredShot(null);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
       // 1. Garantizar carga previa de fuentes tipográficas y escudos/imágenes
       if (document.fonts?.ready) {
@@ -173,6 +187,8 @@ export const MatchReportSheet01: React.FC<MatchReportSheet01Props> = ({ matchId 
       link.click();
     } catch (err) {
       console.error('Error exporting Match Report Sheet 01 PNG:', err);
+      setExportError(true);
+      setTimeout(() => setExportError(false), 2500);
     } finally {
       setIsExporting(false);
     }
@@ -281,7 +297,13 @@ export const MatchReportSheet01: React.FC<MatchReportSheet01Props> = ({ matchId 
           ) : (
             <Download className="w-3.5 h-3.5" />
           )}
-          <span>{isExporting ? ms.footer.exportingButton : ms.footer.exportButton}</span>
+          <span>
+            {exportError
+              ? (lang === 'es' ? 'Error al exportar' : 'Export failed')
+              : isExporting
+              ? ms.footer.exportingButton
+              : ms.footer.exportButton}
+          </span>
         </button>
       </div>
 
@@ -315,6 +337,9 @@ export const MatchReportSheet01: React.FC<MatchReportSheet01Props> = ({ matchId 
               <img
                 src={getTeamCrestUrl(home_team.team_id, home_team.logo_url)}
                 alt={home_team.name}
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
                 className="w-9 h-9 object-contain shrink-0"
               />
               <span className="text-lg font-bold text-slate-900 truncate">
@@ -340,6 +365,9 @@ export const MatchReportSheet01: React.FC<MatchReportSheet01Props> = ({ matchId 
               <img
                 src={getTeamCrestUrl(away_team.team_id, away_team.logo_url)}
                 alt={away_team.name}
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
                 className="w-9 h-9 object-contain shrink-0"
               />
             </div>
@@ -424,6 +452,8 @@ export const MatchReportSheet01: React.FC<MatchReportSheet01Props> = ({ matchId 
             module01={module_01_xg_flow}
             fallbackXgFlow={data.xg_flow}
             finalMinute={data.final_minute}
+            hasExactShotMinutes={module_01_xg_flow?.has_exact_shot_minutes ?? data.has_exact_shot_minutes}
+            lang={lang}
             homeLabel={home_team.short_name || home_team.name || homeTri}
             awayLabel={away_team.short_name || away_team.name || awayTri}
             homeColor={homeColor}
@@ -438,6 +468,7 @@ export const MatchReportSheet01: React.FC<MatchReportSheet01Props> = ({ matchId 
             homeColor={homeColor}
             awayColor={awayColor}
             ms={ms}
+            lang={lang}
           />
         </div>
 
@@ -476,7 +507,13 @@ export const MatchReportSheet01: React.FC<MatchReportSheet01Props> = ({ matchId 
             <span>
               <strong>{hoveredShot.player}</strong> (
               {hoveredShot.minute != null && Number.isFinite(hoveredShot.minute)
-                ? `${hoveredShot.minute_is_estimated ? '~' : ''}${hoveredShot.minute}'`
+                ? `${hoveredShot.minute_is_estimated ? '~' : ''}${hoveredShot.minute}${
+                    hoveredShot.added_time != null &&
+                    Number.isFinite(hoveredShot.added_time) &&
+                    hoveredShot.added_time > 0
+                      ? `+${hoveredShot.added_time}`
+                      : ''
+                  }'`
                 : '—'}
               ) · {hoveredShot.outcome.toUpperCase()}
             </span>
@@ -495,6 +532,8 @@ export const MatchReportSheet01: React.FC<MatchReportSheet01Props> = ({ matchId 
             m05Home={module_05_chance_to_goal?.home ?? null}
             m05Away={module_05_chance_to_goal?.away ?? null}
             hasXgot={data.has_xgot}
+            mixedProviders={module_05_chance_to_goal?.mixed_providers}
+            lang={lang}
             homeColor={homeColor}
             awayColor={awayColor}
             areColorsSimilar={areColorsSimilar}

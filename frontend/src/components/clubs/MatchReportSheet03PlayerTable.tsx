@@ -22,11 +22,19 @@ export const MatchReportSheet03PlayerTable: React.FC<MatchReportSheet03PlayerTab
   const subs = players.filter((p) => p.was_substitute && p.minutes_played > 0);
 
   const renderPlayerRow = (p: PlayerMatchPerformance, isSub: boolean = false) => {
-    const passPct =
+    const pComp =
+      p.passes_completed != null && Number.isFinite(p.passes_completed) ? p.passes_completed : null;
+    const pTot =
+      p.passes_total != null && Number.isFinite(p.passes_total) ? p.passes_total : null;
+    const rawPct =
       p.accurate_passes_pct != null && Number.isFinite(p.accurate_passes_pct)
-        ? Math.round(p.accurate_passes_pct)
-        : p.passes_total > 0
-        ? Math.round((p.passes_completed * 100) / p.passes_total)
+        ? p.accurate_passes_pct
+        : null;
+    const passPct =
+      rawPct != null
+        ? Math.round(rawPct)
+        : pTot != null && pTot > 0 && pComp != null
+        ? Math.round((pComp * 100) / pTot)
         : null;
 
     const subMinuteDisplay =
@@ -61,12 +69,21 @@ export const MatchReportSheet03PlayerTable: React.FC<MatchReportSheet03PlayerTab
         ? '—'
         : `${recValid ? p.recoveries : '—'}/${tklValid ? p.tackles : '—'}`;
 
-    const passesDisplay =
-      p.passes_completed != null && Number.isFinite(p.passes_completed)
-        ? passPct != null
-          ? `${p.passes_completed} (${passPct}%)`
-          : `${p.passes_completed}`
-        : '—';
+    let passesDisplay = '—';
+    if (pTot != null && pTot > 0 && pComp != null && pComp > 0) {
+      passesDisplay = passPct != null ? `${pComp} (${passPct}%)` : `${pComp}`;
+    } else if (pTot != null && pTot > 0 && pComp === 0) {
+      passesDisplay =
+        passPct != null && passPct > 0
+          ? `${Math.max(1, Math.round((pTot * passPct) / 100))} (${passPct}%)`
+          : '0 (0%)';
+    } else if (pComp != null && pComp > 0) {
+      passesDisplay = passPct != null && passPct > 0 ? `${pComp} (${passPct}%)` : `${pComp}`;
+    } else if (passPct != null && passPct > 0) {
+      passesDisplay = `${passPct}%`;
+    } else if (rawPct === 0) {
+      passesDisplay = '0 (0%)';
+    }
 
     return (
       <tr key={p.player_id} className="border-b border-slate-100 hover:bg-slate-50/50 transition-colors">
@@ -74,8 +91,8 @@ export const MatchReportSheet03PlayerTable: React.FC<MatchReportSheet03PlayerTab
           {p.jersey_number != null ? p.jersey_number : '—'}
         </td>
         <td className="py-1 px-1.5 text-left">
-          <div className="font-semibold text-slate-800 text-xs truncate max-w-[110px]" title={p.name}>
-            {p.name}
+          <div className="font-semibold text-slate-800 text-xs truncate max-w-[110px]" title={p.name || undefined}>
+            {p.name || '—'}
           </div>
           {isSub && subCaption && (
             <div className="text-[9px] font-mono text-slate-400 leading-tight">
@@ -84,7 +101,7 @@ export const MatchReportSheet03PlayerTable: React.FC<MatchReportSheet03PlayerTab
           )}
         </td>
         <td className="py-1 px-1 font-mono text-[10px] text-slate-500 uppercase text-center w-8">
-          {p.position}
+          {p.position || '—'}
         </td>
         <td className="py-1 px-1 font-mono text-[10px] text-slate-600 text-center w-8">
           {p.minutes_played != null && Number.isFinite(p.minutes_played) ? `${p.minutes_played}'` : '—'}
@@ -127,7 +144,16 @@ export const MatchReportSheet03PlayerTable: React.FC<MatchReportSheet03PlayerTab
       {/* Encabezado del Equipo */}
       <div className="border-b-2 border-slate-900 pb-1.5 mb-2.5 flex items-center justify-between">
         <div className="flex items-center gap-2">
-          {crestUrl && <img src={crestUrl} alt={teamName} className="w-4 h-4 object-contain" />}
+          {crestUrl && (
+            <img
+              src={crestUrl}
+              alt={teamName}
+              onError={(e) => {
+                e.currentTarget.style.display = 'none';
+              }}
+              className="w-4 h-4 object-contain"
+            />
+          )}
           <span className="w-2 h-2 rounded-full inline-block" style={{ backgroundColor: teamColor }} />
           <h3 className="text-xs font-extrabold font-mono tracking-wider text-slate-900 uppercase truncate max-w-[280px]">
             {teamName} ({isHome ? (isEs ? 'LOCAL' : 'HOME') : isEs ? 'VISITANTE' : 'AWAY'})

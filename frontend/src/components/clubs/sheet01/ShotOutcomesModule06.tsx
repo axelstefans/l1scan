@@ -26,7 +26,10 @@ export const ShotOutcomesModule06: React.FC<ShotOutcomesModule06Props> = ({
   ms,
 }) => {
   const m06Rows = buildM06Rows(m06Home, m06Away, ms);
-  const rawMaxCount = Math.max(0, ...m06Rows.flatMap((r) => [r.homeVal, r.awayVal]));
+  const finiteCounts = m06Rows
+    .flatMap((r) => [r.homeVal, r.awayVal])
+    .filter((v): v is number => v != null && Number.isFinite(v));
+  const rawMaxCount = finiteCounts.length > 0 ? Math.max(0, ...finiteCounts) : 0;
   const { axisMax: m06MaxCount, ticks: m06XTicks } = computeNiceCountAxis(rawMaxCount);
 
   const VB_W = 460;
