@@ -379,24 +379,21 @@ def get_player_shotmap(
 
     query = """
         SELECT
-            ps.shot_id,
-            ps.match_id,
-            ps.season_id,
-            ps.shot_type,
-            ps.situation,
-            ps.body_part,
-            ps.distance_m,
-            ps.angle_rad,
-            ps.coord_x as x,
-            ps.coord_y as y,
-            ps.goal_mouth_x,
-            ps.goal_mouth_y,
-            ps.goal_mouth_z,
-            ps.goal_mouth_location,
+            ps.shot_id, ps.match_id, ps.season_id, ps.shot_type, ps.situation, ps.body_part,
+            ps.distance_m, ps.angle_rad, ps.coord_x as x, ps.coord_y as y,
+            ps.goal_mouth_x, ps.goal_mouth_y, ps.goal_mouth_z, ps.goal_mouth_location,
             psx.calculated_xg
         FROM player_shots ps
         LEFT JOIN player_shots_xg psx ON ps.shot_id = psx.shot_id
-        WHERE ps.player_id = ? AND LOWER(COALESCE(ps.situation, '')) != 'penalty'
+        WHERE ps.player_id = ?
+          AND LOWER(COALESCE(ps.situation, '')) != 'penalty'
+          AND NOT EXISTS (
+              SELECT 1 FROM matches m
+              JOIN player_match_stats pms ON pms.match_id = m.match_id AND pms.player_id = ps.player_id
+              WHERE m.match_id = ps.match_id
+                AND ((ps.is_home = 1 AND pms.team_id = m.away_team_id)
+                  OR (ps.is_home = 0 AND pms.team_id = m.home_team_id))
+          )
     """
     params: List[Any] = [player_id]
 

@@ -661,3 +661,106 @@ def test_live_liga1_s2a1_witness_alignment():
         assert ll_all["goal_conversion_percentage"] is not None
     finally:
         conn.close()
+
+
+# ---------------------------------------------------------------------------
+# 9. Own-goal exclusion in SQL inside get_player_shotmap (P2)
+# ---------------------------------------------------------------------------
+
+
+def test_shotmap_excludes_own_goals_in_sql_and_endpoint():
+    conn = _create_migrated_db()
+    try:
+        conn.executemany(
+            "INSERT INTO players (player_id, team_id, name, position, position_group, scraped_at) "
+            "VALUES (?, ?, ?, 'D', 'Defender', '2026-01-01')",
+            [
+                (11, 1, "Defensa Local"),
+                (22, 2, "Defensa Visita"),
+            ],
+        )
+        conn.executemany(
+            "INSERT INTO matches (match_id, season_id, match_date, round, home_team_id, away_team_id, home_score, away_score, status, scraped_at) "
+            "VALUES (?, 88529, '2026-04-01', ?, 1, 2, 2, 1, 'played', '2026-04-01')",
+            [(201, 1), (202, 2)],
+        )
+        # Match 201 has player_match_stats for both players; Match 202 has NO pms row (NULL-safe historical case)
+        conn.executemany(
+            "INSERT INTO player_match_stats (match_id, player_id, team_id, minutes_played, scraped_at) "
+            "VALUES (201, ?, ?, 90, '2026-04-01')",
+            [(11, 1), (22, 2)],
+        )
+        conn.executemany(
+            """
+            INSERT INTO player_shots (
+                shot_id, player_id, match_id, season_id, is_home, shot_type, situation, body_part,
+                coord_x, coord_y, distance_m, angle_rad, scraped_at
+            ) VALUES (?, ?, ?, 88529, ?, ?, ?, 'right-foot', 10.0, 50.0, 10.5, 0.5, '2026-04-01')
+            """,
+            [
+                # Player 11 (home team 1): regular own shot, historical shot without pms, penalty, and own goal (is_home=0)
+                (1001, 11, 201, 1, "save", "regular"),
+                (1002, 11, 202, 1, "miss", None),
+                (1003, 11, 201, 1, "goal", "penalty"),
+                (1004, 11, 201, 0, "goal", "regular"),  # Own goal benefiting away (team 2)
+                # Player 22 (away team 2): regular own shot and own goal (is_home=1)
+                (2001, 22, 201, 0, "goal", "corner"),
+                (2002, 22, 201, 1, "goal", "regular"),  # Own goal benefiting home (team 1)
+            ],
+        )
+        conn.executemany(
+            "INSERT INTO player_shots_xg (shot_id, calculated_xg, model_version, calculated_at) "
+            "VALUES (?, ?, 'v1.1-pipeline', '2026-04-01')",
+            [(1001, 0.18), (1002, 0.09), (1004, 0.0), (2001, 0.14), (2002, 0.0)],
+        )
+        conn.commit()
+
+        shots_home_p = player_repo.get_player_shotmap(conn, 11, season_id=88529)
+        assert [s["shot_id"] for s in shots_home_p] == [1002, 1001]
+
+        shots_away_p = player_repo.get_player_shotmap(conn, 22, season_id=88529)
+        assert [s["shot_id"] for s in shots_away_p] == [2001]
+
+        def _override():
+            yield conn
+
+        app.dependency_overrides[get_db] = _override
+        try:
+            client = TestClient(app)
+            r1 = client.get("/api/players/11/shotmap?season_id=88529")
+            assert r1.status_code == 200
+            assert [s["shot_id"] for s in r1.json()] == [1002, 1001]
+
+            r2 = client.get("/api/players/22/shotmap?season_id=88529")
+            assert r2.status_code == 200
+            assert [s["shot_id"] for s in r2.json()] == [2001]
+        finally:
+            app.dependency_overrides.pop(get_db, None)
+    finally:
+        conn.close()
+
+
+@requires_db
+def test_live_liga1_shotmap_excludes_own_goals():
+    conn = sqlite3.connect("file:liga1.db?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    try:
+        # Joaquín Pereyra (1113533) has own goal shot_id=9412469 in 2026 (season 88529)
+        jp_shots = player_repo.get_player_shotmap(conn, 1113533, season_id=88529)
+        assert 9412469 not in {s["shot_id"] for s in jp_shots}
+
+        # Ángel Zamudio (805333): only player_shots row in 2026 is own goal 8188478
+        az_shots = player_repo.get_player_shotmap(conn, 805333, season_id=88529)
+        assert az_shots == []
+    finally:
+        conn.close()
+
+    client = TestClient(app)
+    r_jp = client.get("/api/players/1113533/shotmap?season_id=88529")
+    assert r_jp.status_code == 200
+    assert 9412469 not in {s["shot_id"] for s in r_jp.json()}
+
+    r_az = client.get("/api/players/805333/shotmap?season_id=88529")
+    assert r_az.status_code == 200
+    assert r_az.json() == []
+

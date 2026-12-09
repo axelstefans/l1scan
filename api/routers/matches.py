@@ -11,7 +11,11 @@ import numpy as np
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from ..core.database import get_db
-from ..schemas.match import MatchSheet02Response, MatchSheet03DataHubResponse
+from ..schemas.match import (
+    MatchSheet01EditorialResponse,
+    MatchSheet02Response,
+    MatchSheet03DataHubResponse,
+)
 from .matches_sheet_03 import build_match_sheet_03_datahub, _build_sheet_03_datahub
 from api.repositories.team_repo import _build_flashscore_valid_row_clause
 from api.services.flashscore_service import get_match_flashscore_stats
@@ -1602,7 +1606,7 @@ def _build_sheet_01_chances(db: sqlite3.Connection, match_id: int) -> Dict[str, 
     }
 
 
-@router.get("/{match_id}/sheet-01-chances", response_model=Dict[str, Any])
+@router.get("/{match_id}/sheet-01-chances", response_model=MatchSheet01EditorialResponse)
 def get_match_sheet_01_chances_endpoint(
     match_id: int,
     db: sqlite3.Connection = Depends(get_db),

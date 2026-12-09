@@ -2,7 +2,7 @@
 Pydantic schemas for Match Report endpoints.
 """
 
-from typing import Any, Dict, List, Optional, Union
+from typing import Any, Dict, List, Literal, Optional, Union
 from pydantic import BaseModel, Field
 
 
@@ -340,5 +340,201 @@ class MatchSheet03DataHubResponse(BaseModel):
     shots_source: Optional[str] = None
     card_incidents: List[CardIncident] = []
     substitution_incidents: List[SubstitutionIncident] = []
+
+
+# ── Match Report Sheet 01 / 04 ("The result and the chances") ────────────────
+
+
+class MatchSheet01TeamInfo(BaseModel):
+    team_id: int
+    name: str
+    short_name: Optional[str] = None
+    logo_url: Optional[str] = None
+    primary_color: Optional[str] = None
+    score: int = 0
+
+
+class MatchSheet01TeamMetrics(BaseModel):
+    goals: int
+    xg: float
+    npxg: float
+    xgot: Optional[float] = None
+    shots_total: int
+    shots_on_target: int
+    shots_inside_box: int
+    shots_outside_box: int
+    xg_per_shot: float
+    big_chances: int
+
+
+class MatchSheet01MetricsPair(BaseModel):
+    home: MatchSheet01TeamMetrics
+    away: MatchSheet01TeamMetrics
+
+
+class MatchSheet01XgFlowPoint(BaseModel):
+    minute: int
+    added_time: Optional[int] = None
+    effective_minute: float
+    minute_is_estimated: bool = False
+    home_xg: float
+    away_xg: float
+    event_type: Literal["start", "shot", "goal", "own_goal", "end"]
+    is_home: Optional[bool] = None
+    shot_xg: float
+    player_name: Optional[str] = None
+    result: Optional[str] = None
+    shot_id: Optional[int] = None
+
+
+class MatchSheet01ShotItem(BaseModel):
+    index: int
+    shot_id: int
+    is_home: bool
+    team_id: int
+    x: Optional[float] = None
+    raw_x: Optional[float] = None
+    y: Optional[float] = None
+    has_coordinates: bool = True
+    distance_m: Optional[float] = None
+    xg: float
+    result: str
+    outcome: str
+    raw_outcome: str
+    is_goal: bool
+    is_own_goal: bool = False
+    is_woodwork: bool
+    from_own_half: bool
+    situation: str
+    body_part: str
+    player: str
+    player_name: str
+    player_jersey: Optional[int] = None
+    minute: Optional[int] = None
+    added_time: Optional[int] = None
+    minute_is_estimated: bool = True
+    period: Optional[str] = None
+    incident_type: Optional[str] = None
+
+
+class MatchSheet01ShotsPair(BaseModel):
+    home: List[MatchSheet01ShotItem]
+    away: List[MatchSheet01ShotItem]
+
+
+class MatchSheet01ScoreboardTeamKpi(BaseModel):
+    xg: Optional[float] = None
+    xgot: Optional[float] = None
+    shots: Optional[int] = None
+    on_target: Optional[int] = None
+
+
+class MatchSheet01ScoreboardKpis(BaseModel):
+    home: MatchSheet01ScoreboardTeamKpi
+    away: MatchSheet01ScoreboardTeamKpi
+
+
+class MatchSheet01GoalItem(BaseModel):
+    minute: int
+    added_time: Optional[int] = None
+    period: Optional[str] = None
+    team_id: int
+    is_home: bool
+    player_name: str
+    incident_type: str
+    shot_xg: float
+    cum_team_xg: float
+
+
+class MatchSheet01Module01XgFlow(BaseModel):
+    points: List[MatchSheet01XgFlowPoint]
+    goals: List[MatchSheet01GoalItem]
+    has_exact_shot_minutes: bool = False
+
+
+class MatchSheet01Module02TeamStats(BaseModel):
+    goals: int
+    xg_per_shot: Optional[float] = None
+    big_chances: Optional[int] = None
+    shots_inside_box: int
+    shots_outside_box: int
+    box_entries: Optional[int] = None
+    passes_into_box: Optional[int] = None
+    carries_into_box: Optional[int] = None
+    field_tilt_pct: Optional[float] = None
+    deep_completions: Optional[int] = None
+
+
+class MatchSheet01Module02ChanceBalance(BaseModel):
+    home: MatchSheet01Module02TeamStats
+    away: MatchSheet01Module02TeamStats
+    box_entries_source: Optional[str] = None
+    big_chances_source: Optional[str] = None
+
+
+class MatchSheet01ShotMapModule(BaseModel):
+    shots: List[MatchSheet01ShotItem]
+    own_half_shots_count: int = 0
+    unmapped_shots_count: int = 0
+    density: Optional[MatchSheetDensityGrid] = None
+
+
+class MatchSheet01Module05TeamStats(BaseModel):
+    created_xg: float
+    on_frame_xg: float
+    struck_xgot: Optional[float] = None
+    scored_goals: int
+    shot_goals: int
+    own_goals_for: int
+
+
+class MatchSheet01Module05ChanceToGoal(BaseModel):
+    home: MatchSheet01Module05TeamStats
+    away: MatchSheet01Module05TeamStats
+    xg_source: Optional[str] = None
+    xgot_source: Optional[str] = None
+    mixed_providers: bool = False
+
+
+class MatchSheet01Module06TeamStats(BaseModel):
+    total: int
+    goals: int
+    saved: int
+    blocked: int
+    off_target: int
+    woodwork: int
+
+
+class MatchSheet01Module06ShotOutcomes(BaseModel):
+    home: MatchSheet01Module06TeamStats
+    away: MatchSheet01Module06TeamStats
+
+
+class MatchSheet01EditorialResponse(BaseModel):
+    match_id: int
+    match_date: str
+    round: Optional[int] = None
+    tournament: Optional[str] = None
+    season: str
+    has_xgot: bool
+    has_flashscore_big_chances: bool
+    has_exact_shot_minutes: bool = False
+    final_minute: int
+    home_team: MatchSheet01TeamInfo
+    away_team: MatchSheet01TeamInfo
+    metrics: MatchSheet01MetricsPair
+    xg_flow: List[MatchSheet01XgFlowPoint]
+    shots: MatchSheet01ShotsPair
+    scoreboard_kpis: Optional[MatchSheet01ScoreboardKpis] = None
+    module_01_xg_flow: Optional[MatchSheet01Module01XgFlow] = None
+    module_02_chance_balance: Optional[MatchSheet01Module02ChanceBalance] = None
+    module_03_home_shots: Optional[MatchSheet01ShotMapModule] = None
+    module_04_away_shots: Optional[MatchSheet01ShotMapModule] = None
+    module_05_chance_to_goal: Optional[MatchSheet01Module05ChanceToGoal] = None
+    module_06_shot_outcomes: Optional[MatchSheet01Module06ShotOutcomes] = None
+
+
+MatchSheet01Response = MatchSheet01EditorialResponse
+
 
 

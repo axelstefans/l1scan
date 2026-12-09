@@ -14,7 +14,7 @@ from api.routers.matches import _build_sheet_01_chances
 
 
 def _create_temp_match_db() -> sqlite3.Connection:
-    conn = sqlite3.connect(":memory:")
+    conn = sqlite3.connect(":memory:", check_same_thread=False)
     conn.row_factory = sqlite3.Row
     cur = conn.cursor()
 
@@ -550,3 +550,123 @@ def test_density_contours_coordinate_bounds_and_carry_origin_only():
                 y_val = coords[i + 1]
                 assert 0.0 <= x_val <= 100.0, f"x={x_val} out of bounds"
                 assert 0.0 <= y_val <= 100.0, f"y={y_val} out of bounds"
+
+
+def test_sheet_01_response_model_serialization_synthetic_edge_cases():
+    """
+    Validate MatchSheet01EditorialResponse Pydantic v2 serialization (direct model_validate +
+    FastAPI TestClient endpoint) preserves exact 1:1 keys/values for:
+      1. 0-shot match (all nullable editorial modules = None)
+      2. Match without Flashscore coverage (xgot/struck_xgot = None, derived_xg_030, penalty + own goal)
+    Also confirms canonical re-export via api.models.match.
+    """
+    from fastapi.testclient import TestClient
+    from api.core.database import get_db
+    from api.main import app
+    from api.schemas.match import MatchSheet01EditorialResponse, MatchSheet01Response
+    from api.models import match as match_models
+
+    assert match_models.MatchSheet01EditorialResponse is MatchSheet01EditorialResponse
+    assert match_models.MatchSheet01Response is MatchSheet01Response
+
+    conn = _create_temp_match_db()
+    cur = conn.cursor()
+
+    # Case 1: 0-shot match (no shots, no tmm, no goals, no Flashscore)
+    cur.execute(
+        "INSERT INTO matches VALUES (1099, 100, 200, '2026-02-01T15:00:00', 1, 0, 0, 'played', 88529)"
+    )
+
+    # Case 2: Shots + penalty + own goal, NO Flashscore stats, NO spatial passes
+    cur.execute(
+        "INSERT INTO matches VALUES (1098, 100, 200, '2026-03-10T20:00:00', 4, 2, 0, 'played', 88529)"
+    )
+    cur.executemany(
+        "INSERT INTO player_match_stats VALUES (?, ?, ?, ?)",
+        [(1098, 1, 100, 90), (1098, 4, 200, 90)],
+    )
+    cur.executemany(
+        "INSERT INTO player_shots VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)",
+        [
+            (901, 1, 1098, 1, "goal", "penalty", "right-foot", 11.0, 50.0, 11.0),
+            (902, 4, 1098, 1, "goal", "regular", "head", 4.0, 51.0, 4.1),  # Own goal by away defender
+        ],
+    )
+    cur.executemany("INSERT INTO player_shots_xg VALUES (?, ?)", [(901, 0.76), (902, 0.0)])
+    cur.executemany(
+        "INSERT INTO match_goal_incidents (match_id, team_id, player_name, minute, period, is_corner_origin, incident_type) VALUES (?, ?, ?, ?, ?, 0, ?)",
+        [
+            (1098, 100, "Delantero Local", 33, "1T", "penalty"),
+            (1098, 100, "Defensa Visita", 71, "2T", "ownGoal"),
+        ],
+    )
+    conn.commit()
+
+    def _override():
+        yield conn
+
+    app.dependency_overrides[get_db] = _override
+    try:
+        client = TestClient(app)
+        for mid in (1099, 1098):
+            raw = _build_sheet_01_chances(conn, match_id=mid)
+            validated = MatchSheet01EditorialResponse.model_validate(raw)
+            assert validated.model_dump() == raw
+
+            resp = client.get(f"/api/matches/{mid}/sheet-01-chances")
+            assert resp.status_code == 200
+            assert resp.json() == raw
+
+        # Explicit edge-case assertions
+        raw_zero = _build_sheet_01_chances(conn, match_id=1099)
+        assert raw_zero["scoreboard_kpis"] is None
+        assert raw_zero["module_01_xg_flow"] is None
+        assert raw_zero["module_03_home_shots"] is None
+        assert raw_zero["module_05_chance_to_goal"] is None
+        assert raw_zero["module_06_shot_outcomes"] is None
+
+        raw_nofs = _build_sheet_01_chances(conn, match_id=1098)
+        assert raw_nofs["has_xgot"] is False
+        assert raw_nofs["scoreboard_kpis"]["home"]["xgot"] is None
+        assert raw_nofs["module_05_chance_to_goal"]["home"]["struck_xgot"] is None
+        assert raw_nofs["module_02_chance_balance"]["big_chances_source"] == "derived_xg_030"
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        conn.close()
+
+
+def test_sheet_01_response_model_real_liga1_payloads():
+    """
+    Verify MatchSheet01EditorialResponse validates and serializes 1:1 (zero dropped/mutated keys)
+    against real liga1.db matches spanning all coverage profiles:
+      - 16280817: full Flashscore + spatial + KDE contours
+      - 16281112: Flashscore + shots, NO spatial tracking (density=None, box_entries=None)
+      - 15445910: spatial + shots, NO Flashscore (xgot=None, struck_xgot=None)
+      - 16280835: own goals in xG flow & module_05.own_goals_for
+      - 10967926: 0 shots (all editorial modules None)
+    """
+    db_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "liga1.db"))
+    if not os.path.exists(db_path):
+        pytest.skip("liga1.db not available for integration test")
+
+    from fastapi.testclient import TestClient
+    from api.main import app
+    from api.schemas.match import MatchSheet01EditorialResponse
+
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    conn.row_factory = sqlite3.Row
+    client = TestClient(app)
+
+    try:
+        for mid in (16280817, 16281112, 15445910, 16280835, 10967926):
+            raw = _build_sheet_01_chances(conn, match_id=mid)
+            validated = MatchSheet01EditorialResponse.model_validate(raw)
+            dumped = validated.model_dump()
+            assert dumped == raw, f"Serialization drift detected for match {mid}"
+
+            resp = client.get(f"/api/matches/{mid}/sheet-01-chances")
+            assert resp.status_code == 200, f"HTTP {resp.status_code} on match {mid}: {resp.text}"
+            assert resp.json() == raw, f"Endpoint response drift detected for match {mid}"
+    finally:
+        conn.close()
+
