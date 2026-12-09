@@ -27,7 +27,7 @@ interface PlayerScatterPoint {
   player_id: number;
   name: string;
   shortName: string;
-  team_name: string;
+  team_name: string | null;
   shortClub: string;
   teamId: number | null;
   role: string;
@@ -63,7 +63,7 @@ export const XtPlayerScatterCard: React.FC<XtPlayerScatterCardProps> = ({
     queryFn: () =>
       rankingsApi.getTopPlayers(
         xStat,
-        400,
+        500,
         undefined,
         minMinutes,
         roleParam,
@@ -78,7 +78,7 @@ export const XtPlayerScatterCard: React.FC<XtPlayerScatterCardProps> = ({
     queryFn: () =>
       rankingsApi.getTopPlayers(
         yStat,
-        400,
+        500,
         undefined,
         minMinutes,
         roleParam,
@@ -109,15 +109,18 @@ export const XtPlayerScatterCard: React.FC<XtPlayerScatterCardProps> = ({
       }
       if (yVal === null || !Number.isFinite(yVal)) continue;
 
-      const teamId = resolveTeamIdFromName(row.team_name);
+      const safeTeamName = row.team_name?.trim() || null;
+      const teamId = resolveTeamIdFromName(safeTeamName);
+      const rawShortClub = getShortClubName(teamId, safeTeamName);
+      const shortClub = rawShortClub && rawShortClub !== '-' ? rawShortClub : '—';
       merged.push({
         player_id: row.player_id,
         name: row.name,
         shortName: getShortPlayerLabel(row.name),
-        team_name: row.team_name,
-        shortClub: getShortClubName(teamId, row.team_name),
+        team_name: safeTeamName,
+        shortClub,
         teamId,
-        role: row.role_group || row.position_group || '-',
+        role: row.role_group || row.position_group || '—',
         minutes_played: row.minutes_played ?? null,
         x: xVal,
         y: yVal,
@@ -179,8 +182,14 @@ export const XtPlayerScatterCard: React.FC<XtPlayerScatterCardProps> = ({
     const domYMin = Math.max(0, minY - spanY * 0.08);
     const domYMax =
       axisPair === 'total_vs_pass_share'
-        ? Math.min(100, maxY + spanY * 0.08)
+        ? Math.min(106, maxY + Math.max(spanY * 0.08, 4))
         : maxY + spanY * 0.12;
+
+    const rawYTicks = generateCleanTicks(domYMin, domYMax, 5);
+    const cleanYTicks =
+      axisPair === 'total_vs_pass_share'
+        ? rawYTicks.filter((t) => t <= 100)
+        : rawYTicks;
 
     return {
       xMin: domXMin,
@@ -190,7 +199,7 @@ export const XtPlayerScatterCard: React.FC<XtPlayerScatterCardProps> = ({
       xMed: computeMedian(xs),
       yMed: computeMedian(ys),
       xTicks: generateCleanTicks(domXMin, domXMax, 5),
-      yTicks: generateCleanTicks(domYMin, domYMax, 5),
+      yTicks: cleanYTicks,
     };
   }, [points, axisPair]);
 
@@ -248,6 +257,14 @@ export const XtPlayerScatterCard: React.FC<XtPlayerScatterCardProps> = ({
     );
   }, [labeledPoints, points, highlightedIds, xMin, xMax, yMin, yMax, selectedPlayerId, selectedTeamId]);
 
+  const clubPointsCount = useMemo(
+    () =>
+      selectedTeamId === null
+        ? 0
+        : points.filter((p) => p.teamId === selectedTeamId).length,
+    [points, selectedTeamId]
+  );
+
   const isLoading = loadingX || loadingY;
   const xAxisLabel =
     axisPair === 'pass_vs_carry' ? 'xT por Pase / 90 →' : 'xT Total Positivo / 90 →';
@@ -287,7 +304,9 @@ export const XtPlayerScatterCard: React.FC<XtPlayerScatterCardProps> = ({
         </div>
 
         <span className="text-slate-500 font-mono text-[10.5px]">
-          Pool: {points.length} jugadores
+          {selectedTeamId !== null
+            ? `${clubPointsCount} del club · Pool: ${points.length}`
+            : `Pool: ${points.length} jugadores`}
         </span>
       </div>
 

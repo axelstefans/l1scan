@@ -9,6 +9,7 @@ import { buildRefereeReport } from '../../services/refereeReportBuilder';
 interface RefereeDetailPanelProps {
   detail: RefereeDetailResponse | null;
   isLoading: boolean;
+  tournament: 'all' | 'Apertura' | 'Clausura';
   historyLimit: number;
   onLimitChange: (limit: number) => void;
 }
@@ -19,6 +20,7 @@ const fmtNullable = (val: number | null | undefined, decimals: number): string =
 export const RefereeDetailPanel: React.FC<RefereeDetailPanelProps> = ({
   detail,
   isLoading,
+  tournament,
   historyLimit,
   onLimitChange,
 }) => {
@@ -30,6 +32,7 @@ export const RefereeDetailPanel: React.FC<RefereeDetailPanelProps> = ({
       const markdown = buildRefereeReport({
         referee: detail.referee,
         recentMatches: detail.recent_matches,
+        tournament,
       });
       await navigator.clipboard.writeText(markdown);
       setCopied(true);
@@ -80,10 +83,20 @@ export const RefereeDetailPanel: React.FC<RefereeDetailPanelProps> = ({
                 {referee.country}
               </span>
             </div>
-            <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-2">
-              <span>Liga 1 Perú 2026</span>
+            <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
+              <span>
+                Liga 1 Perú 2026{tournament !== 'all' ? ` · ${tournament}` : ''}
+              </span>
               <span>•</span>
-              <span className="font-semibold text-slate-700">{referee.matches_count} partidos dirigidos</span>
+              <span
+                className="font-semibold text-slate-700"
+                title={referee.sample_label}
+              >
+                {referee.matches_count} partidos dirigidos
+                {referee.is_sample_sufficient === false && referee.sample_label
+                  ? ` · ${referee.sample_label}`
+                  : ''}
+              </span>
             </p>
           </div>
 
@@ -187,9 +200,15 @@ export const RefereeDetailPanel: React.FC<RefereeDetailPanelProps> = ({
               Sesgo Local
             </span>
             <span className="text-lg font-bold font-mono text-slate-900 mt-0.5 block">
-              {Number.isFinite(referee.home_cards_pct) ? `${referee.home_cards_pct.toFixed(0)}%` : '—'}
+              {typeof referee.home_cards_pct === 'number' && Number.isFinite(referee.home_cards_pct)
+                ? `${referee.home_cards_pct.toFixed(0)}%`
+                : '—'}
             </span>
-            <span className="text-[10px] text-slate-400">tarjetas al local</span>
+            <span className="text-[10px] text-slate-400">
+              {typeof referee.home_cards_pct === 'number' && Number.isFinite(referee.home_cards_pct)
+                ? `local · ${(100 - referee.home_cards_pct).toFixed(0)}% vis.`
+                : 'local · — vis.'}
+            </span>
           </div>
         </div>
       </div>
@@ -238,7 +257,7 @@ export const RefereeDetailPanel: React.FC<RefereeDetailPanelProps> = ({
           </div>
         ) : (
           recent_matches.map((m) => {
-            const formattedDate = m.date ? m.date.slice(0, 10) : '';
+            const formattedDate = m.date ? m.date.slice(0, 10) : '—';
             return (
               <div
                 key={m.match_id}

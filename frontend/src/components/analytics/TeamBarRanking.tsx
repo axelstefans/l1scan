@@ -54,7 +54,8 @@ export const TeamBarRanking: React.FC<TeamBarRankingProps> = ({
   );
 
   // Sort valid clubs by metric & direction; push clubs with null values to the end without ranking
-  const { sortedTeams, validCount } = useMemo(() => {
+  // Real league rank always respects isPositiveBetter regardless of visual sortOrder
+  const { sortedTeams, validCount, rankMap } = useMemo(() => {
     const compareTieBreakers = (a: TeamMetricEntry, b: TeamMetricEntry) => {
       if (b.points !== a.points) return b.points - a.points;
       if (b.goal_difference !== a.goal_difference) return b.goal_difference - a.goal_difference;
@@ -71,6 +72,20 @@ export const TeamBarRanking: React.FC<TeamBarRankingProps> = ({
       }
     }
 
+    const performanceOrder = [...valid].sort((a, b) => {
+      const valA = getNumericMetric(a, metricKey)!;
+      const valB = getNumericMetric(b, metricKey)!;
+      if (valA !== valB) {
+        return isPositiveBetter ? valB - valA : valA - valB;
+      }
+      return compareTieBreakers(a, b);
+    });
+
+    const computedRankMap = new Map<number, number>();
+    performanceOrder.forEach((team, idx) => {
+      computedRankMap.set(team.team_id, idx + 1);
+    });
+
     valid.sort((a, b) => {
       const valA = getNumericMetric(a, metricKey)!;
       const valB = getNumericMetric(b, metricKey)!;
@@ -85,8 +100,9 @@ export const TeamBarRanking: React.FC<TeamBarRankingProps> = ({
     return {
       sortedTeams: [...valid, ...missing],
       validCount: valid.length,
+      rankMap: computedRankMap,
     };
-  }, [teams, metricKey, sortOrder]);
+  }, [teams, metricKey, sortOrder, isPositiveBetter]);
 
   // Layout Dimensions
   const SVG_WIDTH = 960;
@@ -139,6 +155,11 @@ export const TeamBarRanking: React.FC<TeamBarRankingProps> = ({
   // League Benchmark Reference
   const refValue = stats ? (referenceMode === 'median' ? stats.median : stats.mean) : 0;
   const refSvgX = mapValToSvgX(refValue);
+  const refBadgeHalfW = 55;
+  const refBadgeSvgX =
+    plotRight - plotLeft >= refBadgeHalfW * 2
+      ? Math.max(plotLeft + refBadgeHalfW, Math.min(plotRight - refBadgeHalfW, refSvgX))
+      : (plotLeft + plotRight) / 2;
   const refLabel = referenceMode === 'median' ? 'Mediana' : 'Media';
 
   // 5 Vertical Grid Ticks
@@ -322,7 +343,7 @@ export const TeamBarRanking: React.FC<TeamBarRankingProps> = ({
               />
 
               {/* League Benchmark Reference Pill Badge */}
-              <g transform={`translate(${refSvgX}, ${MARGIN_TOP - 22})`}>
+              <g transform={`translate(${refBadgeSvgX}, ${MARGIN_TOP - 22})`}>
                 <rect
                   x="-55"
                   y="-11"
@@ -377,7 +398,7 @@ export const TeamBarRanking: React.FC<TeamBarRankingProps> = ({
             const themeColor = getTeamThemeColor(team.name, team.primary_color, team.team_id);
             const crestUrl = getTeamCrestUrl(team.team_id, team.logo_url);
             const tricode = getTeamTricode(team.team_id, team.name);
-            const rankNumber = hasValue ? index + 1 : null;
+            const rankNumber = hasValue ? (rankMap.get(team.team_id) ?? null) : null;
 
             return (
               <g
@@ -530,7 +551,7 @@ export const TeamBarRanking: React.FC<TeamBarRankingProps> = ({
         {/* 5. Interactive Floating Tooltip */}
         {hoveredTeam && tooltipPos && (
           <div
-            className="absolute pointer-events-none z-30 transition-all duration-75"
+            className="export-ignore absolute pointer-events-none z-30 transition-all duration-75"
             style={{
               left: `${Math.min(tooltipPos.x + 16, (containerRef.current?.clientWidth ?? 960) - 240)}px`,
               top: `${Math.max(tooltipPos.y - 45, 10)}px`,
@@ -560,9 +581,8 @@ export const TeamBarRanking: React.FC<TeamBarRankingProps> = ({
               {/* Metric Value & Rank Context */}
               {(() => {
                 const hoveredVal = getNumericMetric(hoveredTeam, metricKey);
-                const hoveredIndex = sortedTeams.findIndex(
-                  (t) => t.team_id === hoveredTeam.team_id
-                );
+                const hoveredRank =
+                  hoveredVal !== null ? (rankMap.get(hoveredTeam.team_id) ?? null) : null;
                 const delta = stats && hoveredVal !== null ? hoveredVal - refValue : null;
                 const isFavorable =
                   delta !== null && (isPositiveBetter ? delta >= 0 : delta <= 0);
@@ -580,12 +600,10 @@ export const TeamBarRanking: React.FC<TeamBarRankingProps> = ({
                       <span className="text-slate-400">Posición en Liga:</span>
                       <span
                         className={`font-semibold ${
-                          hoveredVal !== null ? 'text-amber-400' : 'text-slate-400'
+                          hoveredRank !== null ? 'text-amber-400' : 'text-slate-400'
                         }`}
                       >
-                        {hoveredVal !== null && hoveredIndex >= 0
-                          ? `#${hoveredIndex + 1} de ${validCount}`
-                          : '—'}
+                        {hoveredRank !== null ? `#${hoveredRank} de ${validCount}` : '—'}
                       </span>
                     </div>
 

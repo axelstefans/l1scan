@@ -3,6 +3,7 @@ import type { RefereeSummary, RefereeMatchItem } from '../types/referee';
 export interface RefereeReportData {
   referee: RefereeSummary;
   recentMatches: RefereeMatchItem[];
+  tournament?: 'all' | 'Apertura' | 'Clausura';
 }
 
 const fmtNum = (val: number | null | undefined, decimals: number): string =>
@@ -12,26 +13,30 @@ const fmtNum = (val: number | null | undefined, decimals: number): string =>
  * Builds a clean, quantitative markdown report for a referee matching the refined specification.
  */
 export function buildRefereeReport(data: RefereeReportData): string {
-  const { referee, recentMatches } = data;
+  const { referee, recentMatches, tournament = 'all' } = data;
 
   const statsMatches = referee.stats_matches_count ?? referee.matches_count;
+  const stats1tMatches = referee.stats_1t_matches_count ?? statsMatches;
+  const hasOver45Pct =
+    typeof referee.over_4_5_cards_pct === 'number' &&
+    Number.isFinite(referee.over_4_5_cards_pct);
   const over45Count =
-    referee.over_4_5_cards_pct !== null && Number.isFinite(referee.over_4_5_cards_pct)
-      ? Math.round((referee.over_4_5_cards_pct / 100) * statsMatches)
+    hasOver45Pct && statsMatches > 0
+      ? Math.round((referee.over_4_5_cards_pct! / 100) * statsMatches)
       : null;
-  const homeCardsPct = fmtNum(referee.home_cards_pct, 0);
-  const awayCardsPct =
-    typeof referee.home_cards_pct === 'number' && Number.isFinite(referee.home_cards_pct)
-      ? (100 - referee.home_cards_pct).toFixed(0)
-      : '—';
+
+  const hasHomeCardsPct =
+    typeof referee.home_cards_pct === 'number' && Number.isFinite(referee.home_cards_pct);
+  const homeCardsStr = hasHomeCardsPct ? `${referee.home_cards_pct!.toFixed(0)}%` : '—';
+  const awayCardsStr = hasHomeCardsPct ? `${(100 - referee.home_cards_pct!).toFixed(0)}%` : '—';
 
   // Format up to 5 recent matches
   const matchesToFormat = recentMatches.slice(0, 5);
   const matchesList = matchesToFormat
     .map((m, idx) => {
       const lineTag =
-        m.over_4_5_cards === null ? 'N/D' : m.over_4_5_cards ? 'OVER 4.5' : 'UNDER 4.5';
-      const matchDate = m.date ? m.date.slice(0, 10) : 'N/D';
+        m.over_4_5_cards === null ? '—' : m.over_4_5_cards ? 'OVER 4.5' : 'UNDER 4.5';
+      const matchDate = m.date ? m.date.slice(0, 10) : '—';
       const roundStr = m.round ? ` F${m.round}` : '';
       const homeName = m.home_team.name;
       const awayName = m.away_team.name;
@@ -54,15 +59,32 @@ export function buildRefereeReport(data: RefereeReportData): string {
     })
     .join('\n');
 
-  const over45PctStr =
-    referee.over_4_5_cards_pct !== null ? `${fmtNum(referee.over_4_5_cards_pct, 1)}%` : '—';
+  const over45PctStr = hasOver45Pct ? `${fmtNum(referee.over_4_5_cards_pct, 1)}%` : '—';
   const over45Detail =
     over45Count !== null ? ` (${over45Count} de ${statsMatches} PJ)` : '';
-  const over15PctStr =
-    referee.over_1_5_cards_1t_pct !== null ? `${fmtNum(referee.over_1_5_cards_1t_pct, 1)}%` : '—';
+
+  const hasOver15Pct =
+    typeof referee.over_1_5_cards_1t_pct === 'number' &&
+    Number.isFinite(referee.over_1_5_cards_1t_pct);
+  const over15PctStr = hasOver15Pct ? `${fmtNum(referee.over_1_5_cards_1t_pct, 1)}%` : '—';
+  const over15Detail =
+    hasOver15Pct && stats1tMatches > 0
+      ? ` (${referee.over_1_5_cards_1t_count} de ${stats1tMatches} PJ)`
+      : '';
+
+  const competitionLabel =
+    tournament && tournament !== 'all' ? `Liga 1 2026 (${tournament})` : 'Liga 1 2026';
+  const sampleNote =
+    referee.is_sample_sufficient === false && referee.sample_label
+      ? ` (${referee.sample_label})`
+      : '';
+  const recentHeader =
+    matchesToFormat.length === 1
+      ? 'ÚLTIMO 1 PARTIDO DIRIGIDO'
+      : `ÚLTIMOS ${matchesToFormat.length} PARTIDOS DIRIGIDOS`;
 
   return `# REPORTE ARBITRAL: ${referee.name.toUpperCase()}
-Competición: Liga 1 2026 | Partidos Dirigidos: ${referee.matches_count} | Rango: ${referee.category || 'FIFA / CONAR'}
+Competición: ${competitionLabel} | Partidos Dirigidos: ${referee.matches_count}${sampleNote} | Rango: ${referee.category || 'FIFA / CONAR'}
 
 ---
 
@@ -70,11 +92,11 @@ Competición: Liga 1 2026 | Partidos Dirigidos: ${referee.matches_count} | Rango
 - Tarjetas / PJ: ${fmtNum(referee.cards_avg, 2)} (${fmtNum(referee.yellow_cards_avg, 2)} 🟨 + ${fmtNum(referee.red_cards_avg, 2)} 🟥) | Rojas Totales: ${referee.red_cards_total} (${fmtNum(referee.red_cards_avg, 2)} / pj)
 - Faltas Cobradas: ${fmtNum(referee.fouls_avg, 1)} / pj | Penales Sancionados: ${referee.penalties_total} en ${referee.matches_count} PJ (${fmtNum(referee.penalties_avg, 2)} / pj)
 - Cumplimiento Línea +4.5 Tarjetas: ${over45PctStr}${over45Detail}
-- Tarjetas 1T vs 2T: ${fmtNum(referee.cards_1t_avg, 1)} en 1T vs ${fmtNum(referee.cards_2t_avg, 1)} en 2T | Línea +1.5 Tarjetas 1T: ${over15PctStr} (${referee.over_1_5_cards_1t_count} de ${statsMatches} PJ)
-- Sesgo Disciplinario: ${homeCardsPct}% Local | ${awayCardsPct}% Visita
+- Tarjetas 1T vs 2T: ${fmtNum(referee.cards_1t_avg, 1)} en 1T vs ${fmtNum(referee.cards_2t_avg, 1)} en 2T | Línea +1.5 Tarjetas 1T: ${over15PctStr}${over15Detail}
+- Sesgo Disciplinario: ${homeCardsStr} Local | ${awayCardsStr} Visita
 
 ---
 
-### 2. ÚLTIMOS 5 PARTIDOS DIRIGIDOS
+### 2. ${recentHeader}
 ${matchesList || 'No hay partidos registrados en la muestra actual.'}`;
 }

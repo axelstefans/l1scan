@@ -97,8 +97,14 @@ export const RefereeTable: React.FC<RefereeTableProps> = ({
                     </td>
 
                     {/* Matches Count */}
-                    <td className="py-2.5 px-2 text-center font-mono tabular-nums text-slate-600 font-semibold">
+                    <td
+                      className="py-2.5 px-2 text-center font-mono tabular-nums text-slate-600 font-semibold"
+                      title={ref.sample_label}
+                    >
                       {ref.matches_count}
+                      {ref.is_sample_sufficient === false && (
+                        <span className="text-slate-400 font-normal ml-0.5">*</span>
+                      )}
                     </td>
 
                     {/* Yellows / PJ */}
@@ -155,7 +161,7 @@ export const RefereeTable: React.FC<RefereeTableProps> = ({
         <span>* Métricas cruzadas con actas oficiales y remates penales.</span>
         <span className="flex items-center gap-3">
           <span className="inline-flex items-center gap-1">
-            <span className="w-2 h-2 rounded-full bg-rose-500" /> &gt;60% Over 4.5
+            <span className="w-2 h-2 rounded-full bg-rose-500" /> ≥60% Over 4.5
           </span>
           <span className="inline-flex items-center gap-1">
             <span className="w-2 h-2 rounded-full bg-emerald-500" /> &lt;40% Over 4.5

@@ -112,7 +112,7 @@ export function getShortClubName(teamId?: number | null, teamName?: string | nul
   if (resolved && SHORT_CLUB_NAMES[resolved]) {
     return SHORT_CLUB_NAMES[resolved];
   }
-  return teamName || '-';
+  return teamName || '—';
 }
 
 /**

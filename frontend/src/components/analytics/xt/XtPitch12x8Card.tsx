@@ -20,6 +20,14 @@ const getCellXtP90 = (cell: PlayerXtZoneCell): number | null =>
     ? cell.xt_total_pos_p90
     : null;
 
+const fmtNum = (val: number | null | undefined, decimals: number): string =>
+  typeof val === 'number' && Number.isFinite(val) ? val.toFixed(decimals) : '—';
+
+const fmtSignedNum = (val: number | null | undefined, decimals: number): string => {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return '—';
+  return `${val >= 0 ? '+' : ''}${val.toFixed(decimals)}`;
+};
+
 export const XtPitch12x8Card: React.FC<XtPitch12x8CardProps> = ({
   playerEntry,
   zonesData,
@@ -77,7 +85,14 @@ export const XtPitch12x8Card: React.FC<XtPitch12x8CardProps> = ({
   };
 
   const passSharePct = useMemo<number | null>(() => {
-    if (!zonesData || zonesData.xt_total_pos <= 0) return null;
+    if (
+      !zonesData ||
+      !Number.isFinite(zonesData.xt_total_pos) ||
+      !Number.isFinite(zonesData.xt_pass_pos) ||
+      zonesData.xt_total_pos <= 0
+    ) {
+      return null;
+    }
     return Math.round((zonesData.xt_pass_pos / zonesData.xt_total_pos) * 100);
   }, [zonesData]);
   const carrySharePct = passSharePct !== null ? 100 - passSharePct : null;
@@ -145,10 +160,10 @@ export const XtPitch12x8Card: React.FC<XtPitch12x8CardProps> = ({
                 xT Total / 90
               </div>
               <div className="text-base font-mono font-bold text-emerald-600 mt-0.5">
-                {zonesData.xt_total_pos_p90.toFixed(3)}
+                {fmtNum(zonesData.xt_total_pos_p90, 3)}
               </div>
               <div className="text-[10.5px] text-slate-500">
-                Acum.: {zonesData.xt_total_pos.toFixed(2)} xT
+                Acum.: {fmtNum(zonesData.xt_total_pos, 2)} xT
               </div>
             </div>
 
@@ -157,8 +172,8 @@ export const XtPitch12x8Card: React.FC<XtPitch12x8CardProps> = ({
                 Pase vs Cond. / 90
               </div>
               <div className="mt-0.5 space-y-0.5 font-mono text-[10.5px] leading-tight font-semibold text-slate-800">
-                <div>Pase {zonesData.xt_pass_pos_p90.toFixed(3)}</div>
-                <div className="text-slate-600">Cond. {zonesData.xt_carry_pos_p90.toFixed(3)}</div>
+                <div>Pase {fmtNum(zonesData.xt_pass_pos_p90, 3)}</div>
+                <div className="text-slate-600">Cond. {fmtNum(zonesData.xt_carry_pos_p90, 3)}</div>
               </div>
               <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden mt-1 flex">
                 {passSharePct !== null && carrySharePct !== null && (
@@ -183,11 +198,10 @@ export const XtPitch12x8Card: React.FC<XtPitch12x8CardProps> = ({
                 xT Neto / 90
               </div>
               <div className="text-base font-mono font-bold text-slate-900 mt-0.5">
-                {zonesData.xt_total_net_p90 >= 0 ? '+' : ''}
-                {zonesData.xt_total_net_p90.toFixed(3)}
+                {fmtSignedNum(zonesData.xt_total_net_p90, 3)}
               </div>
               <div className="text-[10.5px] text-slate-500">
-                Neto acum.: {zonesData.xt_total_net.toFixed(2)}
+                Neto acum.: {fmtNum(zonesData.xt_total_net, 2)}
               </div>
             </div>
 
@@ -209,7 +223,7 @@ export const XtPitch12x8Card: React.FC<XtPitch12x8CardProps> = ({
         <div className="relative w-full space-y-1.5">
           <div className="flex items-center justify-between text-[11px] text-slate-400 px-0.5">
             <span>Ataque →</span>
-            <span>Valores por celda: xT / 90</span>
+            <span>Valores por celda: xT / 90 (zona de origen)</span>
           </div>
 
           {isLoading ? (
@@ -255,7 +269,7 @@ export const XtPitch12x8Card: React.FC<XtPitch12x8CardProps> = ({
                         <title>
                           {`Celda (${cell.col_idx},${cell.row_idx}) · xT/90 (zona de origen): ${
                             cellP90 !== null ? cellP90.toFixed(3) : '—'
-                          } · Acum.: ${cell.xt_total_pos.toFixed(3)} · Acc.: ${cell.actions_count}`}
+                          } · Acum.: ${fmtNum(cell.xt_total_pos, 3)} · Acc.: ${cell.actions_count}`}
                         </title>
                       </rect>
                     );
@@ -347,9 +361,9 @@ export const XtPitch12x8Card: React.FC<XtPitch12x8CardProps> = ({
               <span className="font-mono text-slate-800 text-[10.5px]">
                 Celda ({hoveredCell.col_idx},{hoveredCell.row_idx}) · xT/90 (zona de origen):{' '}
                 <strong>{hoveredP90 !== null ? hoveredP90.toFixed(3) : '—'}</strong> · Acum.:{' '}
-                {hoveredCell.xt_total_pos.toFixed(3)} (Pase {hoveredCell.xt_pass_pos.toFixed(3)} · Cond.{' '}
-                {hoveredCell.xt_carry_pos.toFixed(3)}) · Acc.: {hoveredCell.actions_count} · Base:{' '}
-                {hoveredCell.grid_xt_value.toFixed(3)}
+                {fmtNum(hoveredCell.xt_total_pos, 3)} (Pase {fmtNum(hoveredCell.xt_pass_pos, 3)} · Cond.{' '}
+                {fmtNum(hoveredCell.xt_carry_pos, 3)}) · Acc.: {hoveredCell.actions_count} · Base:{' '}
+                {fmtNum(hoveredCell.grid_xt_value, 3)}
               </span>
             ) : (
               <span className="text-slate-400">
@@ -366,6 +380,7 @@ export const XtPitch12x8Card: React.FC<XtPitch12x8CardProps> = ({
         onClose={() => setIsModelModalOpen(false)}
         cells={cells}
         modelVersion={modelVersion}
+        shrinkageM={zonesData?.shrinkage_m}
       />
     </>
   );

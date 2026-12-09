@@ -7,13 +7,18 @@ export interface XtModelSurfaceModalProps {
   onClose: () => void;
   cells: PlayerXtZoneCell[];
   modelVersion: string;
+  shrinkageM?: number | null;
 }
+
+const fmtNum = (val: number | null | undefined, decimals: number): string =>
+  typeof val === 'number' && Number.isFinite(val) ? val.toFixed(decimals) : '—';
 
 export const XtModelSurfaceModal: React.FC<XtModelSurfaceModalProps> = ({
   isOpen,
   onClose,
   cells,
   modelVersion,
+  shrinkageM,
 }) => {
   const [hoveredCell, setHoveredCell] = useState<PlayerXtZoneCell | null>(null);
 
@@ -72,7 +77,11 @@ export const XtModelSurfaceModal: React.FC<XtModelSurfaceModalProps> = ({
               <span className="font-mono text-[10.5px] text-slate-400">{modelVersion}</span>
             </div>
             <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-              Valor esperado de amenaza por zona (común para todos los jugadores de la Liga 1). Cada acción en juego abierto suma{' '}
+              Valor esperado de amenaza por zona (común para todos los jugadores de la Liga 1
+              {typeof shrinkageM === 'number' && Number.isFinite(shrinkageM)
+                ? `, suavizado m=${Number.isInteger(shrinkageM) ? shrinkageM : shrinkageM.toFixed(1)}`
+                : ''}
+              ). Cada acción en juego abierto suma{' '}
               <span className="font-mono text-slate-700">ΔxT+ = máx(0, xT_destino − xT_origen)</span>, excluyendo córners.
             </p>
           </div>
@@ -135,7 +144,8 @@ export const XtModelSurfaceModal: React.FC<XtModelSurfaceModalProps> = ({
                       onMouseLeave={() => setHoveredCell(null)}
                     >
                       <title>
-                        {`Celda (${cell.col_idx},${cell.row_idx}) · Valor base xT: ${cell.grid_xt_value.toFixed(
+                        {`Celda (${cell.col_idx},${cell.row_idx}) · Valor base xT: ${fmtNum(
+                          cell.grid_xt_value,
                           4
                         )} · Acciones: ${totalActionsStr} · Remates: ${shotsCountStr}`}
                       </title>
@@ -190,7 +200,7 @@ export const XtModelSurfaceModal: React.FC<XtModelSurfaceModalProps> = ({
                           fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
                           fill={isDark ? '#ffffff' : '#0f172a'}
                         >
-                          {cell.grid_xt_value.toFixed(3)}
+                          {fmtNum(cell.grid_xt_value, 3)}
                         </text>
                       );
                     })}
@@ -229,7 +239,7 @@ export const XtModelSurfaceModal: React.FC<XtModelSurfaceModalProps> = ({
           {hoveredCell ? (
             <span className="font-mono text-slate-800 text-[10.5px]">
               Celda ({hoveredCell.col_idx},{hoveredCell.row_idx}) · Valor base xT:{' '}
-              <strong>{hoveredCell.grid_xt_value.toFixed(4)}</strong> · Acciones:{' '}
+              <strong>{fmtNum(hoveredCell.grid_xt_value, 4)}</strong> · Acciones:{' '}
               <strong>
                 {hoveredCell.total_actions !== undefined && hoveredCell.total_actions !== null
                   ? hoveredCell.total_actions.toLocaleString('es-PE')

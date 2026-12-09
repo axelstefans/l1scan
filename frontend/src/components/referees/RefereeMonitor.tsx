@@ -89,6 +89,7 @@ export const RefereeMonitor: React.FC<RefereeMonitorProps> = ({ tournament }) =>
         <RefereeDetailPanel
           detail={refereeDetail}
           isLoading={isDetailLoading}
+          tournament={tournament}
           historyLimit={historyLimit}
           onLimitChange={setHistoryLimit}
         />

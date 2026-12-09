@@ -132,7 +132,10 @@ export const TeamScatterPlot: React.FC<TeamScatterPlotProps> = ({
     };
   }, [effectiveXStats, effectiveYStats, plotLeft, plotBottom, plotWidth, plotHeight]);
 
-  // Reference lines coordinates
+  // Reference lines coordinates (rendered only when a valid non-empty cohort exists)
+  const hasReferenceStats = Boolean(
+    effectiveXStats && effectiveYStats && validTeams.length > 0
+  );
   const refX = effectiveXStats ? effectiveXStats.referenceValue : (minX + maxX) / 2;
   const refY = effectiveYStats ? effectiveYStats.referenceValue : (minY + maxY) / 2;
 
@@ -346,42 +349,46 @@ export const TeamScatterPlot: React.FC<TeamScatterPlotProps> = ({
           />
 
           {/* Quadrant Shading Highlights (semantic green/red aware of isPositiveBetter) */}
-          {/* Top-Right Quadrant (High X, High Y) */}
-          <rect
-            x={refSvgX}
-            y={plotTop}
-            width={plotRight - refSvgX}
-            height={refSvgY - plotTop}
-            fill={qTopRight.fill}
-            fillOpacity={qTopRight.fillOpacity}
-          />
-          {/* Top-Left Quadrant (Low X, High Y) */}
-          <rect
-            x={plotLeft}
-            y={plotTop}
-            width={refSvgX - plotLeft}
-            height={refSvgY - plotTop}
-            fill={qTopLeft.fill}
-            fillOpacity={qTopLeft.fillOpacity}
-          />
-          {/* Bottom-Right Quadrant (High X, Low Y) */}
-          <rect
-            x={refSvgX}
-            y={refSvgY}
-            width={plotRight - refSvgX}
-            height={plotBottom - refSvgY}
-            fill={qBottomRight.fill}
-            fillOpacity={qBottomRight.fillOpacity}
-          />
-          {/* Bottom-Left Quadrant (Low X, Low Y) */}
-          <rect
-            x={plotLeft}
-            y={refSvgY}
-            width={refSvgX - plotLeft}
-            height={plotBottom - refSvgY}
-            fill={qBottomLeft.fill}
-            fillOpacity={qBottomLeft.fillOpacity}
-          />
+          {hasReferenceStats && (
+            <>
+              {/* Top-Right Quadrant (High X, High Y) */}
+              <rect
+                x={refSvgX}
+                y={plotTop}
+                width={plotRight - refSvgX}
+                height={refSvgY - plotTop}
+                fill={qTopRight.fill}
+                fillOpacity={qTopRight.fillOpacity}
+              />
+              {/* Top-Left Quadrant (Low X, High Y) */}
+              <rect
+                x={plotLeft}
+                y={plotTop}
+                width={refSvgX - plotLeft}
+                height={refSvgY - plotTop}
+                fill={qTopLeft.fill}
+                fillOpacity={qTopLeft.fillOpacity}
+              />
+              {/* Bottom-Right Quadrant (High X, Low Y) */}
+              <rect
+                x={refSvgX}
+                y={refSvgY}
+                width={plotRight - refSvgX}
+                height={plotBottom - refSvgY}
+                fill={qBottomRight.fill}
+                fillOpacity={qBottomRight.fillOpacity}
+              />
+              {/* Bottom-Left Quadrant (Low X, Low Y) */}
+              <rect
+                x={plotLeft}
+                y={refSvgY}
+                width={refSvgX - plotLeft}
+                height={plotBottom - refSvgY}
+                fill={qBottomLeft.fill}
+                fillOpacity={qBottomLeft.fillOpacity}
+              />
+            </>
+          )}
 
           {/* Grid Lines: X Ticks */}
           {xTicks.map((tick, i) => {
@@ -458,71 +465,75 @@ export const TeamScatterPlot: React.FC<TeamScatterPlotProps> = ({
           })}
 
           {/* Reference Lines (Median / Mean) */}
-          {/* Vertical Reference Line X */}
-          <line
-            x1={refSvgX}
-            y1={plotTop}
-            x2={refSvgX}
-            y2={plotBottom}
-            stroke="#475569"
-            strokeWidth="1.5"
-            strokeDasharray="4 4"
-          />
-          {/* Horizontal Reference Line Y */}
-          <line
-            x1={plotLeft}
-            y1={refSvgY}
-            x2={plotRight}
-            y2={refSvgY}
-            stroke="#475569"
-            strokeWidth="1.5"
-            strokeDasharray="4 4"
-          />
+          {hasReferenceStats && (
+            <>
+              {/* Vertical Reference Line X */}
+              <line
+                x1={refSvgX}
+                y1={plotTop}
+                x2={refSvgX}
+                y2={plotBottom}
+                stroke="#475569"
+                strokeWidth="1.5"
+                strokeDasharray="4 4"
+              />
+              {/* Horizontal Reference Line Y */}
+              <line
+                x1={plotLeft}
+                y1={refSvgY}
+                x2={plotRight}
+                y2={refSvgY}
+                stroke="#475569"
+                strokeWidth="1.5"
+                strokeDasharray="4 4"
+              />
 
-          {/* Reference Badge Pill: Top X */}
-          <g transform={`translate(${xBadgeSvgX}, ${plotTop - 12})`}>
-            <rect
-              x="-42"
-              y="-10"
-              width="84"
-              height="20"
-              rx="10"
-              fill="#0D1B2A"
-              className="drop-shadow-xs"
-            />
-            <text
-              textAnchor="middle"
-              y="3.5"
-              fill="#ffffff"
-              fontSize="9.5"
-              fontWeight="bold"
-            >
-              {referenceLineMode === 'median' ? 'Med' : 'Prom'}: {xDef.format(refX)}
-            </text>
-          </g>
+              {/* Reference Badge Pill: Top X */}
+              <g transform={`translate(${xBadgeSvgX}, ${plotTop - 12})`}>
+                <rect
+                  x="-42"
+                  y="-10"
+                  width="84"
+                  height="20"
+                  rx="10"
+                  fill="#0D1B2A"
+                  className="drop-shadow-xs"
+                />
+                <text
+                  textAnchor="middle"
+                  y="3.5"
+                  fill="#ffffff"
+                  fontSize="9.5"
+                  fontWeight="bold"
+                >
+                  {referenceLineMode === 'median' ? 'Med' : 'Prom'}: {xDef.format(refX)}
+                </text>
+              </g>
 
-          {/* Reference Badge Pill: Right Y (fits cleanly inside viewBox 960) */}
-          <g transform={`translate(${plotRight + 4}, ${refSvgY})`}>
-            <rect
-              x="0"
-              y="-10"
-              width="56"
-              height="20"
-              rx="10"
-              fill="#0D1B2A"
-              className="drop-shadow-xs"
-            />
-            <text
-              textAnchor="middle"
-              x="28"
-              y="3.5"
-              fill="#ffffff"
-              fontSize="9.5"
-              fontWeight="bold"
-            >
-              {yDef.format(refY)}
-            </text>
-          </g>
+              {/* Reference Badge Pill: Right Y (fits cleanly inside viewBox 960) */}
+              <g transform={`translate(${plotRight + 4}, ${refSvgY})`}>
+                <rect
+                  x="0"
+                  y="-10"
+                  width="56"
+                  height="20"
+                  rx="10"
+                  fill="#0D1B2A"
+                  className="drop-shadow-xs"
+                />
+                <text
+                  textAnchor="middle"
+                  x="28"
+                  y="3.5"
+                  fill="#ffffff"
+                  fontSize="9.5"
+                  fontWeight="bold"
+                >
+                  {yDef.format(refY)}
+                </text>
+              </g>
+            </>
+          )}
 
           {/* Axis Labels */}
           {/* X Axis Bottom Label (Polish: avoid duplicate %) */}
@@ -661,7 +672,7 @@ export const TeamScatterPlot: React.FC<TeamScatterPlotProps> = ({
         {/* Floating HTML Hover Tooltip */}
         {hoveredTeam && tooltipPos && (
           <div
-            className="absolute z-30 pointer-events-none transition-all duration-75"
+            className="export-ignore absolute z-30 pointer-events-none transition-all duration-75"
             style={{
               left: `${(tooltipPos.svgX / SVG_WIDTH) * 100}%`,
               top: `${(tooltipPos.svgY / SVG_HEIGHT) * 100}%`,
@@ -692,8 +703,8 @@ export const TeamScatterPlot: React.FC<TeamScatterPlotProps> = ({
               {(() => {
                 const hoveredX = getNumericMetric(hoveredTeam, xAxisMetric);
                 const hoveredY = getNumericMetric(hoveredTeam, yAxisMetric);
-                const deltaX = hoveredX !== null ? hoveredX - refX : null;
-                const deltaY = hoveredY !== null ? hoveredY - refY : null;
+                const deltaX = hasReferenceStats && hoveredX !== null ? hoveredX - refX : null;
+                const deltaY = hasReferenceStats && hoveredY !== null ? hoveredY - refY : null;
                 const isXFavorable =
                   deltaX !== null && (xPositiveBetter ? deltaX >= 0 : deltaX <= 0);
                 const isYFavorable =

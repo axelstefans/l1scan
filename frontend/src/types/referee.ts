@@ -19,6 +19,7 @@ export interface RefereeSummary {
   category?: string | null;
   matches_count: number;
   stats_matches_count?: number | null;
+  stats_1t_matches_count?: number | null;
   yellow_cards_total: number;
   yellow_cards_avg: number | null;
   red_cards_total: number;
@@ -32,7 +33,7 @@ export interface RefereeSummary {
   penalties_avg: number | null;
   fouls_avg: number | null;
   over_4_5_cards_pct: number | null;
-  home_cards_pct: number;
+  home_cards_pct: number | null;
   sample_label?: string;
   is_sample_sufficient?: boolean;
 }

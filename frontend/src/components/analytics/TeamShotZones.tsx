@@ -49,10 +49,10 @@ const DEFAULT_ROW_CUTS_M: ReadonlyArray<[number, number]> = [
 const OPEN_END_VISUAL_SPAN_M = 7;
 
 const formatPctOrDash = (value: number | null | undefined): string =>
-  typeof value === 'number' && Number.isFinite(value) ? `${value}%` : '—';
+  typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)}%` : '—';
 
 const formatDistanceOrDash = (value: number | null | undefined): string =>
-  typeof value === 'number' && Number.isFinite(value) ? `${value} m` : '—';
+  typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)} m` : '—';
 
 export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
   teams,
@@ -182,7 +182,7 @@ export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
         },
       });
       const link = document.createElement('a');
-      const cleanName = selectedTeam.name.replace(/\s+/g, '_');
+      const cleanName = (selectedTeam?.name ?? 'Club').replace(/\s+/g, '_');
       const cleanPersp = perspective === 'taken' ? 'Favor' : 'Concedidos';
       link.download = `Zonas_Remate_${cleanName}_${cleanPersp}.png`;
       link.href = dataUrl;
@@ -273,7 +273,7 @@ export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
         <div className="flex items-center gap-3">
           <img
             src={teamCrest}
-            alt={selectedTeam.name}
+            alt={selectedTeam?.name ?? ''}
             className="w-10 h-10 object-contain shrink-0 bg-slate-50 rounded-full p-1 shadow-2xs"
             style={{ border: `2px solid ${teamColor}` }}
             onError={(e) => {
@@ -283,10 +283,10 @@ export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <h3 className="text-base sm:text-lg font-bold text-slate-900 leading-tight">
-                Zonas de remate de {selectedTeam.name} • {tournamentLabel}
+                Zonas de remate de {selectedTeam?.name ?? '—'} • {tournamentLabel}
               </h3>
               <span className="text-xs font-mono font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
-                {getTeamTricode(selectedTeam.team_id, selectedTeam.name)}
+                {selectedTeam ? getTeamTricode(selectedTeam.team_id, selectedTeam.name) : '—'}
               </span>
             </div>
             {/* Subtitle matching reference: "{X} remates sin penales • a {Y} m del arco en promedio" */}
@@ -556,7 +556,9 @@ export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
                             : '<1%'
                           : displayMode === 'count'
                           ? `${cell.count}`
-                          : `${cell.xg.toFixed(2)}`}
+                          : Number.isFinite(cell.xg)
+                          ? `${cell.xg.toFixed(2)}`
+                          : '—'}
                       </text>
 
                       {/* Secondary Subtitle if in count or xg mode */}
@@ -603,7 +605,7 @@ export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
                       fontSize="10"
                       fill="rgba(255, 255, 255, 0.2)"
                     >
-                      -
+                      —
                     </text>
                   )}
                 </g>
@@ -687,7 +689,7 @@ export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
               letterSpacing="0.06em"
             >
               {perspective === 'conceded'
-                ? '↑ DIRECCIÓN DE ATAQUE RIVAL HACIA PORTERÍA PROPIA'
+                ? '↑ DIRECCIÓN DE ATAQUE RIVAL HACIA PORTERÍA PROPIA (FLANCOS ATAQUE RIVAL)'
                 : '↑ DIRECCIÓN DE ATAQUE HACIA LA PORTERÍA RIVAL'}
             </text>
           </svg>
@@ -695,7 +697,7 @@ export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
           {/* Floating Tooltip */}
           {hoveredCell && tooltipPos && (
             <div
-              className="absolute pointer-events-none z-30 transition-all duration-75"
+              className="export-ignore absolute pointer-events-none z-30 transition-all duration-75"
               style={{
                 left: `${Math.min(tooltipPos.x + 16, (containerRef.current?.clientWidth ?? SVG_WIDTH) - 230)}px`,
                 top: `${Math.max(tooltipPos.y - 50, 10)}px`,
@@ -708,6 +710,7 @@ export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
                   </h4>
                   <span className="text-[10px] text-slate-400">
                     {ROW_LABELS[hoveredCell.row]?.subtitle}
+                    {perspective === 'conceded' ? ' · Flanco ataque rival' : ''}
                   </span>
                 </div>
 
@@ -715,7 +718,9 @@ export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
                   <div className="flex items-center justify-between">
                     <span className="text-slate-300">% del Total:</span>
                     <span className="font-mono font-bold text-sky-400">
-                      {hoveredCell.pct_of_total.toFixed(1)}%
+                      {Number.isFinite(hoveredCell.pct_of_total)
+                        ? `${hoveredCell.pct_of_total.toFixed(1)}%`
+                        : '—'}
                     </span>
                   </div>
 
@@ -729,13 +734,15 @@ export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
                   <div className="flex items-center justify-between">
                     <span className="text-slate-300">xG Acumulado:</span>
                     <span className="font-mono font-bold text-emerald-400">
-                      {hoveredCell.xg.toFixed(3)} xG
+                      {Number.isFinite(hoveredCell.xg) ? `${hoveredCell.xg.toFixed(3)} xG` : '—'}
                     </span>
                   </div>
 
                   {hoveredCell.goals > 0 && (
                     <div className="flex items-center justify-between text-[11px] pt-1 border-t border-slate-800">
-                      <span className="text-slate-400">Goles anotados:</span>
+                      <span className="text-slate-400">
+                        {perspective === 'conceded' ? 'Goles encajados:' : 'Goles anotados:'}
+                      </span>
                       <span className="font-bold text-amber-400">
                         {hoveredCell.goals} {hoveredCell.goals === 1 ? 'gol' : 'goles'}
                       </span>
@@ -759,7 +766,7 @@ export const TeamShotZones: React.FC<TeamShotZonesProps> = ({
             {formatPctOrDash(tactics.pct_inside_box)}
           </span>
           <span className="text-[10px] text-slate-400 block mt-0.5">
-            Tiros a ≤ 16.5m de distancia
+            Dentro del área penal FIFA (16.5×40.3m)
           </span>
         </div>
 

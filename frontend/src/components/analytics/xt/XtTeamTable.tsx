@@ -55,6 +55,16 @@ export const XtTeamTable: React.FC<XtTeamTableProps> = ({
   const cellEmphasis = (key: TeamSortKey) =>
     sortKey === key ? 'font-bold text-slate-900' : 'text-slate-700';
 
+  let validRankCounter = 0;
+  const rowRanks = teams.map((t) => {
+    const val = t[sortKey];
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      validRankCounter += 1;
+      return validRankCounter;
+    }
+    return null;
+  });
+
   return (
     <div className="lg:col-span-6 overflow-x-auto flex flex-col">
       <table className="w-full text-left text-[11px] border-collapse">
@@ -101,7 +111,7 @@ export const XtTeamTable: React.FC<XtTeamTableProps> = ({
               </span>
               <span
                 role="tooltip"
-                className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute right-0 top-full mt-1.5 z-30 w-64 p-2.5 rounded-lg bg-slate-900 text-white text-[10.5px] font-normal normal-case tracking-normal leading-relaxed text-left shadow-lg whitespace-normal"
+                className="export-ignore pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute right-0 top-full mt-1.5 z-30 w-64 p-2.5 rounded-lg bg-slate-900 text-white text-[10.5px] font-normal normal-case tracking-normal leading-relaxed text-left shadow-lg whitespace-normal"
               >
                 {NETO_TOOLTIP_TEXT}
               </span>
@@ -151,7 +161,7 @@ export const XtTeamTable: React.FC<XtTeamTableProps> = ({
                 }`}
               >
                 <td className="py-[5px] pl-2 pr-1 text-center font-mono text-slate-400 font-semibold">
-                  {idx + 1}
+                  {rowRanks[idx] !== null ? rowRanks[idx] : '—'}
                 </td>
                 <td className="py-[5px] px-1.5 whitespace-nowrap">
                   <span className="inline-flex items-center gap-1.5">

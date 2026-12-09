@@ -24,6 +24,9 @@ type ActiveChart = 'scatter' | 'bar_ranking' | 'shot_zones' | 'referees' | 'xt';
 type ReferenceLineMode = 'median' | 'mean';
 type SortOrder = 'desc' | 'asc';
 
+const fmtFixed = (val: number | null | undefined, decimals: number): string =>
+  typeof val === 'number' && Number.isFinite(val) ? val.toFixed(decimals) : '—';
+
 export const TeamLeagueAnalytics: React.FC = () => {
   const [tournament, setTournament] = useState<TournamentFilter>('all');
   
@@ -601,10 +604,10 @@ export const TeamLeagueAnalytics: React.FC = () => {
                     <span className="text-slate-400 text-[10.5px]">({selectedTeam.matches_played} PJ)</span>
                   </span>
                   <span className="text-slate-600">•</span>
-                  <span className="text-slate-300">
-                    {shotPerspective === 'taken' 
-                      ? `${selectedTeam.total_shots} Tiros · ${selectedTeam.xg.toFixed(2)} xG · ${selectedTeam.goals_scored} Goles marcados`
-                      : `${selectedTeam.shots_conceded} Tiros recibidos · ${selectedTeam.xga.toFixed(2)} xGA · ${selectedTeam.goals_conceded} Goles encajados`
+                  <span className="text-slate-300 break-words">
+                    {shotPerspective === 'taken'
+                      ? `${selectedTeam.total_shots} Tiros · ${fmtFixed(selectedTeam.xg, 2)} xG (${fmtFixed(selectedTeam.npxg, 2)} npxG) · ${selectedTeam.goals_scored} Goles (incl. penales)`
+                      : `${selectedTeam.shots_conceded} Tiros recibidos · ${fmtFixed(selectedTeam.xga, 2)} xGA · ${selectedTeam.goals_conceded} Goles encajados (incl. penales)`
                     }
                   </span>
                   <span className="text-slate-600">•</span>

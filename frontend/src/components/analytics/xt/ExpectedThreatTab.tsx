@@ -83,7 +83,7 @@ export const ExpectedThreatTab: React.FC<ExpectedThreatTabProps> = ({
     queryFn: () =>
       rankingsApi.getTopPlayers(
         rankingStat,
-        400,
+        500,
         undefined,
         minMinutes,
         roleParam,
@@ -309,7 +309,7 @@ export const ExpectedThreatTab: React.FC<ExpectedThreatTabProps> = ({
                             {shortClub}
                           </td>
                           <td className="py-[7px] px-2 text-slate-500 whitespace-nowrap">
-                            {player.role_group || player.position_group || '-'}
+                            {player.role_group || player.position_group || '—'}
                           </td>
                           <td className="py-[7px] px-2 text-right font-mono text-slate-500">
                             {player.minutes_played !== null ? player.minutes_played : '—'}

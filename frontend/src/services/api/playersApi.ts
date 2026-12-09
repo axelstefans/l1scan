@@ -169,7 +169,7 @@ export interface PlayerRankingEntry {
   rank: number;
   player_id: number;
   name: string;
-  team_name: string;
+  team_name: string | null;
   team_logo_url: string | null;
   position_group: string | null;
   position: string | null;
