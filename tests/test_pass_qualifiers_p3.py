@@ -383,6 +383,8 @@ def test_backfill_idempotent_update_preserves_existing_and_derived_columns():
         assert s1["updated"] == 65
         assert s1["unmatched_api"] == 0
         assert s1["unmatched_db"] == 0
+        assert s1["resynced"] is False
+        assert s1["rows_resynced"] == 0
 
         # Resumption skips already-backfilled pair automatically
         assert select_pending_pairs(conn, season_id=config.SEASON_ID, scope="chances") == []
@@ -392,6 +394,8 @@ def test_backfill_idempotent_update_preserves_existing_and_derived_columns():
         assert s2["matched"] == 65
         assert s2["updated"] == 0
         assert s2["unchanged"] == 65
+        assert s2["resynced"] is False
+        assert s2["rows_resynced"] == 0
 
         after_snapshot = [
             dict(r)
@@ -429,18 +433,18 @@ def test_backfill_idempotent_update_preserves_existing_and_derived_columns():
 
 
 # =============================================================================
-# 4. Duplicate coords, NULL end coords, omitted eventActionType & partial API
+# 4. Exact matching: duplicate coords, NULL end coords, float drift & omitted action
 # =============================================================================
 
 
-def test_backfill_deterministic_matching_duplicates_null_ends_and_partial_api():
+def test_backfill_exact_matching_duplicates_null_ends_and_omitted_action():
     conn = _new_memory_conn()
     try:
         run_migrations(conn, MIGRATIONS_DIR)
         _seed_marco_match(conn)
 
         # Two identical passes with NULL end coords (allowed by SQLite UNIQUE since NULL != NULL)
-        # + one normal pass with slight float drift + one extra DB row missing from API response
+        # + one normal pass with slight float drift (< 0.01) -> exact 3-to-3 match stays UPDATE-only
         conn.executemany(
             """
             INSERT INTO player_passes (id, match_id, player_id, x_start, y_start, x_end, y_end, is_successful, created_at)
@@ -450,7 +454,6 @@ def test_backfill_deterministic_matching_duplicates_null_ends_and_partial_api():
                 (10, MARCO_MATCH_ID, MARCO_PLAYER_ID, 45.0, 50.0, None, None, 0),
                 (11, MARCO_MATCH_ID, MARCO_PLAYER_ID, 45.0, 50.0, None, None, 0),
                 (12, MARCO_MATCH_ID, MARCO_PLAYER_ID, 60.004, 30.0, 75.0, 40.0, 1),
-                (13, MARCO_MATCH_ID, MARCO_PLAYER_ID, 15.0, 15.0, 25.0, 20.0, 1),
             ],
         )
 
@@ -467,7 +470,9 @@ def test_backfill_deterministic_matching_duplicates_null_ends_and_partial_api():
         assert stats["matched"] == 3
         assert stats["updated"] == 3
         assert stats["unmatched_api"] == 0
-        assert stats["unmatched_db"] == 1
+        assert stats["unmatched_db"] == 0
+        assert stats["resynced"] is False
+        assert stats["rows_resynced"] == 0
 
         rows = {
             r["id"]: dict(r)
@@ -475,15 +480,12 @@ def test_backfill_deterministic_matching_duplicates_null_ends_and_partial_api():
                 "SELECT id, event_action_type, is_key_pass, is_assist, is_long_ball FROM player_passes ORDER BY id"
             ).fetchall()
         }
+        assert list(rows.keys()) == [10, 11, 12]
         assert (rows[10]["event_action_type"], rows[10]["is_key_pass"], rows[10]["is_assist"], rows[10]["is_long_ball"]) == (None, 0, 0, 0)
         assert (rows[11]["event_action_type"], rows[11]["is_key_pass"], rows[11]["is_assist"], rows[11]["is_long_ball"]) == ("cross", 0, 0, 1)
         assert (rows[12]["event_action_type"], rows[12]["is_key_pass"], rows[12]["is_assist"], rows[12]["is_long_ball"]) == ("pass", 1, 0, 0)
-        # Unmatched DB row remains strictly NULL
-        assert (rows[13]["event_action_type"], rows[13]["is_key_pass"], rows[13]["is_assist"], rows[13]["is_long_ball"]) == (None, None, None, None)
 
-        # Now delete the unmatched row #13 -> pair has row #10 with event_action_type=NULL
-        # but is_key_pass/is_assist/is_long_ball are all 0/1 -> MUST NOT loop infinitely on resume!
-        conn.execute("DELETE FROM player_passes WHERE id = 13")
+        # Row #10 has event_action_type=NULL but flags are 0/1 -> MUST NOT loop infinitely on resume!
         assert select_pending_pairs(conn, season_id=config.SEASON_ID, scope="all") == []
     finally:
         conn.close()
@@ -589,8 +591,160 @@ def test_backfill_scopes_priority_ordering_schema_guard_and_dry_run():
         run_args = parse_args(["--scope", "chances", "--limit", "1", "--delay-min", "0", "--delay-max", "0"])
         res = run_backfill(conn, run_args, client_factory=lambda: fake_client)
         assert res["pairs_processed"] == 1
+        assert res["pairs_resynced"] == 0
         assert res["rows_updated"] == 1
+        assert res["rows_resynced"] == 0
         assert fake_client.closed is True
         assert [p["player_id"] for p in select_pending_pairs(conn, season_id=config.SEASON_ID, scope="chances")] == [100, 200]
+    finally:
+        conn.close()
+
+
+# =============================================================================
+# 6. Atomic resync on post-match revisions (shifted coords & count mismatches)
+# =============================================================================
+
+
+def _make_synthetic_passes(count: int, x_offset: float = 0.0, assists: int = 1, key_passes: int = 2) -> List[Dict[str, Any]]:
+    items: List[Dict[str, Any]] = []
+    for i in range(count):
+        is_ast = i < assists
+        is_kp = i < key_passes
+        items.append({
+            "playerCoordinates": {"x": round(10.0 + (i % 15) * 4.5 + x_offset, 2), "y": round(12.0 + (i // 15) * 14.0, 2)},
+            "passEndCoordinates": {"x": round(18.0 + (i % 15) * 4.5 + x_offset, 2), "y": round(16.0 + (i // 15) * 14.0, 2)},
+            "outcome": "Successful" if i % 5 != 0 else "Unsuccessful",
+            "eventActionType": "cross" if is_ast else "pass",
+            "keypass": is_kp,
+            "isAssist": is_ast,
+            "isLongBall": i % 7 == 0,
+        })
+    return items
+
+
+def _insert_raw_passes(conn: sqlite3.Connection, match_id: int, player_id: int, passes: List[Dict[str, Any]]) -> None:
+    for idx, p in enumerate(passes):
+        sc, ec = p["playerCoordinates"], p["passEndCoordinates"]
+        conn.execute(
+            """
+            INSERT INTO player_passes
+                (match_id, player_id, x_start, y_start, x_end, y_end, is_successful, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (match_id, player_id, sc["x"], sc["y"], ec["x"], ec["y"], 1 if p["outcome"] == "Successful" else 0, f"2026-07-21T00:00:{idx % 60:02d}"),
+        )
+
+
+def test_backfill_atomic_resync_on_shifted_coords_and_count_mismatches():
+    conn = _new_memory_conn()
+    try:
+        run_migrations(conn, MIGRATIONS_DIR)
+        _seed_marco_match(conn)
+        conn.executemany(
+            "INSERT INTO players (player_id, team_id, name, position, position_group, scraped_at) VALUES (?, 2311, ?, 'M', 'Midfielder', '2026-01-01')",
+            [(46988, "Expanded API"), (846742, "Contracted API"), (999999, "Bystander")],
+        )
+        conn.executemany(
+            "INSERT INTO player_match_stats (player_id, match_id, team_id, minutes_played, assists, key_passes, total_crosses, scraped_at) VALUES (?, ?, 2311, 90, ?, ?, ?, '2026-07-20')",
+            [(46988, MARCO_MATCH_ID, 1, 3, 2), (846742, MARCO_MATCH_ID, 1, 2, 2), (999999, MARCO_MATCH_ID, 0, 0, 0)],
+        )
+
+        # Case A: Same count (10 vs 10) but coords shifted > 0.01 (direct match_and_update)
+        _insert_raw_passes(conn, MARCO_MATCH_ID, MARCO_PLAYER_ID, _make_synthetic_passes(10, x_offset=0.0))
+        shifted_api = _make_synthetic_passes(10, x_offset=1.5, assists=1, key_passes=3)
+        st_shift = match_and_update_player_passes(conn, MARCO_MATCH_ID, MARCO_PLAYER_ID, shifted_api, dry_run=False)
+        assert st_shift["resynced"] is True
+        assert st_shift["rows_resynced"] == 10
+        assert st_shift["updated"] == 0
+        agg_a = conn.execute(
+            "SELECT COUNT(*) AS n, SUM(CASE WHEN is_key_pass IS NULL OR is_assist IS NULL OR is_long_ball IS NULL THEN 1 ELSE 0 END) AS nulls, SUM(is_assist) AS a, SUM(is_key_pass) AS kp FROM player_passes WHERE match_id = ? AND player_id = ?",
+            (MARCO_MATCH_ID, MARCO_PLAYER_ID),
+        ).fetchone()
+        assert dict(agg_a) == {"n": 10, "nulls": 0, "a": 1, "kp": 3}
+
+        # Case B: api=63 vs db=55 AND Case C: api=24 vs db=29 via run_backfill + bystander untouched
+        _insert_raw_passes(conn, MARCO_MATCH_ID, 46988, _make_synthetic_passes(55, x_offset=0.0))
+        _insert_raw_passes(conn, MARCO_MATCH_ID, 846742, _make_synthetic_passes(29, x_offset=0.0))
+        _insert_raw_passes(conn, MARCO_MATCH_ID, 999999, _make_synthetic_passes(4, x_offset=0.0))
+        bystander_before = [dict(r) for r in conn.execute("SELECT * FROM player_passes WHERE player_id = 999999 ORDER BY id").fetchall()]
+
+        api_63 = _make_synthetic_passes(63, x_offset=0.4, assists=2, key_passes=4)
+        api_24 = _make_synthetic_passes(24, x_offset=0.8, assists=1, key_passes=2)
+        client = _FakeClient({(MARCO_MATCH_ID, 46988): {"passes": api_63}, (MARCO_MATCH_ID, 846742): {"passes": api_24}})
+        args = parse_args(["--scope", "chances", "--delay-min", "0", "--delay-max", "0"])
+        res = run_backfill(conn, args, client_factory=lambda: client)
+
+        assert res["pairs_processed"] == 2
+        assert res["pairs_resynced"] == 2
+        assert res["rows_resynced"] == 63 + 24
+        assert res["rows_updated"] == 0
+        assert res["unmatched_api"] == 0
+        assert res["unmatched_db"] == 0
+
+        for pid, exp_n, exp_a, exp_kp in [(46988, 63, 2, 4), (846742, 24, 1, 2)]:
+            row = conn.execute(
+                "SELECT COUNT(*) AS n, SUM(CASE WHEN is_key_pass IS NULL OR is_assist IS NULL OR is_long_ball IS NULL THEN 1 ELSE 0 END) AS nulls, SUM(is_assist) AS a, SUM(is_key_pass) AS kp FROM player_passes WHERE match_id = ? AND player_id = ?",
+                (MARCO_MATCH_ID, pid),
+            ).fetchone()
+            assert dict(row) == {"n": exp_n, "nulls": 0, "a": exp_a, "kp": exp_kp}
+
+        # Resynced pairs must never be selected again on resume; bystander untouched
+        assert select_pending_pairs(conn, season_id=config.SEASON_ID, scope="chances") == []
+        bystander_after = [dict(r) for r in conn.execute("SELECT * FROM player_passes WHERE player_id = 999999 ORDER BY id").fetchall()]
+        assert bystander_after == bystander_before
+    finally:
+        conn.close()
+
+
+# =============================================================================
+# 7. Safety guards: empty/None/invalid API payloads & dry-run on discrepancies
+# =============================================================================
+
+
+def test_backfill_empty_invalid_payload_guards_and_dry_run_on_discrepancy():
+    conn = _new_memory_conn()
+    try:
+        run_migrations(conn, MIGRATIONS_DIR)
+        _seed_marco_match(conn)
+        _insert_raw_passes(conn, MARCO_MATCH_ID, MARCO_PLAYER_ID, _make_synthetic_passes(55, x_offset=0.0))
+
+        before = [dict(r) for r in conn.execute("SELECT * FROM player_passes ORDER BY id").fetchall()]
+        assert len(before) == 55
+
+        # Guard 1: direct empty list [] -> preserves all DB rows, 0 modifications
+        st_empty = match_and_update_player_passes(conn, MARCO_MATCH_ID, MARCO_PLAYER_ID, [], dry_run=False)
+        assert st_empty["api_events"] == 0
+        assert st_empty["updated"] == 0
+        assert st_empty["resynced"] is False
+        assert st_empty["rows_resynced"] == 0
+        assert [dict(r) for r in conn.execute("SELECT * FROM player_passes ORDER BY id").fetchall()] == before
+
+        # Guard 2: non-empty list with 0 valid coordinates -> preserves all DB rows, 0 modifications
+        malformed = [{"foo": "bar"}, {"playerCoordinates": {}}, {"playerCoordinates": {"x": None, "y": 10.0}}]
+        st_bad = match_and_update_player_passes(conn, MARCO_MATCH_ID, MARCO_PLAYER_ID, malformed, dry_run=False)
+        assert st_bad["api_events"] == 0
+        assert st_bad["updated"] == 0
+        assert st_bad["resynced"] is False
+        assert st_bad["rows_resynced"] == 0
+        assert [dict(r) for r in conn.execute("SELECT * FROM player_passes ORDER BY id").fetchall()] == before
+
+        # Guard 3: run_backfill with empty passes[], None (404), and malformed payload -> never deletes
+        args = parse_args(["--scope", "chances", "--delay-min", "0", "--delay-max", "0"])
+        for payload in ({"passes": []}, None, {"passes": malformed}):
+            res = run_backfill(conn, args, client_factory=lambda p=payload: _FakeClient({(MARCO_MATCH_ID, MARCO_PLAYER_ID): p}))
+            assert res["pairs_empty_or_404"] == 1
+            assert res["pairs_processed"] == 0
+            assert res["pairs_resynced"] == 0
+            assert res["rows_resynced"] == 0
+            assert [dict(r) for r in conn.execute("SELECT * FROM player_passes ORDER BY id").fetchall()] == before
+
+        # Guard 4: dry_run=True with discrepant payload (api=63 vs db=55) + run_dry_run -> zero DB writes
+        st_dry = match_and_update_player_passes(conn, MARCO_MATCH_ID, MARCO_PLAYER_ID, _make_synthetic_passes(63, x_offset=1.0), dry_run=True)
+        assert st_dry["resynced"] is False
+        assert st_dry["rows_resynced"] == 0
+        assert st_dry["updated"] == 0
+        assert st_dry["unmatched_api"] > 0
+        run_dry_run(conn, parse_args(["--scope", "chances", "--dry-run"]))
+        assert [dict(r) for r in conn.execute("SELECT * FROM player_passes ORDER BY id").fetchall()] == before
     finally:
         conn.close()

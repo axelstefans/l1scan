@@ -7,8 +7,16 @@ Populates the 4 additive columns introduced by migration 032:
   - is_long_ball      (0/1 from isLongBall)
 
 Design guarantees:
-- Strictly UPDATE-only (`UPDATE player_passes SET ... WHERE id = ?`): never
-  duplicates rows and never touches existing or derived columns.
+- Exact-match pairs (`unmatched_api == 0 and unmatched_db == 0`) remain strictly
+  UPDATE-only (`UPDATE player_passes SET ... WHERE id = ?`), preserving original
+  row IDs and any existing/derived columns.
+- Partial-match pairs caused by post-match Sofascore/Opta revisions
+  (`unmatched_api > 0 or unmatched_db > 0`) with valid non-empty `api_passes`
+  are atomically re-synchronized inside a `SAVEPOINT` (`DELETE` + `INSERT OR IGNORE`
+  using the exact same coordinate/outcome/qualifier extraction as `spatial.py`),
+  ensuring zero residual `NULL` qualifier rows and preventing infinite resume loops.
+- Mandatory empty-payload safety guard: `None`, error, `[]`, or payloads without
+  valid coordinates never execute `DELETE` and leave existing DB rows intact.
 - Resumable by default: skips pairs where `is_key_pass`, `is_assist` and
   `is_long_ball` are all non-NULL (immune to payloads omitting `eventActionType`).
 - Deterministic 3-pass 1-to-1 FIFO matching handling exact rounded coordinates,
@@ -27,6 +35,7 @@ import sqlite3
 import sys
 import time
 from collections import defaultdict, deque
+from datetime import datetime, timezone
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
 if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
@@ -259,21 +268,87 @@ def _parse_outcome_bool(raw_outcome: Any) -> bool:
     return raw_outcome in (True, "Successful", "successful", 1)
 
 
+def _parse_coord(val: Any) -> Optional[float]:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return None
+
+
+def _empty_pair_result(db_rows: int) -> Dict[str, Any]:
+    return {
+        "db_rows": db_rows,
+        "api_events": 0,
+        "matched": 0,
+        "updated": 0,
+        "unchanged": 0,
+        "unmatched_api": 0,
+        "unmatched_db": db_rows,
+        "resynced": False,
+        "rows_resynced": 0,
+    }
+
+
+def _resync_player_passes_atomic(
+    conn: sqlite3.Connection,
+    match_id: int,
+    player_id: int,
+    parsed_events: List[Dict[str, Any]],
+) -> int:
+    """Atomically replaces all `player_passes` rows for (match_id, player_id) inside a SAVEPOINT."""
+    now = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+    rows_inserted = 0
+    conn.execute("SAVEPOINT sp_resync_player_passes")
+    try:
+        conn.execute(
+            "DELETE FROM player_passes WHERE match_id = ? AND player_id = ?",
+            (match_id, player_id),
+        )
+        for ev in parsed_events:
+            ev_action, is_kp, is_ast, is_lb = ev["qualifiers"]
+            cur = conn.execute(
+                """
+                INSERT OR IGNORE INTO player_passes
+                (match_id, player_id, x_start, y_start, x_end, y_end, is_successful, created_at,
+                 event_action_type, is_key_pass, is_assist, is_long_ball)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    match_id, player_id,
+                    ev["x_start"], ev["y_start"], ev["x_end"], ev["y_end"],
+                    ev["is_successful"], now, ev_action, is_kp, is_ast, is_lb,
+                ),
+            )
+            if cur.rowcount and cur.rowcount > 0:
+                rows_inserted += cur.rowcount
+        conn.execute("RELEASE SAVEPOINT sp_resync_player_passes")
+    except Exception:
+        conn.execute("ROLLBACK TO SAVEPOINT sp_resync_player_passes")
+        conn.execute("RELEASE SAVEPOINT sp_resync_player_passes")
+        raise
+    return rows_inserted
+
+
 def match_and_update_player_passes(
     conn: sqlite3.Connection,
     match_id: int,
     player_id: int,
-    api_passes: List[Dict[str, Any]],
+    api_passes: Optional[List[Dict[str, Any]]],
     dry_run: bool = False,
-) -> Dict[str, int]:
+) -> Dict[str, Any]:
     """
     Deterministically pairs Sofascore `passes[]` events 1-to-1 against existing DB rows
-    in `player_passes` (`ORDER BY id ASC`) and updates ONLY the 4 qualifier columns.
+    in `player_passes` (`ORDER BY id ASC`).
 
-    3-pass matching (each DB row and API event consumed at most once):
-      1. Exact rounded coords (2dp, NULL-safe) + is_successful (FIFO queue for duplicates).
-      2. Tolerance < 0.01 on all 4 coords (NULL-safe) + is_successful.
-      3. Tolerance < 0.01 on all 4 coords (NULL-safe) regardless of is_successful.
+    - Exact match (`unmatched_api == 0 and unmatched_db == 0`): updates ONLY the 4
+      qualifier columns in-place (`WHERE id = ?`), preserving original IDs and derived columns.
+    - Partial match (`unmatched_api > 0 or unmatched_db > 0`) with valid non-empty
+      `parsed_events`: atomically replaces `(match_id, player_id)` rows inside a
+      `SAVEPOINT` (`DELETE` + `INSERT OR IGNORE`) using `spatial.py` semantics.
+    - Safety guard: if `api_passes` is `None`/empty or yields 0 valid parsed events,
+      never executes `DELETE` and leaves existing DB rows untouched.
     """
     db_rows = conn.execute(
         """
@@ -294,56 +369,63 @@ def match_and_update_player_passes(
             "x_end": float(r["x_end"]) if r["x_end"] is not None else None,
             "y_end": float(r["y_end"]) if r["y_end"] is not None else None,
             "is_successful": bool(r["is_successful"]),
-            "existing_qualifiers": (
-                r["event_action_type"],
-                r["is_key_pass"],
-                r["is_assist"],
-                r["is_long_ball"],
-            ),
+            "existing_qualifiers": (r["event_action_type"], r["is_key_pass"], r["is_assist"], r["is_long_ball"]),
             "consumed": False,
         }
         for r in db_rows
     ]
 
+    if not api_passes:
+        logger.warning(
+            "Skipping match_id=%s player_id=%s: empty api_passes; existing %s DB rows preserved.",
+            match_id, player_id, len(candidates),
+        )
+        return _empty_pair_result(len(candidates))
+
+    parsed_events: List[Dict[str, Any]] = []
+    for idx, p in enumerate(api_passes):
+        if not isinstance(p, dict):
+            continue
+        raw_start = p.get("playerCoordinates")
+        raw_end = p.get("passEndCoordinates")
+        start_c = raw_start if isinstance(raw_start, dict) else {}
+        end_c = raw_end if isinstance(raw_end, dict) else {}
+        x_s, y_s = _parse_coord(start_c.get("x")), _parse_coord(start_c.get("y"))
+        x_e, y_e = _parse_coord(end_c.get("x")), _parse_coord(end_c.get("y"))
+        if x_s is None or y_s is None:
+            continue
+        parsed_events.append({
+            "idx": idx,
+            "x_start": x_s,
+            "y_start": y_s,
+            "x_end": x_e,
+            "y_end": y_e,
+            "is_successful": _parse_outcome_bool(p.get("outcome")),
+            "qualifiers": extract_pass_qualifiers(p),
+            "matched_row": None,
+        })
+
+    if not parsed_events:
+        logger.warning(
+            "Skipping match_id=%s player_id=%s: 0 valid parsed events from %s raw items; existing %s DB rows preserved.",
+            match_id, player_id, len(api_passes), len(candidates),
+        )
+        return _empty_pair_result(len(candidates))
+
     exact_buckets: Dict[Tuple[Any, ...], Deque[Dict[str, Any]]] = defaultdict(deque)
     for cand in candidates:
         key = (
-            _round_coord(cand["x_start"]),
-            _round_coord(cand["y_start"]),
-            _round_coord(cand["x_end"]),
-            _round_coord(cand["y_end"]),
+            _round_coord(cand["x_start"]), _round_coord(cand["y_start"]),
+            _round_coord(cand["x_end"]), _round_coord(cand["y_end"]),
             cand["is_successful"],
         )
         exact_buckets[key].append(cand)
 
-    parsed_events: List[Dict[str, Any]] = []
-    for idx, p in enumerate(api_passes):
-        start_c = p.get("playerCoordinates") or {}
-        end_c = p.get("passEndCoordinates") or {}
-        x_s = float(start_c["x"]) if start_c.get("x") is not None else None
-        y_s = float(start_c["y"]) if start_c.get("y") is not None else None
-        x_e = float(end_c["x"]) if end_c.get("x") is not None else None
-        y_e = float(end_c["y"]) if end_c.get("y") is not None else None
-        parsed_events.append(
-            {
-                "idx": idx,
-                "x_start": x_s,
-                "y_start": y_s,
-                "x_end": x_e,
-                "y_end": y_e,
-                "is_successful": _parse_outcome_bool(p.get("outcome")),
-                "qualifiers": extract_pass_qualifiers(p),
-                "matched_row": None,
-            }
-        )
-
     # Pass 1: exact rounded coordinates + is_successful (FIFO deterministic)
     for ev in parsed_events:
         key = (
-            _round_coord(ev["x_start"]),
-            _round_coord(ev["y_start"]),
-            _round_coord(ev["x_end"]),
-            _round_coord(ev["y_end"]),
+            _round_coord(ev["x_start"]), _round_coord(ev["y_start"]),
+            _round_coord(ev["x_end"]), _round_coord(ev["y_end"]),
             ev["is_successful"],
         )
         bucket = exact_buckets.get(key)
@@ -388,41 +470,42 @@ def match_and_update_player_passes(
                 ev["matched_row"] = cand
                 break
 
-    matched = 0
-    updated = 0
-    unchanged = 0
-    for ev in parsed_events:
-        cand = ev["matched_row"]
-        if cand is None:
-            continue
-        matched += 1
-        qualifiers = ev["qualifiers"]
-        if cand["existing_qualifiers"] == qualifiers:
-            unchanged += 1
-            continue
-        if not dry_run:
-            conn.execute(
-                """
-                UPDATE player_passes
-                SET event_action_type = ?, is_key_pass = ?, is_assist = ?, is_long_ball = ?
-                WHERE id = ?
-                """,
-                (*qualifiers, cand["id"]),
-            )
-        updated += 1
-
+    matched = sum(1 for ev in parsed_events if ev["matched_row"] is not None)
     unmatched_api = len(parsed_events) - matched
     unmatched_db = len(candidates) - matched
-    if unmatched_api > 0 or unmatched_db > 0:
-        logger.warning(
-            "Partial match for match_id=%s player_id=%s: matched=%s/%s db_rows (api=%s, unmatched_api=%s, unmatched_db=%s)",
-            match_id,
-            player_id,
-            matched,
-            len(candidates),
-            len(parsed_events),
-            unmatched_api,
-            unmatched_db,
+    updated = 0
+    unchanged = 0
+    resynced = False
+    rows_resynced = 0
+
+    if unmatched_api == 0 and unmatched_db == 0:
+        for ev in parsed_events:
+            cand = ev["matched_row"]
+            qualifiers = ev["qualifiers"]
+            if cand["existing_qualifiers"] == qualifiers:
+                unchanged += 1
+                continue
+            if not dry_run:
+                conn.execute(
+                    """
+                    UPDATE player_passes
+                    SET event_action_type = ?, is_key_pass = ?, is_assist = ?, is_long_ball = ?
+                    WHERE id = ?
+                    """,
+                    (*qualifiers, cand["id"]),
+                )
+            updated += 1
+    elif dry_run:
+        logger.info(
+            "Dry-run partial match for match_id=%s player_id=%s (would resync): db_rows=%s api=%s matched=%s (unmatched_api=%s, unmatched_db=%s)",
+            match_id, player_id, len(candidates), len(parsed_events), matched, unmatched_api, unmatched_db,
+        )
+    else:
+        rows_resynced = _resync_player_passes_atomic(conn, match_id, player_id, parsed_events)
+        resynced = True
+        logger.info(
+            "Resynced match_id=%s player_id=%s (post-match revision): db_rows=%s -> inserted=%s (api=%s, prior_matched=%s, unmatched_api=%s, unmatched_db=%s)",
+            match_id, player_id, len(candidates), rows_resynced, len(parsed_events), matched, unmatched_api, unmatched_db,
         )
 
     return {
@@ -433,6 +516,8 @@ def match_and_update_player_passes(
         "unchanged": unchanged,
         "unmatched_api": unmatched_api,
         "unmatched_db": unmatched_db,
+        "resynced": resynced,
+        "rows_resynced": rows_resynced,
     }
 
 
@@ -540,10 +625,12 @@ def run_backfill(
 
     totals = {
         "pairs_processed": 0,
+        "pairs_resynced": 0,
         "pairs_errors": 0,
         "pairs_empty_or_404": 0,
         "rows_matched": 0,
         "rows_updated": 0,
+        "rows_resynced": 0,
         "unmatched_api": 0,
         "unmatched_db": 0,
     }
@@ -576,22 +663,47 @@ def run_backfill(
                         logger.warning("[%s/%s] passes[] vacio para match=%s player=%s.", idx, len(pending), m_id, p_id)
                     else:
                         stats = match_and_update_player_passes(conn, m_id, p_id, api_passes, dry_run=False)
-                        conn.commit()
-                        totals["pairs_processed"] += 1
-                        totals["rows_matched"] += stats["matched"]
-                        totals["rows_updated"] += stats["updated"]
-                        totals["unmatched_api"] += stats["unmatched_api"]
-                        totals["unmatched_db"] += stats["unmatched_db"]
-                        logger.info(
-                            "[%s/%s] match=%s player=%s -> matched=%s/%s updated=%s",
-                            idx,
-                            len(pending),
-                            m_id,
-                            p_id,
-                            stats["matched"],
-                            stats["db_rows"],
-                            stats["updated"],
-                        )
+                        if stats["api_events"] == 0:
+                            totals["pairs_empty_or_404"] += 1
+                            logger.warning(
+                                "[%s/%s] Sin coordenadas validas en passes[] para match=%s player=%s; filas existentes preservadas.",
+                                idx,
+                                len(pending),
+                                m_id,
+                                p_id,
+                            )
+                        else:
+                            conn.commit()
+                            totals["pairs_processed"] += 1
+                            totals["rows_matched"] += stats["matched"]
+                            totals["rows_updated"] += stats["updated"]
+                            if stats["resynced"]:
+                                totals["pairs_resynced"] += 1
+                                totals["rows_resynced"] += stats["rows_resynced"]
+                                logger.info(
+                                    "[%s/%s] match=%s player=%s -> RESYNCED db=%s -> rows_resynced=%s (api=%s, prior_matched=%s)",
+                                    idx,
+                                    len(pending),
+                                    m_id,
+                                    p_id,
+                                    stats["db_rows"],
+                                    stats["rows_resynced"],
+                                    stats["api_events"],
+                                    stats["matched"],
+                                )
+                            else:
+                                totals["unmatched_api"] += stats["unmatched_api"]
+                                totals["unmatched_db"] += stats["unmatched_db"]
+                                logger.info(
+                                    "[%s/%s] match=%s player=%s -> matched=%s/%s updated=%s",
+                                    idx,
+                                    len(pending),
+                                    m_id,
+                                    p_id,
+                                    stats["matched"],
+                                    stats["db_rows"],
+                                    stats["updated"],
+                                )
             except SystemExit:
                 raise
             except Exception as exc:
