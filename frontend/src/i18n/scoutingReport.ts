@@ -116,6 +116,8 @@ export interface ScoutingTranslations {
     openPlay: string;
     cross: string;
     setPlay: string;
+    assist: string;
+    keyPass: string;
     chanceTypes: Record<string, string>;
     chanceDestinations: Record<'Box' | 'Final 3rd', string>;
     takeOnsTitle: string;
@@ -552,6 +554,8 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
       openPlay: 'J. Abierto',
       cross: 'Centro',
       setPlay: 'B. Parado',
+      assist: 'Asistencia',
+      keyPass: 'Pase clave',
       chanceTypes: {
         'Open Play': 'J. Abierto',
         Cross: 'Centro',
@@ -1176,6 +1180,8 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
       openPlay: 'Open Play',
       cross: 'Cross',
       setPlay: 'Set Play',
+      assist: 'Assist',
+      keyPass: 'Key pass',
       chanceTypes: {
         'Open Play': 'Open Play',
         Cross: 'Cross',

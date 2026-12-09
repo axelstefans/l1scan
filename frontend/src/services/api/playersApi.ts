@@ -216,6 +216,10 @@ export interface PlayerPass {
   y_end: number | null;
   is_successful: boolean;
   created_at: string;
+  event_action_type?: string | null;
+  is_key_pass?: boolean | null;
+  is_assist?: boolean | null;
+  is_long_ball?: boolean | null;
 }
 
 export interface PlayerDefensiveAction {

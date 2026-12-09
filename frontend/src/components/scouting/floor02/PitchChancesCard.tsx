@@ -1,10 +1,19 @@
 import React, { useId, useState } from 'react';
 import { ScoutingTranslations } from '../../../i18n/scoutingReport';
-import { ChanceEvent, AttackingHalfPitchMarkings } from './scoutingFloor02Utils';
+import {
+  ChanceEvent as BaseChanceEvent,
+  AttackingHalfPitchMarkings,
+} from './scoutingFloor02Utils';
+
+export interface PitchChanceEvent extends BaseChanceEvent {
+  isAssist: boolean;
+  isKeyPassVerified: boolean;
+  isLongBall: boolean;
+}
 
 export interface PitchChancesCardProps {
   playerName: string;
-  chancesList: ChanceEvent[];
+  chancesList: PitchChanceEvent[];
   bigChancesCount: number | null;
   chancesCount: number | null;
   assistsCount: number | null;
@@ -19,9 +28,10 @@ export const PitchChancesCard: React.FC<PitchChancesCardProps> = ({
   assistsCount,
   t,
 }) => {
-  const [hoveredChance, setHoveredChance] = useState<ChanceEvent | null>(null);
+  const [hoveredChance, setHoveredChance] = useState<PitchChanceEvent | null>(null);
   const rawClipId = useId();
   const pitchClipId = `pitch-chances-clip-${rawClipId.replace(/:/g, '')}`;
+  const hasAssists = chancesList.some((c) => c.isAssist);
 
   return (
     <div className="bg-white rounded-xl border border-slate-200/80 p-2.5 flex flex-col justify-between shadow-sm h-full">
@@ -32,16 +42,20 @@ export const PitchChancesCard: React.FC<PitchChancesCardProps> = ({
         <p className="text-[10.5px] font-medium text-slate-500 font-sans mt-0.5">
           {t.floor2.chancesSubtitle(bigChancesCount, chancesCount, assistsCount)}
         </p>
-        <div className="flex items-center justify-center gap-3 mt-1 min-h-[15px] text-[9px] leading-[15px] text-slate-600 font-medium">
-          <span className="inline-flex items-center">
-            <span className="inline-block w-2.5 h-0.5 bg-emerald-500 mr-1" />
+        <div
+          className={`flex flex-nowrap items-center justify-center ${
+            hasAssists ? 'gap-1.5 text-[8.5px]' : 'gap-3 text-[9px]'
+          } mt-1 min-h-[15px] leading-[15px] text-slate-600 font-medium whitespace-nowrap`}
+        >
+          <span className="inline-flex items-center whitespace-nowrap shrink-0">
+            <span className="inline-block w-2.5 h-0.5 bg-emerald-500 mr-1 shrink-0" />
             {t.floor2.openPlay}
           </span>
-          <span className="inline-flex items-center">
-            <span className="inline-block w-2.5 h-0 border-t-[1.5px] border-dashed border-emerald-500 mr-1" />
+          <span className="inline-flex items-center whitespace-nowrap shrink-0">
+            <span className="inline-block w-2.5 h-0 border-t-[1.5px] border-dashed border-emerald-500 mr-1 shrink-0" />
             {t.floor2.cross}
           </span>
-          <span className="inline-flex items-center">
+          <span className="inline-flex items-center whitespace-nowrap shrink-0">
             <svg
               width="12"
               height="4"
@@ -61,6 +75,12 @@ export const PitchChancesCard: React.FC<PitchChancesCardProps> = ({
             </svg>
             {t.floor2.setPlay}
           </span>
+          {hasAssists && (
+            <span className="inline-flex items-center whitespace-nowrap shrink-0">
+              <span className="inline-block w-2 h-2 rounded-full bg-amber-500 mr-1 shrink-0" />
+              {t.floor2.assist}
+            </span>
+          )}
         </div>
       </div>
 
@@ -74,12 +94,18 @@ export const PitchChancesCard: React.FC<PitchChancesCardProps> = ({
 
           <AttackingHalfPitchMarkings />
 
-          {/* Chance Vectors (monochrome green segments with destination dot, clipped naturally to SVG viewBox bottom) */}
+          {/* Chance Vectors (green key passes + amber verified assists on top, clipped naturally to SVG viewBox) */}
           <g clipPath={`url(#${pitchClipId})`}>
             {[...chancesList]
-              .sort((a, b) =>
-                a.destination === b.destination ? 0 : a.destination === 'Box' ? 1 : -1
-              )
+              .sort((a, b) => {
+                if (a.isAssist !== b.isAssist) {
+                  return a.isAssist ? 1 : -1;
+                }
+                if (a.destination !== b.destination) {
+                  return a.destination === 'Box' ? 1 : -1;
+                }
+                return 0;
+              })
               .map((chance) => {
                 const xStart = (1.0 - chance.y_start / 100) * 68;
                 const yStart = (1.0 - chance.x_start / 100) * 105;
@@ -88,7 +114,7 @@ export const PitchChancesCard: React.FC<PitchChancesCardProps> = ({
 
                 const isHovered = hoveredChance?.id === chance.id;
 
-                const strokeColor = '#10B981';
+                const strokeColor = chance.isAssist ? '#F59E0B' : '#10B981';
                 const strokeWidth = 0.55;
                 let strokeDasharray: string | undefined;
 
@@ -118,7 +144,7 @@ export const PitchChancesCard: React.FC<PitchChancesCardProps> = ({
                       stroke={strokeColor}
                       strokeWidth={isHovered ? strokeWidth + 0.25 : strokeWidth}
                       strokeDasharray={strokeDasharray}
-                      strokeOpacity={isHovered ? 1 : 0.78}
+                      strokeOpacity={isHovered ? 1 : chance.isAssist ? 0.92 : 0.78}
                       pointerEvents="none"
                     />
                     <circle
@@ -126,7 +152,7 @@ export const PitchChancesCard: React.FC<PitchChancesCardProps> = ({
                       cy={yEnd}
                       r={isHovered ? 1.35 : 0.95}
                       fill={strokeColor}
-                      fillOpacity={isHovered ? 1 : 0.92}
+                      fillOpacity={isHovered ? 1 : chance.isAssist ? 0.96 : 0.92}
                       stroke="#FFFFFF"
                       strokeWidth={isHovered ? 0.35 : 0.25}
                       pointerEvents="none"
@@ -152,9 +178,27 @@ export const PitchChancesCard: React.FC<PitchChancesCardProps> = ({
               className="export-ignore absolute z-30 transform -translate-x-1/2 -translate-y-full mb-1 text-[9px] bg-slate-900/90 text-white px-2 py-0.5 rounded shadow pointer-events-none whitespace-nowrap flex items-center gap-1 border border-slate-700/80"
               style={{ left: `${leftPct}%`, top: `${topPct}%` }}
             >
-              <span className="text-emerald-400 font-medium">
-                {t.floor2.chanceTypes[hoveredChance.type] || hoveredChance.type}
-              </span>
+              {hoveredChance.isAssist ? (
+                <>
+                  <span className="text-amber-400 font-semibold">{t.floor2.assist}</span>
+                  <span className="text-slate-500">·</span>
+                  <span className="text-amber-200 font-medium">
+                    {t.floor2.chanceTypes[hoveredChance.type] || hoveredChance.type}
+                  </span>
+                </>
+              ) : hoveredChance.isKeyPassVerified ? (
+                <>
+                  <span className="text-emerald-400 font-semibold">{t.floor2.keyPass}</span>
+                  <span className="text-slate-500">·</span>
+                  <span className="text-emerald-300 font-medium">
+                    {t.floor2.chanceTypes[hoveredChance.type] || hoveredChance.type}
+                  </span>
+                </>
+              ) : (
+                <span className="text-emerald-400 font-medium">
+                  {t.floor2.chanceTypes[hoveredChance.type] || hoveredChance.type}
+                </span>
+              )}
               <span className="text-slate-500">·</span>
               <span className="text-slate-200">
                 {t.floor2.chanceDestinations[hoveredChance.destination] || hoveredChance.destination}

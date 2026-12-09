@@ -12,10 +12,10 @@ import {
 } from '../../services/api';
 import { ScoutingTranslations } from '../../i18n/scoutingReport';
 import { getTeamCrestUrl } from '../../utils/teams';
-import { ChanceEvent, hexToRgb } from './floor02/scoutingFloor02Utils';
+import { hexToRgb } from './floor02/scoutingFloor02Utils';
 import SimilarPlayerRow from './floor02/SimilarPlayerRow';
 import PitchShotsCard from './floor02/PitchShotsCard';
-import PitchChancesCard from './floor02/PitchChancesCard';
+import PitchChancesCard, { PitchChanceEvent } from './floor02/PitchChancesCard';
 import PitchTakeOnsCard from './floor02/PitchTakeOnsCard';
 import PitchPassZonalCard from './floor02/PitchPassZonalCard';
 import PitchHeatmapCard from './floor02/PitchHeatmapCard';
@@ -27,7 +27,7 @@ import type { GoalkeeperProfile } from './gk/gkTypes';
 
 // Re-export subcomponents and types for clean external interfaces
 export { SimilarPlayerRow };
-export type { ChanceEvent };
+export type { PitchChanceEvent as ChanceEvent };
 
 /**
  * Calibrated 3-tier semantic color scale for Similarity v2 (M3b) percentages in Liga 1.
@@ -118,14 +118,14 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
   const assistsCount = seasonStats?.assists ?? null;
   const bigChancesCount = seasonStats?.big_chances_created ?? null;
 
-  const chancesList = useMemo<ChanceEvent[]>(() => {
-    if (!passesData || passesData.length === 0 || chancesCount == null || chancesCount <= 0) {
+  const chancesList = useMemo<PitchChanceEvent[]>(() => {
+    if (!passesData || passesData.length === 0) {
       return [];
     }
 
     const validPasses = passesData.filter(
       (p) =>
-        p.is_successful &&
+        (p.is_successful || p.is_assist === true || p.is_key_pass === true) &&
         typeof p.x_start === 'number' &&
         Number.isFinite(p.x_start) &&
         typeof p.y_start === 'number' &&
@@ -136,34 +136,50 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
         Number.isFinite(p.y_end)
     );
 
-    const scoredPasses = validPasses
-      .filter((p) => (p.x_end as number) >= 66.67)
-      .map((p, idx) => {
-        const xs = p.x_start as number;
-        const ys = p.y_start as number;
-        const xe = p.x_end as number;
-        const ye = p.y_end as number;
+    if (validPasses.length === 0) {
+      return [];
+    }
 
-        // Exact FIFA inverse bounds of AttackingHalfPitchMarkings (16.5m x 40.32m and 5.5m x 18.32m on 105m x 68m)
-        const inBox = xe >= 84.286 && ye >= 20.353 && ye <= 79.647;
-        const inSix = xe >= 94.762 && ye >= 36.529 && ye <= 63.471;
-        const prog = Math.max(0, xe - xs);
-        const distToGoal = Math.sqrt(Math.pow(100 - xe, 2) + Math.pow(50 - ye, 2));
-        const score = (inSix ? 30 : 0) + (inBox ? 20 : 0) + prog * 0.5 - distToGoal;
+    const buildChanceRecord = (
+      p: PlayerPass,
+      idx: number,
+      isUnbackfilledFallback: boolean
+    ): { chance: PitchChanceEvent; score: number } => {
+      const xs = p.x_start as number;
+      const ys = p.y_start as number;
+      const xe = p.x_end as number;
+      const ye = p.y_end as number;
 
-        const isCorner = xs >= 94 && (ys <= 10 || ys >= 90);
-        const isCross = (ys <= 25 || ys >= 75) && ye >= 25 && ye <= 75 && xe >= 75;
+      // Exact FIFA inverse bounds of AttackingHalfPitchMarkings (16.5m x 40.32m and 5.5m x 18.32m on 105m x 68m)
+      const inBox = xe >= 84.286 && ye >= 20.353 && ye <= 79.647;
+      const inSix = xe >= 94.762 && ye >= 36.529 && ye <= 63.471;
+      const prog = Math.max(0, xe - xs);
+      const distToGoal = Math.sqrt(Math.pow(100 - xe, 2) + Math.pow(50 - ye, 2));
+      const score = (inSix ? 30 : 0) + (inBox ? 20 : 0) + prog * 0.5 - distToGoal;
 
-        let type: 'Open Play' | 'Cross' | 'Set Play' = 'Open Play';
-        if (isCorner) {
-          type = 'Set Play';
-        } else if (isCross) {
-          type = 'Cross';
-        }
+      // Preserve corner detection for Set Play (Sofascore does not separate corners from crosses in eventActionType)
+      const isCorner = xs >= 94 && (ys <= 10 || ys >= 90);
+      const isGeometricCross = (ys <= 25 || ys >= 75) && ye >= 25 && ye <= 75 && xe >= 75;
+      const actionType =
+        typeof p.event_action_type === 'string' && p.event_action_type.trim().length > 0
+          ? p.event_action_type.trim().toLowerCase()
+          : null;
 
-        const destination: ChanceEvent['destination'] = inBox ? 'Box' : 'Final 3rd';
+      let type: PitchChanceEvent['type'] = 'Open Play';
+      if (isCorner) {
+        type = 'Set Play';
+      } else if (actionType === 'cross') {
+        type = 'Cross';
+      } else if (actionType === 'pass') {
+        type = 'Open Play';
+      } else if (isGeometricCross) {
+        type = 'Cross';
+      }
 
-        return {
+      const destination: PitchChanceEvent['destination'] = inBox ? 'Box' : 'Final 3rd';
+
+      return {
+        chance: {
           id: p.id || `chance-${idx}`,
           x_start: xs,
           y_start: ys,
@@ -171,21 +187,53 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
           y_end: ye,
           type,
           destination,
-          score,
-        };
-      })
-      .sort((a, b) => b.score - a.score)
-      .slice(0, chancesCount);
+          isAssist: isUnbackfilledFallback ? false : p.is_assist === true,
+          isKeyPassVerified: isUnbackfilledFallback ? false : p.is_key_pass === true,
+          isLongBall: p.is_long_ball === true,
+        },
+        score,
+      };
+    };
 
-    return scoredPasses.map((p) => ({
-      id: p.id,
-      x_start: p.x_start,
-      y_start: p.y_start,
-      x_end: p.x_end,
-      y_end: p.y_end,
-      type: p.type,
-      destination: p.destination,
-    }));
+    const verifiedChances: PitchChanceEvent[] = [];
+    const unbackfilledPasses: PlayerPass[] = [];
+
+    for (let idx = 0; idx < validPasses.length; idx++) {
+      const p = validPasses[idx];
+      const isVerified = p.is_key_pass != null || p.is_assist != null;
+      if (isVerified) {
+        if (p.is_assist === true || p.is_key_pass === true) {
+          verifiedChances.push(buildChanceRecord(p, idx, false).chance);
+        }
+        // Passes verified as false/false never enter the geometric fallback
+      } else if (p.is_key_pass == null && p.is_assist == null) {
+        unbackfilledPasses.push(p);
+      }
+    }
+
+    // All filtered passes are backfilled: strictly render verified assists & key passes only
+    if (unbackfilledPasses.length === 0) {
+      return verifiedChances;
+    }
+
+    // Hybrid/unbackfilled state: keep all verified chances first, fill remaining slots up to chancesCount
+    const remainingSlots =
+      chancesCount != null && chancesCount > 0
+        ? Math.max(0, chancesCount - verifiedChances.length)
+        : 0;
+
+    if (remainingSlots === 0) {
+      return verifiedChances;
+    }
+
+    const fallbackChances = unbackfilledPasses
+      .filter((p) => (p.x_end as number) >= 66.67)
+      .map((p, idx) => buildChanceRecord(p, idx, true))
+      .sort((a, b) => b.score - a.score)
+      .slice(0, remainingSlots)
+      .map((item) => item.chance);
+
+    return [...verifiedChances, ...fallbackChances];
   }, [passesData, chancesCount]);
 
   // 3. Take-ons / Dribbles calculations (strict event-backed counts; no N/0 ratios)
