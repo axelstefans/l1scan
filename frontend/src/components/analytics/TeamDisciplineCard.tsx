@@ -8,6 +8,7 @@ export interface TeamDisciplineCardProps {
   tournament?: 'all' | 'Apertura' | 'Clausura';
   venue?: VenueFilter;
   contextFilter?: ContextFilter;
+  aggregationMode?: 'cumulative' | 'match';
 }
 
 export const TeamDisciplineCard: React.FC<TeamDisciplineCardProps> = ({
@@ -15,6 +16,7 @@ export const TeamDisciplineCard: React.FC<TeamDisciplineCardProps> = ({
   tournament = 'all',
   venue = 'all',
   contextFilter = 'all',
+  aggregationMode = 'cumulative',
 }) => {
   const { data, isLoading, isError } = useTeamPeriodMetrics(
     activeTeam?.team_id,
@@ -79,8 +81,8 @@ export const TeamDisciplineCard: React.FC<TeamDisciplineCardProps> = ({
             Disciplina & Faltas
           </h3>
         </div>
-        <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-          Por Partido
+        <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider shrink-0">
+          {aggregationMode === 'match' ? 'Acum. / PJ' : 'Por Partido'}
         </span>
       </div>
 
@@ -185,7 +187,7 @@ export const TeamDisciplineCard: React.FC<TeamDisciplineCardProps> = ({
               </span>
               <div className="flex items-baseline gap-1 mt-0.5">
                 <span className="font-mono text-xs sm:text-sm font-bold text-amber-700 tabular-nums">
-                  {over45CardsTotal > 0 && over45CardsPct != null ? `${over45CardsPct}%` : '—'}
+                  {over45CardsTotal > 0 && isFiniteNum(over45CardsPct) ? `${over45CardsPct}%` : '—'}
                 </span>
                 {over45CardsTotal > 0 && over45CardsCount != null && (
                   <span className="text-[10px] font-mono text-slate-400 tabular-nums">

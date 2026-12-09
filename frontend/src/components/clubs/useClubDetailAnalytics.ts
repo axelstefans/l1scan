@@ -70,6 +70,10 @@ export function useClubDetailAnalytics() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
+  // Derive effective venue/context: in single-match mode those selectors are hidden, so clear them for cumulative hooks (CL-03)
+  const effectiveVenue: VenueFilter = aggregationMode === 'cumulative' ? venue : 'all';
+  const effectiveContext: ContextFilter = aggregationMode === 'cumulative' ? contextFilter : 'all';
+
   // Fetch all 18 teams in the league for the club dropdown selector
   const { data: allTeamsList } = useTeamsList();
 
@@ -80,7 +84,11 @@ export function useClubDetailAnalytics() {
     isError, 
     error, 
     refetch 
-  } = useTeamMetrics(selectedTournament === 'all' ? undefined : selectedTournament, venue, contextFilter);
+  } = useTeamMetrics(
+    selectedTournament === 'all' ? undefined : selectedTournament,
+    effectiveVenue,
+    effectiveContext
+  );
 
   // Synchronize selectedTeamId when URL param changes or when teams load
   useEffect(() => {
@@ -234,9 +242,9 @@ export function useClubDetailAnalytics() {
     selectedTournament,
     validMatchId,
     perspective,
-    venue,
+    effectiveVenue,
     isMatchQueryEnabled,
-    contextFilter
+    effectiveContext
   );
 
   // Fetch pass network data for comprehensive report
@@ -244,36 +252,46 @@ export function useClubDetailAnalytics() {
     activeTeam?.team_id || 0,
     selectedTournament,
     validMatchId,
-    venue,
+    effectiveVenue,
     isMatchQueryEnabled,
-    contextFilter
+    effectiveContext
   );
 
-  // Fetch period metrics (set pieces, dynamics, discipline) for comprehensive report
+  // Fetch period metrics (set pieces, dynamics) in active perspective for comprehensive report
   const { data: periodMetricsData, isLoading: isLoadingPeriodMetrics } = useTeamPeriodMetrics(
     activeTeam?.team_id,
     selectedTournament,
-    venue,
+    effectiveVenue,
     perspective,
     Boolean(activeTeam?.team_id),
-    contextFilter
+    effectiveContext
+  );
+
+  // Fetch discipline period metrics always in 'for' mode (shares React Query cache with TeamDisciplineCard, CL-01)
+  const { data: disciplinePeriodMetricsData } = useTeamPeriodMetrics(
+    activeTeam?.team_id,
+    selectedTournament,
+    effectiveVenue,
+    'for',
+    Boolean(activeTeam?.team_id),
+    effectiveContext
   );
 
   // Fetch most used XI data for comprehensive report
-  const { data: mostUsedXIData } = useTeamMostUsedXI(
+  const { data: mostUsedXIData, isLoading: isLoadingMostUsedXI } = useTeamMostUsedXI(
     activeTeam?.team_id,
     selectedTournament,
-    venue,
+    effectiveVenue,
     Boolean(activeTeam?.team_id),
-    contextFilter
+    effectiveContext
   );
 
   // Fetch Flashscore advanced team summary (Floor 2.5)
   const { data: flashscoreSummary, isLoading: isFlashscoreLoading } = useTeamFlashscoreSummary(
     activeTeam?.team_id ?? selectedTeamId,
     selectedTournament,
-    venue,
-    contextFilter
+    effectiveVenue,
+    effectiveContext
   );
 
   // Unique players for dropdown
@@ -333,16 +351,17 @@ export function useClubDetailAnalytics() {
       const payload: ClubReportData = prepareClubReportData({
         activeTeam,
         teams,
-        leagueRank: leagueRank ?? 'N/D',
+        leagueRank: leagueRank ?? '—',
         selectedTournament,
-        venue,
-        contextFilter,
+        venue: effectiveVenue,
+        contextFilter: effectiveContext,
         perspective,
         aggregationMode,
         activeMatch,
         passNetworkData,
         shotData,
         periodMetricsData,
+        disciplinePeriodMetricsData,
         mostUsedXIData,
         flashscoreSummary,
       });
@@ -405,9 +424,11 @@ export function useClubDetailAnalytics() {
     aggregationMode,
     setAggregationMode,
     venue,
+    effectiveVenue,
     setVenue,
     venueLabel,
     contextFilter,
+    effectiveContext,
     setContextFilter,
     contextFilterLabel,
     selectedPlayer,
@@ -436,6 +457,7 @@ export function useClubDetailAnalytics() {
     periodMetricsData,
     isLoadingPeriodMetrics,
     mostUsedXIData,
+    isLoadingMostUsedXI,
     flashscoreSummary,
     isFlashscoreLoading,
 

@@ -17,6 +17,7 @@ export interface ClubInstitutionalHeaderProps {
   setSelectedTournament: React.Dispatch<React.SetStateAction<TournamentFilter>>;
   clubViewMode: ClubViewMode;
   setClubViewMode: React.Dispatch<React.SetStateAction<ClubViewMode>>;
+  aggregationMode?: 'cumulative' | 'match';
 }
 
 export const ClubInstitutionalHeader: React.FC<ClubInstitutionalHeaderProps> = ({
@@ -32,6 +33,7 @@ export const ClubInstitutionalHeader: React.FC<ClubInstitutionalHeaderProps> = (
   setSelectedTournament,
   clubViewMode,
   setClubViewMode,
+  aggregationMode = 'cumulative',
 }) => {
   return (
     <div className="bg-white border border-slate-200/80 shadow-xs rounded-xl overflow-hidden">
@@ -193,7 +195,9 @@ export const ClubInstitutionalHeader: React.FC<ClubInstitutionalHeaderProps> = (
 
         <span className="hidden sm:inline-block font-mono text-[10.5px] text-slate-400 uppercase tracking-widest">
           {clubViewMode === 'general'
-            ? 'VISTA ACUMULADA DE TEMPORADA'
+            ? aggregationMode === 'match'
+              ? 'VISTA POR PARTIDO INDIVIDUAL'
+              : 'VISTA ACUMULADA DE TEMPORADA'
             : 'ANÁLISIS TÁCTICO PARTIDO A PARTIDO (3 LÁMINAS)'}
         </span>
       </div>

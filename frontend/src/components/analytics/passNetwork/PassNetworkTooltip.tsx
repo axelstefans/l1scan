@@ -29,7 +29,7 @@ export const PassNetworkTooltip: React.FC<PassNetworkTooltipProps> = ({
 
   return (
     <div
-      className="absolute z-20 pointer-events-none -translate-x-1/2 -translate-y-full mb-2 bg-slate-900 text-white rounded-xl px-3.5 py-2.5 text-xs shadow-xl border border-slate-700/60 min-w-[210px] max-w-[260px] transition-all duration-100"
+      className="export-ignore absolute z-20 pointer-events-none -translate-x-1/2 -translate-y-full mb-2 bg-slate-900 text-white rounded-xl px-3.5 py-2.5 text-xs shadow-xl border border-slate-700/60 min-w-[210px] max-w-[260px] transition-all duration-100"
       style={{
         left: `${tooltipPos.x}px`,
         top: `${tooltipPos.y - 10}px`,

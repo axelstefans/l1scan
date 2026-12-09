@@ -37,7 +37,7 @@ export const ShotMapTooltip: React.FC<ShotMapTooltipProps> = ({
 
   return (
     <div
-      className={`fixed z-50 pointer-events-none transition-all duration-75 ${translateXClass} ${translateYClass}`}
+      className={`export-ignore fixed z-50 pointer-events-none transition-all duration-75 ${translateXClass} ${translateYClass}`}
       style={{ left: tooltipPos.x, top: topPos }}
     >
       <div className="bg-slate-900/95 text-white backdrop-blur-md rounded-lg shadow-xl px-3 py-2 text-xs border border-slate-700/80 min-w-[190px]">

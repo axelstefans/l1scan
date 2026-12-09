@@ -45,6 +45,7 @@ const TACTICAL_DIMENSIONS: TacticalDimensionDef[] = [
     shortName: 'Pases Últ. 3ro / PJ',
     description: 'Volumen medio de pases completados hacia el último tercio ofensivo por partido.',
     extractor: (t) =>
+      t.final_third_passes_per_match ??
       t.final_third_passes_p90 ??
       (t.matches_played > 0 && t.passes_into_final_third != null
         ? t.passes_into_final_third / t.matches_played
@@ -122,6 +123,12 @@ export const TeamTacticalRadar: React.FC<TeamTacticalRadarProps> = ({
   const MIN_RADIUS = 16; // Avoid absolute zero pinch
   const LABEL_RADIUS = 198;
   const NUM_VERTICES = TACTICAL_DIMENSIONS.length; // 8
+
+  // Active cohort size (clubs with at least 1 match played in the active filter slice)
+  const cohortSize = useMemo(
+    () => (teams ? teams.filter((t) => t.matches_played > 0).length : 0),
+    [teams]
+  );
 
   // Calculate cohort percentiles and SVG coordinate layout
   const computedDimensions = useMemo<DimensionComputed[]>(() => {
@@ -290,7 +297,9 @@ export const TeamTacticalRadar: React.FC<TeamTacticalRadarProps> = ({
             </span>
           </h3>
           <p className="text-xs text-slate-500 font-normal mt-0.5">
-            Percentiles frente al promedio de los 18 clubes de Liga 1 ({tournament === 'all' ? 'Temporada Completa' : tournament})
+            {cohortSize > 0
+              ? `Percentiles en cohorte de ${cohortSize} ${cohortSize === 1 ? 'club' : 'clubes'} de Liga 1 (${tournament === 'all' ? 'Temporada Completa' : tournament})`
+              : `Sin datos de cohorte en Liga 1 (${tournament === 'all' ? 'Temporada Completa' : tournament})`}
           </p>
         </div>
 
@@ -514,7 +523,7 @@ export const TeamTacticalRadar: React.FC<TeamTacticalRadarProps> = ({
         {/* Interactive Editorial Floating Tooltip */}
         {hoveredDim && tooltipPos && (
           <div
-            className="absolute z-20 pointer-events-none -translate-x-1/2 -translate-y-full mb-2 bg-slate-900 text-white rounded-xl px-3.5 py-2.5 text-xs shadow-xl border border-slate-700/60 max-w-[280px] transition-all duration-100"
+            className="export-ignore absolute z-20 pointer-events-none -translate-x-1/2 -translate-y-full mb-2 bg-slate-900 text-white rounded-xl px-3.5 py-2.5 text-xs shadow-xl border border-slate-700/60 max-w-[280px] transition-all duration-100"
             style={{
               left: `${tooltipPos.x}px`,
               top: `${tooltipPos.y - 8}px`,
@@ -550,7 +559,9 @@ export const TeamTacticalRadar: React.FC<TeamTacticalRadarProps> = ({
             <div className="flex items-center justify-between text-[11px] mt-0.5">
               <span className="text-slate-400">Posición en Liga 1:</span>
               <span className="font-semibold text-slate-200">
-                {hoveredDim.rank == null ? '—' : `#${hoveredDim.rank} de ${hoveredDim.cohortSize}`}
+                {hoveredDim.rank == null || hoveredDim.cohortSize <= 0
+                  ? '—'
+                  : `#${hoveredDim.rank} de ${hoveredDim.cohortSize}`}
               </span>
             </div>
           </div>

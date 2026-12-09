@@ -6,7 +6,7 @@ import type {
   TacticalRadarAxisReport,
 } from '../reportTypes';
 
-/** Four core Liga 1 tactical radar dimensions (strict NULL preservation). */
+/** Six core Liga 1 tactical radar dimensions aligned 1:1 with TeamTacticalRadar (strict NULL preservation). */
 export const TACTICAL_RADAR_DIMS: RadarDimDef[] = [
   {
     key: 'field_tilt',
@@ -22,6 +22,19 @@ export const TACTICAL_RADAR_DIMS: RadarDimDef[] = [
     shortName: 'Verticalidad',
     extractor: (t) => t.verticality_ratio_pct ?? null,
     format: (v) => `${v.toFixed(1)}%`,
+    higherIsBetter: true,
+  },
+  {
+    key: 'progressive_passes',
+    name: 'Pases al Último Tercio / PJ',
+    shortName: 'Pases Últ. 3ro / PJ',
+    extractor: (t) =>
+      t.final_third_passes_per_match ??
+      t.final_third_passes_p90 ??
+      (t.matches_played > 0 && t.passes_into_final_third != null
+        ? t.passes_into_final_third / t.matches_played
+        : null),
+    format: (v) => `${v.toFixed(1)} / pj`,
     higherIsBetter: true,
   },
   {
@@ -41,6 +54,16 @@ export const TACTICAL_RADAR_DIMS: RadarDimDef[] = [
       t.set_piece_xg_p90 ??
       (t.matches_played > 0 && t.set_piece_xg != null ? t.set_piece_xg / t.matches_played : null),
     format: (v) => `${v.toFixed(2)} xG / pj`,
+    higherIsBetter: true,
+  },
+  {
+    key: 'high_recoveries',
+    name: 'Recuperaciones Altas / PJ',
+    shortName: 'Recup. Altas / PJ',
+    extractor: (t) =>
+      t.high_recoveries_per_match ??
+      (t.matches_played > 0 ? t.high_recoveries / t.matches_played : null),
+    format: (v) => `${v.toFixed(1)} / pj`,
     higherIsBetter: true,
   },
 ];
@@ -140,9 +163,9 @@ export function buildTacticalStyleSectionLines(data: ClubReportData): string[] {
           axis.name,
           axis.valueFormatted,
           axis.percentile != null ? `Pctl ${axis.percentile}` : '—',
-          axis.rank != null ? `#${axis.rank} de ${axis.cohortSize}` : '—',
+          axis.rank != null && axis.cohortSize > 0 ? `#${axis.rank} de ${axis.cohortSize}` : '—',
         ])
-      : [['Sin datos de radar para la cohorte activa', '-', '-', '-']];
+      : [['Sin datos de radar para la cohorte activa', '—', '—', '—']];
 
   return [
     '### 1. PERFIL DE ESTILO (PERCENTILES LIGA 1)',

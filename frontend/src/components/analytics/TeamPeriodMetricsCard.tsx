@@ -9,6 +9,7 @@ export interface TeamPeriodMetricsCardProps {
   venue?: VenueFilter;
   mode?: 'for' | 'against';
   contextFilter?: ContextFilter;
+  aggregationMode?: 'cumulative' | 'match';
 }
 
 export const TeamPeriodMetricsCard: React.FC<TeamPeriodMetricsCardProps> = ({
@@ -17,6 +18,7 @@ export const TeamPeriodMetricsCard: React.FC<TeamPeriodMetricsCardProps> = ({
   venue = 'all',
   mode = 'for',
   contextFilter = 'all',
+  aggregationMode: _aggregationMode = 'cumulative',
 }) => {
   const [activeTab, setActiveTab] = useState<'splits' | 'dynamics'>('splits');
   const isAgainst = mode === 'against';
@@ -53,48 +55,82 @@ export const TeamPeriodMetricsCard: React.FC<TeamPeriodMetricsCardProps> = ({
     goals1T != null && goals2T != null ? goals1T + goals2T : null;
   const pctGoals2T =
     totalSplitGoals != null && totalSplitGoals > 0 && goals2T != null
-      ? timeSplits?.pct_goals_2t ?? Math.round((goals2T / totalSplitGoals) * 100)
+      ? isFiniteNum(timeSplits?.pct_goals_2t)
+        ? timeSplits!.pct_goals_2t
+        : Math.round((goals2T / totalSplitGoals) * 100)
       : null;
   const peakInterval = timeSplits?.peak_scoring_interval ?? goalDist?.peak_interval ?? null;
   const peakGoals = goalDist?.peak_goals ?? null;
 
-  // Tab B (Dynamics & State)
-  const bttsCount = dynamics?.btts?.count ?? 0;
-  const bttsTotal = dynamics?.btts?.total ?? totalMatches;
+  // Tab B (Dynamics & State — validar cada métrica contra su propio denominador, CL-07)
+  const bttsTotal = dynamics?.btts?.total ?? 0;
+  const bttsCount = bttsTotal > 0 ? (dynamics?.btts?.count ?? null) : null;
 
-  const htWonCount = dynamics?.ht_won?.count ?? (data?.ht_won ?? 0);
-  const htDrawnCount = dynamics?.ht_drawn?.count ?? (data?.ht_drawn ?? 0);
-  const htLostCount = dynamics?.ht_lost?.count ?? (data?.ht_lost ?? 0);
-  const htTotal = dynamics?.ht_won?.total ?? totalMatches;
+  const htTotal = dynamics?.ht_won?.total ?? 0;
+  const htWonCount = htTotal > 0 ? (dynamics?.ht_won?.count ?? data?.ht_won ?? null) : null;
+  const htDrawnCount = htTotal > 0 ? (dynamics?.ht_drawn?.count ?? data?.ht_drawn ?? null) : null;
+  const htLostCount = htTotal > 0 ? (dynamics?.ht_lost?.count ?? data?.ht_lost ?? null) : null;
 
-  const scoredFirstCount = dynamics?.scored_first?.count ?? (data?.scored_first_count ?? 0);
-  const scoredFirstTotal = dynamics?.scored_first?.total ?? totalMatches;
+  const scoredFirstTotal = dynamics?.scored_first?.total ?? 0;
+  const scoredFirstCount =
+    scoredFirstTotal > 0 ? (dynamics?.scored_first?.count ?? data?.scored_first_count ?? null) : null;
   const scoredFirstBreakdown = dynamics?.scored_first?.breakdown;
-  const scoredFirstRecord = dynamics?.scored_first?.record ?? data?.scored_first_record ?? '0V-0E-0D';
+  const scoredFirstRecord = dynamics?.scored_first?.record ?? data?.scored_first_record ?? null;
 
-  const concededFirstCount = dynamics?.conceded_first?.count ?? (data?.conceded_first_count ?? 0);
-  const concededFirstTotal = dynamics?.conceded_first?.total ?? totalMatches;
+  const concededFirstTotal = dynamics?.conceded_first?.total ?? 0;
+  const concededFirstCount =
+    concededFirstTotal > 0
+      ? (dynamics?.conceded_first?.count ?? data?.conceded_first_count ?? null)
+      : null;
   const concededFirstBreakdown = dynamics?.conceded_first?.breakdown;
-  const concededFirstRecord = dynamics?.conceded_first?.record ?? data?.conceded_first_record ?? '0V-0E-0D';
+  const concededFirstRecord = dynamics?.conceded_first?.record ?? data?.conceded_first_record ?? null;
 
-  // Clean sheets, failed to score, early conceded goals (0-20 min)
-  const cleanSheetsCount = dynamics?.clean_sheets?.count ?? (data?.clean_sheets_count ?? 0);
-  const cleanSheetsTotal = dynamics?.clean_sheets?.total ?? totalMatches;
-  const cleanSheetsPct = dynamics?.clean_sheets_pct ?? (
-    cleanSheetsTotal > 0 ? Math.round((cleanSheetsCount / cleanSheetsTotal) * 100) : 0
-  );
+  // Clean sheets, failed to score, early conceded goals (0-20 min) — strict NULL preservation
+  const cleanSheetsTotal = dynamics?.clean_sheets?.total ?? 0;
+  const cleanSheetsCount =
+    cleanSheetsTotal > 0 ? (dynamics?.clean_sheets?.count ?? data?.clean_sheets_count ?? null) : null;
+  const cleanSheetsPct =
+    cleanSheetsTotal > 0
+      ? isFiniteNum(dynamics?.clean_sheets_pct)
+        ? dynamics!.clean_sheets_pct
+        : isFiniteNum(data?.clean_sheets_pct)
+        ? data!.clean_sheets_pct
+        : cleanSheetsCount != null
+        ? Math.round((cleanSheetsCount / cleanSheetsTotal) * 100)
+        : null
+      : null;
 
-  const failedToScoreCount = dynamics?.failed_to_score?.count ?? (data?.failed_to_score_count ?? 0);
-  const failedToScoreTotal = dynamics?.failed_to_score?.total ?? totalMatches;
-  const failedToScorePct = dynamics?.failed_to_score_pct ?? (
-    failedToScoreTotal > 0 ? Math.round((failedToScoreCount / failedToScoreTotal) * 100) : 0
-  );
+  const failedToScoreTotal = dynamics?.failed_to_score?.total ?? 0;
+  const failedToScoreCount =
+    failedToScoreTotal > 0
+      ? (dynamics?.failed_to_score?.count ?? data?.failed_to_score_count ?? null)
+      : null;
+  const failedToScorePct =
+    failedToScoreTotal > 0
+      ? isFiniteNum(dynamics?.failed_to_score_pct)
+        ? dynamics!.failed_to_score_pct
+        : isFiniteNum(data?.failed_to_score_pct)
+        ? data!.failed_to_score_pct
+        : failedToScoreCount != null
+        ? Math.round((failedToScoreCount / failedToScoreTotal) * 100)
+        : null
+      : null;
 
-  const concededEarlyCount = dynamics?.conceded_early_0_20?.count ?? (data?.conceded_early_0_20_count ?? 0);
-  const concededEarlyTotal = dynamics?.conceded_early_0_20?.total ?? totalMatches;
-  const concededEarlyPct = dynamics?.conceded_early_0_20_pct ?? (
-    concededEarlyTotal > 0 ? Math.round((concededEarlyCount / concededEarlyTotal) * 100) : 0
-  );
+  const concededEarlyTotal = dynamics?.conceded_early_0_20?.total ?? 0;
+  const concededEarlyCount =
+    concededEarlyTotal > 0
+      ? (dynamics?.conceded_early_0_20?.count ?? data?.conceded_early_0_20_count ?? null)
+      : null;
+  const concededEarlyPct =
+    concededEarlyTotal > 0
+      ? isFiniteNum(dynamics?.conceded_early_0_20_pct)
+        ? dynamics!.conceded_early_0_20_pct
+        : isFiniteNum(data?.conceded_early_0_20_pct)
+        ? data!.conceded_early_0_20_pct
+        : concededEarlyCount != null
+        ? Math.round((concededEarlyCount / concededEarlyTotal) * 100)
+        : null
+      : null;
 
   return (
     <div className="flex flex-col justify-between h-full min-h-[425px] bg-white rounded-xl border border-slate-200 p-4 sm:p-5 shadow-xs">
@@ -249,10 +285,12 @@ export const TeamPeriodMetricsCard: React.FC<TeamPeriodMetricsCardProps> = ({
               </span>
               <div className="flex items-baseline gap-1.5 flex-wrap">
                 <span className="text-xl sm:text-2xl font-bold font-mono text-slate-900 tracking-tight tabular-nums">
-                  {totalMatches > 0 ? bttsCount : '—'}
+                  {bttsTotal > 0 && bttsCount != null ? bttsCount : '—'}
                 </span>
                 <span className="text-xs font-normal text-slate-500 font-sans">
-                  {totalMatches > 0 && bttsTotal > 0 ? `de ${bttsTotal} PJ (${Math.round((bttsCount / bttsTotal) * 100)}%)` : '—'}
+                  {bttsTotal > 0 && bttsCount != null
+                    ? `de ${bttsTotal} PJ (${Math.round((bttsCount / bttsTotal) * 100)}%)`
+                    : '—'}
                 </span>
               </div>
             </div>
@@ -264,10 +302,12 @@ export const TeamPeriodMetricsCard: React.FC<TeamPeriodMetricsCardProps> = ({
               </span>
               <div className="flex items-baseline gap-1.5 flex-wrap">
                 <span className="text-xl sm:text-2xl font-bold font-mono text-slate-900 tracking-tight tabular-nums">
-                  {totalMatches > 0 ? htWonCount : '—'}
+                  {htTotal > 0 && htWonCount != null ? htWonCount : '—'}
                 </span>
                 <span className="text-xs font-normal text-slate-500 font-sans">
-                  {totalMatches > 0 && htTotal > 0 ? `de ${htTotal} PJ (${Math.round((htWonCount / htTotal) * 100)}%)` : '—'}
+                  {htTotal > 0 && htWonCount != null
+                    ? `de ${htTotal} PJ (${Math.round((htWonCount / htTotal) * 100)}%)`
+                    : '—'}
                 </span>
               </div>
             </div>
@@ -280,17 +320,19 @@ export const TeamPeriodMetricsCard: React.FC<TeamPeriodMetricsCardProps> = ({
               <div>
                 <div className="flex items-baseline gap-1.5 flex-wrap">
                   <span className="text-xl sm:text-2xl font-bold font-mono text-slate-900 tracking-tight tabular-nums">
-                    {totalMatches > 0 ? scoredFirstCount : '—'}
+                    {scoredFirstTotal > 0 && scoredFirstCount != null ? scoredFirstCount : '—'}
                   </span>
                   <span className="text-xs font-normal text-slate-500 font-sans">
-                    {totalMatches > 0 && scoredFirstTotal > 0 ? `de ${scoredFirstTotal} PJ` : '—'}
+                    {scoredFirstTotal > 0 && scoredFirstCount != null
+                      ? `de ${scoredFirstTotal} PJ`
+                      : '—'}
                   </span>
                 </div>
                 <span className="text-[11px] font-mono font-semibold text-emerald-700 mt-1 block">
-                  {totalMatches > 0
-                    ? (scoredFirstBreakdown
-                        ? `${scoredFirstBreakdown.wins}V · ${scoredFirstBreakdown.draws}E · ${scoredFirstBreakdown.losses}D`
-                        : scoredFirstRecord)
+                  {scoredFirstTotal > 0
+                    ? scoredFirstBreakdown
+                      ? `${scoredFirstBreakdown.wins}V · ${scoredFirstBreakdown.draws}E · ${scoredFirstBreakdown.losses}D`
+                      : scoredFirstRecord ?? '—'
                     : '—'}
                 </span>
               </div>
@@ -304,17 +346,19 @@ export const TeamPeriodMetricsCard: React.FC<TeamPeriodMetricsCardProps> = ({
               <div>
                 <div className="flex items-baseline gap-1.5 flex-wrap">
                   <span className="text-xl sm:text-2xl font-bold font-mono text-slate-900 tracking-tight tabular-nums">
-                    {totalMatches > 0 ? concededFirstCount : '—'}
+                    {concededFirstTotal > 0 && concededFirstCount != null ? concededFirstCount : '—'}
                   </span>
                   <span className="text-xs font-normal text-slate-500 font-sans">
-                    {totalMatches > 0 && concededFirstTotal > 0 ? `de ${concededFirstTotal} PJ` : '—'}
+                    {concededFirstTotal > 0 && concededFirstCount != null
+                      ? `de ${concededFirstTotal} PJ`
+                      : '—'}
                   </span>
                 </div>
                 <span className="text-[11px] font-mono font-semibold text-rose-700 mt-1 block">
-                  {totalMatches > 0
-                    ? (concededFirstBreakdown
-                        ? `${concededFirstBreakdown.wins}V · ${concededFirstBreakdown.draws}E · ${concededFirstBreakdown.losses}D`
-                        : concededFirstRecord)
+                  {concededFirstTotal > 0
+                    ? concededFirstBreakdown
+                      ? `${concededFirstBreakdown.wins}V · ${concededFirstBreakdown.draws}E · ${concededFirstBreakdown.losses}D`
+                      : concededFirstRecord ?? '—'
                     : '—'}
                 </span>
               </div>
@@ -333,9 +377,9 @@ export const TeamPeriodMetricsCard: React.FC<TeamPeriodMetricsCardProps> = ({
                     isAgainst ? 'text-rose-700' : 'text-emerald-700'
                   }`}
                 >
-                  {totalMatches > 0 && cleanSheetsTotal > 0 ? `${cleanSheetsPct}%` : '—'}
+                  {cleanSheetsTotal > 0 && isFiniteNum(cleanSheetsPct) ? `${cleanSheetsPct}%` : '—'}
                 </span>
-                {totalMatches > 0 && cleanSheetsTotal > 0 && (
+                {cleanSheetsTotal > 0 && cleanSheetsCount != null && (
                   <span className="text-[10px] font-mono text-slate-400">
                     ({cleanSheetsCount}/{cleanSheetsTotal})
                   </span>
@@ -349,9 +393,9 @@ export const TeamPeriodMetricsCard: React.FC<TeamPeriodMetricsCardProps> = ({
               </span>
               <div className="flex items-baseline gap-1 mt-0.5">
                 <span className="font-mono text-xs sm:text-sm font-bold text-amber-700">
-                  {totalMatches > 0 && concededEarlyTotal > 0 ? `${concededEarlyPct}%` : '—'}
+                  {concededEarlyTotal > 0 && isFiniteNum(concededEarlyPct) ? `${concededEarlyPct}%` : '—'}
                 </span>
-                {totalMatches > 0 && concededEarlyTotal > 0 && (
+                {concededEarlyTotal > 0 && concededEarlyCount != null && (
                   <span className="text-[10px] font-mono text-slate-400">
                     ({concededEarlyCount}/{concededEarlyTotal})
                   </span>
@@ -363,11 +407,16 @@ export const TeamPeriodMetricsCard: React.FC<TeamPeriodMetricsCardProps> = ({
           {/* Bottom row: Resumen HT y Sin Anotar / Valla Invicta */}
           <div className="mt-2.5 pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
             <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider truncate mr-2">
-              HT: <span className="font-mono text-slate-800">{totalMatches > 0 && htTotal > 0 ? `${htWonCount}V · ${htDrawnCount}E · ${htLostCount}D (${htTotal} PJ)` : '—'}</span>
+              HT:{' '}
+              <span className="font-mono text-slate-800">
+                {htTotal > 0 && htWonCount != null && htDrawnCount != null && htLostCount != null
+                  ? `${htWonCount}V · ${htDrawnCount}E · ${htLostCount}D (${htTotal} PJ)`
+                  : '—'}
+              </span>
             </span>
             <span className="text-xs font-bold font-mono text-slate-800 shrink-0">
               {isAgainst ? 'Valla Invicta:' : 'Sin Anotar:'}{' '}
-              {totalMatches > 0 && failedToScoreTotal > 0
+              {failedToScoreTotal > 0 && failedToScoreCount != null && isFiniteNum(failedToScorePct)
                 ? `${failedToScoreCount} de ${failedToScoreTotal} (${failedToScorePct}%)`
                 : '—'}
             </span>

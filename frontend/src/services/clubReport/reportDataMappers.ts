@@ -21,17 +21,20 @@ import type {
 export function prepareSetPiecesReport(
   matchesPlayed: number,
   periodMetricsData?: TeamPeriodMetricsResponse,
-  flashscoreSummary?: TeamFlashscoreSummaryResponse
+  flashscoreSummary?: TeamFlashscoreSummaryResponse,
+  perspective: 'for' | 'against' = 'for'
 ): SetPiecesReport {
+  const isAgainst = perspective === 'against';
   const cornerStats = periodMetricsData?.corner_stats;
   const o85 = cornerStats?.over_8_5_corners;
   const o95 = cornerStats?.over_9_5_corners;
   const o45Conceded = cornerStats?.corners_conceded_over_4_5;
-  const hasFsMatches = Boolean(flashscoreSummary && flashscoreSummary.matches_analyzed > 0);
+  const hasFsMatches = !isAgainst && Boolean(flashscoreSummary && flashscoreSummary.matches_analyzed > 0);
   const pAll = flashscoreSummary?.periods?.ALL;
 
   const pct45Conceded =
     cornerStats?.corners_conceded_over_4_5_pct ??
+    periodMetricsData?.corners_conceded_over_4_5_pct ??
     calcRoundedPct(o45Conceded?.count, o45Conceded?.total);
 
   const o45ForPct =
@@ -54,10 +57,10 @@ export function prepareSetPiecesReport(
   const spGoalsConceded = periodMetricsData?.set_pieces?.set_piece_goals_conceded ?? 0;
   const spGoalsScoredAvg =
     periodMetricsData?.set_pieces?.set_piece_goals_per_match ??
-    (matchesPlayed > 0 ? spGoals / matchesPlayed : 0);
+    (matchesPlayed > 0 ? spGoals / matchesPlayed : null);
   const spGoalsConcededAvg =
     periodMetricsData?.set_pieces?.set_piece_goals_conceded_per_match ??
-    (matchesPlayed > 0 ? spGoalsConceded / matchesPlayed : 0);
+    (matchesPlayed > 0 ? spGoalsConceded / matchesPlayed : null);
 
   return {
     cornersForAvg: cornerStats?.corners_for_avg ?? null,
@@ -132,14 +135,17 @@ export function preparePeriodDynamicsReport(
     periodMetricsData?.corners_2t_avg ?? cornerStats?.corners_2t_avg ?? splits?.corners_2t_avg;
 
   return {
-    goals1T: splits?.goals_1t ?? 'N/D',
-    goals2T: splits?.goals_2t ?? 'N/D',
-    pctGoals2T: splits?.pct_goals_2t ?? 0,
+    goals1T: splits?.goals_1t ?? '—',
+    goals2T: splits?.goals_2t ?? '—',
+    pctGoals2T: splits?.pct_goals_2t ?? null,
     xg1T: formatNullableFixed(periods?.['1ST']?.avg_xg, 2),
     xg2T: formatNullableFixed(periods?.['2ND']?.avg_xg, 2),
     corners1T: formatNullableFixed(ck1tVal, 1),
     corners2T: formatNullableFixed(ck2tVal, 1),
-    peakScoringInterval: splits?.peak_scoring_interval || 'N/D',
+    peakScoringInterval:
+      (periodMetricsData?.goal_distribution?.peak_goals ?? 0) > 0 && splits?.peak_scoring_interval
+        ? splits.peak_scoring_interval
+        : '—',
     bttsPct: calcRoundedPct(btts?.count, btts?.total),
     bttsCount: btts?.count ?? 0,
     bttsTotal: btts?.total ?? 0,
@@ -163,11 +169,12 @@ export function preparePeriodDynamicsReport(
     scored1stCount: scored1st?.count ?? 0,
     scored1stTotal: scored1st?.total ?? 0,
     scored1stPct: calcRoundedPct(scored1st?.count, scored1st?.total),
-    scored1stRecord: scored1st?.record || 'N/D',
+    scored1stRecord: scored1st && scored1st.total > 0 && scored1st.record ? scored1st.record : '—',
     conceded1stCount: conceded1st?.count ?? 0,
     conceded1stTotal: conceded1st?.total ?? 0,
     conceded1stPct: calcRoundedPct(conceded1st?.count, conceded1st?.total),
-    conceded1stRecord: conceded1st?.record || 'N/D',
+    conceded1stRecord:
+      conceded1st && conceded1st.total > 0 && conceded1st.record ? conceded1st.record : '—',
   };
 }
 
@@ -223,7 +230,7 @@ export function prepareMostUsedXIPlayers(
   mostUsedXIData?: MostUsedXIResponse
 ): MostUsedXIReportPlayer[] {
   return (mostUsedXIData?.players || []).map((p) => {
-    const slot = p.slot || '-';
+    const slot = p.slot || '—';
     const isGK = slot === 'GK' || slot === 'G' || p.position_group === 'Goalkeeper';
     const rawYc = p.yellow_cards ?? null;
     const rawRc = p.red_cards ?? null;

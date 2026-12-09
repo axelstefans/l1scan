@@ -8,6 +8,7 @@ export interface TeamGoalkeeperCardProps {
   data?: TeamFlashscoreSummaryResponse;
   isLoading?: boolean;
   goalkeeperName?: string;
+  hasXIData?: boolean;
   teamId?: number;
   tournament?: 'all' | 'Apertura' | 'Clausura';
   venue?: VenueFilter;
@@ -18,6 +19,7 @@ export const TeamGoalkeeperCard: React.FC<TeamGoalkeeperCardProps> = ({
   data,
   isLoading = false,
   goalkeeperName,
+  hasXIData = false,
   teamId,
   tournament = 'all',
   venue = 'all',
@@ -27,7 +29,7 @@ export const TeamGoalkeeperCard: React.FC<TeamGoalkeeperCardProps> = ({
   const hasData = Boolean(data && data.matches_analyzed > 0 && gk);
 
   const effectiveTeamId = teamId ?? data?.team_id;
-  const shouldFetchFallbackXI = goalkeeperName === undefined && Boolean(effectiveTeamId);
+  const shouldFetchFallbackXI = !hasXIData && goalkeeperName === undefined && Boolean(effectiveTeamId);
   const { data: xiData } = useTeamMostUsedXI(
     shouldFetchFallbackXI ? effectiveTeamId : undefined,
     tournament,
@@ -62,10 +64,10 @@ export const TeamGoalkeeperCard: React.FC<TeamGoalkeeperCardProps> = ({
           </h3>
         </div>
         <span
-          className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider bg-slate-100/90 px-2 py-0.5 rounded border border-slate-200/80 truncate max-w-[190px]"
-          title={startingGkName ? `Portero Titular: ${startingGkName}` : 'Eficiencia Bajo Palos'}
+          className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider bg-slate-100/90 px-2 py-0.5 rounded border border-slate-200/80 truncate max-w-[190px] shrink-0"
+          title={startingGkName ? `Arquería Club (Titular: ${startingGkName})` : 'Arquería Club · Eficiencia Bajo Palos'}
         >
-          {startingGkName ? `PORTERO: ${startingGkName}` : 'Eficiencia Bajo Palos'}
+          {startingGkName ? `ARQUERÍA CLUB (${startingGkName})` : 'ARQUERÍA CLUB'}
         </span>
       </div>
 

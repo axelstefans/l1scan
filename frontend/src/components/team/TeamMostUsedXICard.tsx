@@ -2,32 +2,13 @@ import React from 'react';
 import { Users, Loader2, AlertCircle } from 'lucide-react';
 import { TeamMetricEntry, VenueFilter, ContextFilter } from '../../services/api';
 import { useTeamMostUsedXI } from '../../hooks/useTeam';
+import { formatOptaName } from '../../utils/playerFormatters';
 
 export interface TeamMostUsedXICardProps {
   activeTeam: TeamMetricEntry;
   tournament?: 'all' | 'Apertura' | 'Clausura';
   venue?: VenueFilter;
   contextFilter?: ContextFilter;
-}
-
-/**
- * Formats full name into clean Opta short display name: "Initial. Surname"
- */
-function formatOptaName(fullName: string): string {
-  if (!fullName) return '';
-  const parts = fullName.trim().split(/\s+/);
-  if (parts.length === 1) return parts[0];
-  const initial = parts[0].charAt(0).toUpperCase();
-
-  if (
-    parts.length >= 3 &&
-    ['di', 'de', 'del', 'da', 'la', 'dos', 'van', 'von'].includes(parts[parts.length - 2].toLowerCase())
-  ) {
-    return `${initial}. ${parts[parts.length - 2]} ${parts[parts.length - 1]}`;
-  }
-
-  const surname = parts[parts.length - 1];
-  return `${initial}. ${surname}`;
 }
 
 export const TeamMostUsedXICard: React.FC<TeamMostUsedXICardProps> = ({

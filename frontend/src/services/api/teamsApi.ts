@@ -77,7 +77,7 @@ export interface TeamMetricEntry {
   defensive_resistance_ratio: number | null;
 
   // Backwards compatibility / convenience extras
-  passes_total: number;
+  passes_total: number | null;
   xg_per_match: number | null;
   xga_per_match: number | null;
   shots_per_match?: number | null;
@@ -94,7 +94,9 @@ export interface TeamMetricEntry {
   set_piece_xg_p90?: number | null;
   set_piece_xg_per_match?: number | null;
   progressive_passes_p90?: number | null;
+  progressive_passes_per_match?: number | null;
   final_third_passes_p90?: number | null;
+  final_third_passes_per_match?: number | null;
   xt_matches_played?: number | null;
   xt_pass_pos?: number | null;
   xt_carry_pos?: number | null;
@@ -181,8 +183,8 @@ export interface GoalContributorItem {
   assists: number;
   actual_total: number;
   xg: number;
-  xa: number;
-  expected_total: number;
+  xa: number | null;
+  expected_total: number | null;
 }
 
 export interface GoalContributionsResponse {
@@ -192,7 +194,7 @@ export interface GoalContributionsResponse {
   set_piece_summary: {
     total_goals: number;
     corner_goals: number;
-    corner_goals_pct: number;
+    corner_goals_pct: number | null;
     peak_interval: string;
     peak_goals: number;
   };
@@ -220,16 +222,16 @@ export interface TeamPeriodStatsItem {
 
 export interface TeamSetPieceDetail {
   corner_goals: number;
-  corner_goals_per_match: number;
-  corner_goals_pct: number;
+  corner_goals_per_match: number | null;
+  corner_goals_pct: number | null;
   corner_goals_conceded?: number;
   set_piece_shots: number;
   set_piece_goals: number;
-  set_piece_goals_per_match: number;
+  set_piece_goals_per_match: number | null;
   set_piece_goals_conceded?: number;
-  set_piece_goals_conceded_per_match?: number;
+  set_piece_goals_conceded_per_match?: number | null;
   set_piece_xg: number;
-  set_piece_xg_per_match: number;
+  set_piece_xg_per_match: number | null;
   penalties_awarded?: number;
   penalties_scored?: number;
   penalties_conceded?: number;
@@ -278,13 +280,13 @@ export interface CornerStats {
   over_9_5_corners: FrequencyCount;
   over_4_5_corners_for?: FrequencyCount | null;
   over_4_5_corners_for_count?: number;
-  over_4_5_corners_for_pct?: number;
+  over_4_5_corners_for_pct?: number | null;
   over_5_5_corners_for?: FrequencyCount | null;
   over_5_5_corners_for_count?: number;
-  over_5_5_corners_for_pct?: number;
+  over_5_5_corners_for_pct?: number | null;
   corners_conceded_over_4_5?: FrequencyCount | null;
   corners_conceded_over_4_5_count?: number;
-  corners_conceded_over_4_5_pct?: number;
+  corners_conceded_over_4_5_pct?: number | null;
   set_piece_goals: number;
   corner_goals: number;
 }
@@ -292,7 +294,7 @@ export interface CornerStats {
 export interface TimeSplits {
   goals_1t: number;
   goals_2t: number;
-  pct_goals_2t: number;
+  pct_goals_2t: number | null;
   peak_scoring_interval: string;
   corners_1t_avg?: number | null;
   corners_2t_avg?: number | null;
@@ -313,12 +315,12 @@ export interface DynamicEventRecord {
 
 export interface MatchDynamics {
   btts: FrequencyCount;
-  clean_sheets?: FrequencyCount;
-  clean_sheets_pct?: number;
-  failed_to_score?: FrequencyCount;
-  failed_to_score_pct?: number;
-  conceded_early_0_20?: FrequencyCount;
-  conceded_early_0_20_pct?: number;
+  clean_sheets?: FrequencyCount | null;
+  clean_sheets_pct?: number | null;
+  failed_to_score?: FrequencyCount | null;
+  failed_to_score_pct?: number | null;
+  conceded_early_0_20?: FrequencyCount | null;
+  conceded_early_0_20_pct?: number | null;
   ht_won: FrequencyCount;
   ht_drawn: FrequencyCount;
   ht_lost: FrequencyCount;

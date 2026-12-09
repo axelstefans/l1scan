@@ -191,7 +191,7 @@ export const ClubTacticalToolbar: React.FC<ClubTacticalToolbarProps> = ({
                 ) : (
                   matches?.map((m) => (
                     <option key={`match-opt-${m.match_id}`} value={m.match_id}>
-                      {m.date ? `${m.date} - ` : ''}vs {m.opponent_name || 'Rival'} ({m.team_score ?? '?'}-{m.opponent_score ?? '?'})
+                      {m.date ? `${m.date} - ` : ''}vs {m.opponent_name || 'Rival'} ({m.team_score ?? '—'}-{m.opponent_score ?? '—'})
                     </option>
                   ))
                 )}

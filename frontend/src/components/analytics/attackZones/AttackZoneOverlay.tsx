@@ -40,6 +40,11 @@ export const AttackZoneOverlay: React.FC<AttackZoneOverlayProps> = ({
   onChannelClick,
 }) => {
   const { PITCH_X, PITCH_Y, PITCH_WIDTH, MIDFIELD_Y, FINAL_THIRD_Y, LANE_WIDTH } = dimensions;
+  const thresholdStr = (
+    summary.final_third_threshold_x != null && Number.isFinite(summary.final_third_threshold_x)
+      ? summary.final_third_threshold_x
+      : 66.67
+  ).toFixed(1);
 
   return (
     <>
@@ -145,7 +150,7 @@ export const AttackZoneOverlay: React.FC<AttackZoneOverlayProps> = ({
         y={FINAL_THIRD_Y + 14}
         className="text-[9px] font-bold fill-[#4A3525]/60 uppercase tracking-widest pointer-events-none"
       >
-        Último Tercio (x ≥ 65%)
+        Último Tercio (x ≥ {thresholdStr}%)
       </text>
 
       {/* 3. 4 Vertical Dashed Lines dividing pitch into 5 tactical lanes */}
@@ -174,8 +179,12 @@ export const AttackZoneOverlay: React.FC<AttackZoneOverlayProps> = ({
         const sharePct = chData?.share_pct ?? 0;
         const entriesCount = chData?.entries_count ?? 0;
         const boxCount = chData?.box_infiltrations ?? 0;
-        const threatXg = chData?.threat_xg ?? 0;
-        const threatPct = chData?.threat_pct ?? 0;
+        const threatXg = chData?.threat_xg;
+        const threatPct = chData?.threat_pct;
+        const threatXgStr =
+          threatXg != null && Number.isFinite(threatXg) ? threatXg.toFixed(2) : '—';
+        const threatPctStr =
+          threatPct != null && Number.isFinite(threatPct) ? `${threatPct}%` : '—';
         const isDominant = cfg.id === summary.dominant_channel;
 
         return (
@@ -253,7 +262,7 @@ export const AttackZoneOverlay: React.FC<AttackZoneOverlayProps> = ({
                 textAnchor="middle"
                 className="text-[9.5px] font-bold fill-white tracking-tight"
               >
-                {mode === 'for' ? 'xG' : 'xGA'} {threatXg.toFixed(2)} ({threatPct}%)
+                {mode === 'for' ? 'xG' : 'xGA'} {threatXgStr} ({threatPctStr})
               </text>
             </g>
           </g>

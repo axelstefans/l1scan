@@ -20,7 +20,7 @@ export const DefensiveEventTooltip: React.FC<DefensiveEventTooltipProps> = ({
 
   return (
     <div
-      className="fixed z-50 pointer-events-none transform -translate-x-1/2 -translate-y-full mb-2 bg-slate-900/95 text-white rounded-lg shadow-xl px-3 py-2 text-xs backdrop-blur-xs border border-slate-700/80 animate-in fade-in-0 zoom-in-95 duration-100"
+      className="export-ignore fixed z-50 pointer-events-none transform -translate-x-1/2 -translate-y-full mb-2 bg-slate-900/95 text-white rounded-lg shadow-xl px-3 py-2 text-xs backdrop-blur-xs border border-slate-700/80 animate-in fade-in-0 zoom-in-95 duration-100"
       style={{
         left: tooltipPos.x,
         top: tooltipPos.y - 8,

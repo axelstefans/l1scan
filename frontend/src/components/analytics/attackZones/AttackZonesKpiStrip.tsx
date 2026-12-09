@@ -19,6 +19,28 @@ export const AttackZonesKpiStrip: React.FC<AttackZonesKpiStripProps> = ({
   mostDangerousChannelName,
   maxThreatXg,
 }) => {
+  const thresholdX =
+    summary.final_third_threshold_x != null && Number.isFinite(summary.final_third_threshold_x)
+      ? summary.final_third_threshold_x
+      : 66.67;
+  const thresholdStr = thresholdX.toFixed(1);
+
+  const hasBoxRatio =
+    summary.box_entries_per_f3_entry_ratio != null &&
+    Number.isFinite(summary.box_entries_per_f3_entry_ratio);
+  const hasConversionPct =
+    summary.box_entry_conversion_pct != null &&
+    Number.isFinite(summary.box_entry_conversion_pct);
+  const boxInfiltrationPct = hasBoxRatio
+    ? summary.box_entries_per_f3_entry_ratio! * 100
+    : hasConversionPct
+    ? summary.box_entry_conversion_pct!
+    : null;
+  const entriesSubtitle = `Entradas al último tercio (x ≥ ${thresholdStr}%)`;
+  const ratioTooltip = hasBoxRatio
+    ? `${summary.box_entries_per_f3_entry_ratio!.toFixed(2)} entradas al área por cada entrada al último tercio`
+    : 'Entradas al área sobre entradas al último tercio';
+
   return (
     <div className="grid grid-cols-2 md:grid-cols-5 gap-2.5 pt-2">
       {/* KPI 1: Total Entradas */}
@@ -32,8 +54,8 @@ export const AttackZonesKpiStrip: React.FC<AttackZonesKpiStripProps> = ({
           </span>
           <span className="text-[10px] text-slate-400 font-medium">acc.</span>
         </div>
-        <span className="text-[10px] text-slate-400 mt-0.5 truncate">
-          Último tercio o área
+        <span className="text-[10px] text-slate-400 mt-0.5 truncate" title={entriesSubtitle}>
+          {entriesSubtitle}
         </span>
       </div>
 
@@ -54,19 +76,20 @@ export const AttackZonesKpiStrip: React.FC<AttackZonesKpiStripProps> = ({
       </div>
 
       {/* KPI 3: % Infiltración al Área */}
-      <div className="bg-slate-50/80 border border-slate-200/70 rounded-lg p-2.5 flex flex-col justify-between">
-        <span className="text-[11px] font-semibold text-slate-500 tracking-tight">
+      <div
+        className="bg-slate-50/80 border border-slate-200/70 rounded-lg p-2.5 flex flex-col justify-between"
+        title={ratioTooltip}
+      >
+        <span className="text-[11px] font-semibold text-slate-500 tracking-tight truncate">
           % Infiltración al Área
         </span>
         <div className="flex items-baseline gap-1 mt-1">
           <span className="text-xl font-black text-amber-700 tracking-tight">
-            {summary.box_entry_conversion_pct != null && Number.isFinite(summary.box_entry_conversion_pct)
-              ? `${summary.box_entry_conversion_pct}%`
-              : '—'}
+            {boxInfiltrationPct != null ? `${boxInfiltrationPct.toFixed(1)}%` : '—'}
           </span>
         </div>
-        <span className="text-[10px] text-slate-400 mt-0.5 truncate">
-          Conversión a penetración
+        <span className="text-[10px] text-slate-400 mt-0.5 truncate" title={ratioTooltip}>
+          Área / entradas 3er 1/3
         </span>
       </div>
 

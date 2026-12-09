@@ -221,6 +221,9 @@ export interface AttackZonesSummary {
   total_entries: number;
   box_entries_total: number;
   box_entry_conversion_pct: number | null;
+  box_entries_per_f3_entry_ratio?: number | null;
+  final_third_threshold_x?: number | null;
+  box_entry_conversion_basis?: string | null;
   dominant_channel: string | null;
   most_dangerous_channel: string | null;
   matches_count?: number;
@@ -236,9 +239,12 @@ export interface TeamAttackZonesResponse {
   match_id: number | null;
   matches_count?: number;
   channel_coordinate_basis?: string;
+  final_third_threshold_x?: number | null;
+  box_entry_conversion_basis?: string | null;
   total_entries?: number;
   box_entries_total?: number;
   box_entry_conversion_pct?: number | null;
+  box_entries_per_f3_entry_ratio?: number | null;
   dominant_channel?: string | null;
   most_dangerous_channel?: string | null;
   summary: AttackZonesSummary;

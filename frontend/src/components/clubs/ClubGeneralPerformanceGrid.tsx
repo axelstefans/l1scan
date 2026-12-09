@@ -44,6 +44,7 @@ export interface ClubGeneralPerformanceGridProps {
   flashscoreSummary?: TeamFlashscoreSummaryResponse;
   isFlashscoreLoading: boolean;
   mostUsedXIData?: MostUsedXIResponse;
+  isLoadingMostUsedXI?: boolean;
 }
 
 export const ClubGeneralPerformanceGrid: React.FC<ClubGeneralPerformanceGridProps> = ({
@@ -68,6 +69,7 @@ export const ClubGeneralPerformanceGrid: React.FC<ClubGeneralPerformanceGridProp
   flashscoreSummary,
   isFlashscoreLoading,
   mostUsedXIData,
+  isLoadingMostUsedXI = false,
 }) => {
   if (isLoading) {
     return (
@@ -163,6 +165,7 @@ export const ClubGeneralPerformanceGrid: React.FC<ClubGeneralPerformanceGridProp
           mode={perspective}
           contextFilter={contextFilter}
           flashscoreSummary={flashscoreSummary}
+          aggregationMode={aggregationMode}
         />
         <TeamPeriodMetricsCard
           activeTeam={activeTeam}
@@ -170,22 +173,29 @@ export const ClubGeneralPerformanceGrid: React.FC<ClubGeneralPerformanceGridProp
           venue={venue}
           mode={perspective}
           contextFilter={contextFilter}
+          aggregationMode={aggregationMode}
         />
         <TeamDisciplineCard
           activeTeam={activeTeam}
           tournament={selectedTournament}
           venue={venue}
           contextFilter={contextFilter}
+          aggregationMode={aggregationMode}
         />
       </div>
 
       {/* FLOOR 2.5: FLASHSCORE ADVANCED ANALYTICS (3-COLUMN GRID) */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <TeamBoxControlCard data={flashscoreSummary} isLoading={isFlashscoreLoading} />
+        <TeamBoxControlCard
+          data={flashscoreSummary}
+          isLoading={isFlashscoreLoading}
+          aggregationMode={aggregationMode}
+        />
         <TeamGoalkeeperCard
           data={flashscoreSummary}
           isLoading={isFlashscoreLoading}
           goalkeeperName={mostUsedXIData?.players?.find((p: MostUsedXIPlayer) => p.slot === 'GK' || p.position_group === 'Goalkeeper')?.name}
+          hasXIData={Boolean(mostUsedXIData) || isLoadingMostUsedXI}
           teamId={activeTeam?.team_id}
           tournament={selectedTournament}
           venue={venue}

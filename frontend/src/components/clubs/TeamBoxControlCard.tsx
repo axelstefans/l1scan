@@ -5,11 +5,13 @@ import { TeamFlashscoreSummaryResponse } from '../../types/flashscore';
 export interface TeamBoxControlCardProps {
   data?: TeamFlashscoreSummaryResponse;
   isLoading?: boolean;
+  aggregationMode?: 'cumulative' | 'match';
 }
 
 export const TeamBoxControlCard: React.FC<TeamBoxControlCardProps> = ({
   data,
   isLoading = false,
+  aggregationMode = 'cumulative',
 }) => {
   const pAll = data?.periods?.ALL ?? null;
   const p1T = data?.periods?.['1T'] ?? null;
@@ -48,8 +50,8 @@ export const TeamBoxControlCard: React.FC<TeamBoxControlCardProps> = ({
             Presencia en Área & Calidad
           </h3>
         </div>
-        <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-          Por Partido
+        <span className="text-[10px] font-semibold text-slate-400 uppercase tracking-wider shrink-0">
+          {aggregationMode === 'match' ? 'Acum. / PJ' : 'Por Partido'}
         </span>
       </div>
 

@@ -31,6 +31,14 @@ export const AttackZonesTooltip: React.FC<AttackZonesTooltipProps> = ({
     channelData.box_infiltrations
   );
   const boxEffPct = boxEffVal != null && Number.isFinite(boxEffVal) ? `${boxEffVal.toFixed(1)}%` : '—';
+  const threatXgStr =
+    channelData.threat_xg != null && Number.isFinite(channelData.threat_xg)
+      ? channelData.threat_xg.toFixed(2)
+      : '—';
+  const threatPctStr =
+    channelData.threat_pct != null && Number.isFinite(channelData.threat_pct)
+      ? `${channelData.threat_pct}%`
+      : '—';
 
   return (
     <div
@@ -38,7 +46,7 @@ export const AttackZonesTooltip: React.FC<AttackZonesTooltipProps> = ({
         left: Math.max(12, Math.min(tooltipCoords.x - 110, 310)),
         top: Math.max(12, tooltipCoords.y - 120),
       }}
-      className="absolute pointer-events-none z-30 w-64 bg-slate-900/95 backdrop-blur-xs text-white rounded-xl shadow-xl p-3 border border-slate-700/80 text-xs transition-all animate-in fade-in zoom-in-95 duration-150"
+      className="export-ignore absolute pointer-events-none z-30 w-64 bg-slate-900/95 backdrop-blur-xs text-white rounded-xl shadow-xl p-3 border border-slate-700/80 text-xs transition-all animate-in fade-in zoom-in-95 duration-150"
     >
       {/* Header */}
       <div className="flex items-center justify-between gap-1 pb-1.5 border-b border-slate-800">
@@ -59,7 +67,7 @@ export const AttackZonesTooltip: React.FC<AttackZonesTooltipProps> = ({
           </span>
         </div>
         <div className="flex justify-between">
-          <span className="text-slate-400">Efectividad al área:</span>
+          <span className="text-slate-400">Ratio área / 3er 1/3:</span>
           <span className="font-semibold text-amber-400">{boxEffPct}</span>
         </div>
         <div className="flex justify-between">
@@ -67,7 +75,7 @@ export const AttackZonesTooltip: React.FC<AttackZonesTooltipProps> = ({
             {mode === 'for' ? 'Peligro Generado:' : 'Peligro Concedido:'}
           </span>
           <span className="font-semibold text-slate-100">
-            {channelData.threat_xg.toFixed(2)} xG ({channelData.threat_pct}%)
+            {threatXgStr} {mode === 'for' ? 'xG' : 'xGA'} ({threatPctStr})
           </span>
         </div>
       </div>

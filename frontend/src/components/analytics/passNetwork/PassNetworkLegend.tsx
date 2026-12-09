@@ -36,7 +36,10 @@ export const PassNetworkLegend: React.FC<PassNetworkLegendProps> = ({
     <div className="flex items-center gap-3">
       <span>
         {metrics.visibleEdgeCount} conexiones (
-        {viewMode === 'match' ? '11 titulares en cancha' : `${metrics.nodeCount} titulares acumulados`})
+        {viewMode === 'match'
+          ? `${metrics.nodeCount} ${metrics.nodeCount === 1 ? 'titular' : 'titulares'} en cancha`
+          : `${metrics.nodeCount} ${metrics.nodeCount === 1 ? 'titular acumulado' : 'titulares acumulados'}`}
+        )
       </span>
     </div>
   </div>

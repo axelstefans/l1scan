@@ -12,10 +12,22 @@ export function formatNullableFixed(
 }
 
 /**
- * Computes rounded integer percentage (`0-100`) from count/total, returning `0` when total is missing or zero.
+ * Computes rounded integer percentage (`0-100`) from count/total, returning `null` when total is missing or zero.
  */
-export function calcRoundedPct(count?: number | null, total?: number | null): number {
-  return count != null && total != null && total > 0 ? Math.round((count / total) * 100) : 0;
+export function calcRoundedPct(count?: number | null, total?: number | null): number | null {
+  return count != null && total != null && total > 0 ? Math.round((count / total) * 100) : null;
+}
+
+/**
+ * Formats a nullable percentage value with optional decimals, returning `'—'` when null or non-finite.
+ */
+export function formatNullablePct(
+  value: number | null | undefined,
+  decimals?: number,
+  fallback = '—'
+): string {
+  if (value == null || !Number.isFinite(value)) return fallback;
+  return decimals != null ? `${value.toFixed(decimals)}%` : `${value}%`;
 }
 
 /**

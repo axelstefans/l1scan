@@ -11,6 +11,7 @@ export interface TeamSetPiecesCardProps {
   mode?: 'for' | 'against';
   contextFilter?: ContextFilter;
   flashscoreSummary?: TeamFlashscoreSummaryResponse;
+  aggregationMode?: 'cumulative' | 'match';
 }
 
 export const TeamSetPiecesCard: React.FC<TeamSetPiecesCardProps> = ({
@@ -20,6 +21,7 @@ export const TeamSetPiecesCard: React.FC<TeamSetPiecesCardProps> = ({
   mode = 'for',
   contextFilter = 'all',
   flashscoreSummary,
+  aggregationMode = 'cumulative',
 }) => {
   const isAgainst = mode === 'against';
   const { data, isLoading, isError } = useTeamPeriodMetrics(
@@ -131,8 +133,8 @@ export const TeamSetPiecesCard: React.FC<TeamSetPiecesCardProps> = ({
             Balón Parado & Córners
           </h3>
         </div>
-        <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-          Por Partido
+        <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider shrink-0">
+          {aggregationMode === 'match' ? 'Acum. / PJ' : 'Por Partido'}
         </span>
       </div>
 
@@ -234,7 +236,7 @@ export const TeamSetPiecesCard: React.FC<TeamSetPiecesCardProps> = ({
               </span>
               <div className="flex items-baseline gap-1 mt-0.5">
                 <span className="font-mono text-xs sm:text-sm font-bold text-sky-700 tabular-nums">
-                  {over45ForTotal > 0 && over45ForPct != null ? `${over45ForPct}%` : '—'}
+                  {over45ForTotal > 0 && isFiniteNum(over45ForPct) ? `${over45ForPct}%` : '—'}
                 </span>
                 {over45ForTotal > 0 && over45ForCount != null && (
                   <span className="text-[9.5px] sm:text-[10px] font-mono text-slate-400 tabular-nums">
@@ -251,7 +253,7 @@ export const TeamSetPiecesCard: React.FC<TeamSetPiecesCardProps> = ({
               </span>
               <div className="flex items-baseline gap-1 mt-0.5">
                 <span className="font-mono text-xs sm:text-sm font-bold text-sky-700 tabular-nums">
-                  {over55ForTotal > 0 && over55ForPct != null ? `${over55ForPct}%` : '—'}
+                  {over55ForTotal > 0 && isFiniteNum(over55ForPct) ? `${over55ForPct}%` : '—'}
                 </span>
                 {over55ForTotal > 0 && over55ForCount != null && (
                   <span className="text-[9.5px] sm:text-[10px] font-mono text-slate-400 tabular-nums">
@@ -268,7 +270,7 @@ export const TeamSetPiecesCard: React.FC<TeamSetPiecesCardProps> = ({
               </span>
               <div className="flex items-baseline gap-1 mt-0.5">
                 <span className="font-mono text-xs sm:text-sm font-bold text-sky-700 tabular-nums">
-                  {over85Total > 0 && over85Pct != null ? `${over85Pct}%` : '—'}
+                  {over85Total > 0 && isFiniteNum(over85Pct) ? `${over85Pct}%` : '—'}
                 </span>
                 {over85Total > 0 && over85Count != null && (
                   <span className="text-[9.5px] sm:text-[10px] font-mono text-slate-400 tabular-nums">
@@ -278,14 +280,14 @@ export const TeamSetPiecesCard: React.FC<TeamSetPiecesCardProps> = ({
               </div>
             </div>
 
-            {/* 4. Concedió +4.5 (en mode='against', backend mide córners propios >= 5) */}
+            {/* 4. Concedió +4.5 (S2B mide siempre córners rivales >= 5 en ambos modos, CL-05) */}
             <div className="flex flex-col items-center justify-center px-0.5 min-w-0">
               <span className="text-[9px] sm:text-[9.5px] font-bold text-slate-400 uppercase tracking-wider truncate">
-                {isAgainst ? 'Propio +4.5' : 'Concedió +4.5'}
+                Concedió +4.5
               </span>
               <div className="flex items-baseline gap-1 mt-0.5">
                 <span className="font-mono text-xs sm:text-sm font-bold text-sky-700 tabular-nums">
-                  {concededOver45Total > 0 && concededOver45Pct != null ? `${concededOver45Pct}%` : '—'}
+                  {concededOver45Total > 0 && isFiniteNum(concededOver45Pct) ? `${concededOver45Pct}%` : '—'}
                 </span>
                 {concededOver45Total > 0 && concededOver45Count != null && (
                   <span className="text-[9.5px] sm:text-[10px] font-mono text-slate-400 tabular-nums">
@@ -320,8 +322,8 @@ export const TeamSetPiecesCard: React.FC<TeamSetPiecesCardProps> = ({
             </div>
           </div>
 
-          {/* Flashscore Aerial & Cross Accuracy Strip */}
-          {flashscoreSummary && flashscoreSummary.matches_analyzed > 0 && (
+          {/* Flashscore Aerial & Cross Accuracy Strip (solo ofensivo, ocultar en mode='against', CL-05) */}
+          {!isAgainst && flashscoreSummary && flashscoreSummary.matches_analyzed > 0 && (
             <div className="text-[11px] text-slate-600 border-t border-slate-100 pt-1.5 mt-1.5 flex items-center justify-between">
               <span className="truncate">
                 <span className="font-semibold uppercase tracking-wider text-slate-500">CENTROS:</span>{' '}

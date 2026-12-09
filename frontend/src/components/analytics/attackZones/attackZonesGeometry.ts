@@ -177,29 +177,32 @@ export function buildAttackZonesSummaryText(params: {
 }): string {
   const { activeTeam, mode, viewMode, tournament, activeMatch, summary, channelDataMap } = params;
   const isCumulative = viewMode === 'cumulative';
-  const matchesCount = activeTeam.matches_played;
+  const matchesCount = summary.matches_count ?? activeTeam.matches_played;
   const dominantName = summary.dominant_channel
     ? CHANNEL_NAME_MAP[summary.dominant_channel] || summary.dominant_channel
     : '—';
   const dangerousName = summary.most_dangerous_channel
     ? CHANNEL_NAME_MAP[summary.most_dangerous_channel] || summary.most_dangerous_channel
     : '—';
-  const conversionStr =
-    summary.box_entry_conversion_pct != null && Number.isFinite(summary.box_entry_conversion_pct)
-      ? `${summary.box_entry_conversion_pct}% efectividad`
-      : '—';
+  const ratioPct =
+    summary.box_entries_per_f3_entry_ratio != null &&
+    Number.isFinite(summary.box_entries_per_f3_entry_ratio)
+      ? summary.box_entries_per_f3_entry_ratio * 100
+      : summary.box_entry_conversion_pct != null &&
+        Number.isFinite(summary.box_entry_conversion_pct)
+      ? summary.box_entry_conversion_pct
+      : null;
+  const conversionStr = ratioPct != null ? `${ratioPct.toFixed(1)}% ratio área/3er 1/3` : '—';
 
   const channelRows = CHANNEL_CONFIG.map((cfg) => {
-    const c = channelDataMap.get(cfg.id) || {
-      share_pct: 0,
-      entries_count: 0,
-      box_infiltrations: 0,
-      threat_xg: 0,
-      threat_pct: 0,
-      top_players: [],
-    };
+    const c = channelDataMap.get(cfg.id);
+    const sharePct = c?.share_pct != null && Number.isFinite(c.share_pct) ? `${c.share_pct}%` : '—';
+    const entriesCount = c?.entries_count ?? 0;
+    const boxCount = c?.box_infiltrations ?? 0;
+    const threatXg = c?.threat_xg != null && Number.isFinite(c.threat_xg) ? c.threat_xg.toFixed(2) : '—';
+    const threatPct = c?.threat_pct != null && Number.isFinite(c.threat_pct) ? `${c.threat_pct}%` : '—';
     const prefix = mode === 'for' ? 'xG' : 'xGA';
-    return `- ${cfg.name}: ${c.share_pct}% vol (${c.entries_count} ent, ${c.box_infiltrations} al área) | ${prefix} ${c.threat_xg.toFixed(2)} (${c.threat_pct}%)`;
+    return `- ${cfg.name}: ${sharePct} vol (${entriesCount} ent, ${boxCount} al área) | ${prefix} ${threatXg} (${threatPct})`;
   }).join('\n');
 
   const topPlayersSummary = CHANNEL_CONFIG.map((cfg) => {
@@ -214,7 +217,7 @@ export function buildAttackZonesSummaryText(params: {
   const scopeHeader = isCumulative
     ? `Alcance: ${tournament === 'all' ? 'Temporada Completa 2026' : tournament + ' 2026'} | Muestra: ${matchesCount} PJ`
     : activeMatch
-    ? `Partido: ${activeMatch.label} | ${activeMatch.is_home ? 'Local' : 'Visita'} | ${activeMatch.team_score ?? '-'}-${activeMatch.opponent_score ?? '-'} | Rival: ${activeMatch.opponent_name}`
+    ? `Partido: ${activeMatch.label} | ${activeMatch.is_home ? 'Local' : 'Visita'} | ${activeMatch.team_score ?? '—'}-${activeMatch.opponent_score ?? '—'} | Rival: ${activeMatch.opponent_name}`
     : 'Partido: Individual';
 
   const dangerousLabel = mode === 'for' ? 'Más Peligroso' : 'Más Vulnerable';

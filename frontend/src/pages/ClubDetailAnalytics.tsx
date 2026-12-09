@@ -27,6 +27,7 @@ export const ClubDetailAnalytics: React.FC = () => {
           setSelectedTournament={analytics.setSelectedTournament}
           clubViewMode={analytics.clubViewMode}
           setClubViewMode={analytics.setClubViewMode}
+          aggregationMode={analytics.aggregationMode}
         />
 
         {/* 2. MAIN WORKSPACE: MODE B (MATCH REPORT) vs MODE A (GENERAL PERFORMANCE) */}
@@ -81,8 +82,8 @@ export const ClubDetailAnalytics: React.FC = () => {
               selectedTournament={analytics.selectedTournament}
               aggregationMode={analytics.aggregationMode}
               validMatchId={analytics.validMatchId}
-              venue={analytics.venue}
-              contextFilter={analytics.contextFilter}
+              venue={analytics.effectiveVenue}
+              contextFilter={analytics.effectiveContext}
               perspective={analytics.perspective}
               selectedPlayer={analytics.selectedPlayer}
               visibleCharts={analytics.visibleCharts}
@@ -93,6 +94,7 @@ export const ClubDetailAnalytics: React.FC = () => {
               flashscoreSummary={analytics.flashscoreSummary}
               isFlashscoreLoading={analytics.isFlashscoreLoading}
               mostUsedXIData={analytics.mostUsedXIData}
+              isLoadingMostUsedXI={analytics.isLoadingMostUsedXI}
             />
           </>
         )}

@@ -74,8 +74,8 @@ export const DefensiveTerritoryLegend: React.FC<DefensiveTerritoryLegendProps> =
         {/* Line of Engagement Row */}
         <g transform="translate(692, 460)">
           <line x1={0} y1={0} x2={16} y2={0} stroke="#D4A344" strokeWidth={2.2} />
-          <text x={22} y={3} className="text-[9px] font-semibold fill-[#4A3525]">
-            Altura media (sin despejes)
+          <text x={22} y={3} className="text-[8.5px] font-semibold fill-[#4A3525]">
+            Altura media (excl. desp. / x≤25)
           </text>
         </g>
       </g>

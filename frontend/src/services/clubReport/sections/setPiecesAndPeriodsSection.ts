@@ -1,6 +1,7 @@
 import {
   formatMarkdownTable,
   formatNullableFixed,
+  formatNullablePct,
   formatSignedFixed,
 } from '../reportFormatters';
 import type { ClubReportData } from '../reportTypes';
@@ -8,27 +9,36 @@ import type { ClubReportData } from '../reportTypes';
 /** Builds Section 3 Markdown lines: Set Pieces, Corners, Penalties, and Crosses. */
 export function buildSetPiecesSectionLines(data: ClubReportData): string[] {
   const sp = data.setPieces;
+  const isAgainst = data.perspective === 'against';
   const cornersForStr = formatNullableFixed(sp.cornersForAvg, 1);
   const cornersAgStr = formatNullableFixed(sp.cornersAgainstAvg, 1);
   const cornersTotStr = formatNullableFixed(sp.cornersTotalAvg, 1);
 
   const ownCornerLinesStr =
-    sp.over45CornersForPct != null && sp.over55CornersForPct != null
-      ? `- **Líneas Propias:** +4.5 Córners a Favor (${sp.over45CornersForPct}%) | +5.5 Córners a Favor (${sp.over55CornersForPct}%)`
+    sp.over45CornersForPct != null || sp.over55CornersForPct != null
+      ? `- **Líneas Propias:** +4.5 Córners a Favor (${formatNullablePct(sp.over45CornersForPct)}) | +5.5 Córners a Favor (${formatNullablePct(sp.over55CornersForPct)})`
       : null;
+
+  const penaltiesLine = isAgainst
+    ? `- **Balance de Penales:** ${sp.penaltiesAwarded} en contra (${sp.penaltiesScored} convertidos) | ${sp.penaltiesConceded} a favor`
+    : `- **Balance de Penales:** ${sp.penaltiesAwarded} a favor (${sp.penaltiesScored} convertidos) | ${sp.penaltiesConceded} en contra`;
+
+  const setPieceGoalsLine = isAgainst
+    ? `- **Goles a Balón Parado:** ${sp.setPieceGoals} concedidos (${formatNullableFixed(sp.setPieceGoalsAvg, 2)}/pj, ${sp.cornerGoals} de córner) | ${sp.setPieceGoalsConceded} a favor (${formatNullableFixed(sp.setPieceGoalsConcededAvg, 2)}/pj, ${sp.cornerGoalsConceded} de córner)`
+    : `- **Goles a Balón Parado:** ${sp.setPieceGoals} a favor (${formatNullableFixed(sp.setPieceGoalsAvg, 2)}/pj, ${sp.cornerGoals} de córner) | ${sp.setPieceGoalsConceded} concedidos (${formatNullableFixed(sp.setPieceGoalsConcededAvg, 2)}/pj, ${sp.cornerGoalsConceded} de córner)`;
 
   return [
     '### 3. BALÓN PARADO & CÓRNERS',
     `- **Córners / PJ:** ${cornersForStr} a favor | ${cornersAgStr} en contra | ${cornersTotStr} total partido`,
     ...(ownCornerLinesStr ? [ownCornerLinesStr] : []),
-    `- **Cumplimiento Línea +8.5 Córners:** ${sp.over85CornersPct}% (${sp.over85CornersCount} de ${sp.over85CornersTotal} PJ)`,
-    `- **Cumplimiento Línea +9.5 Córners:** ${sp.over95CornersPct}% (${sp.over95CornersCount} de ${sp.over95CornersTotal} PJ)`,
-    `- **Concesión +4.5 Córners Rivales:** ${sp.concededOver45Pct}% (${sp.concededOver45Count} de ${sp.concededOver45Total} PJ)`,
-    `- **Balance de Penales:** ${sp.penaltiesAwarded} a favor (${sp.penaltiesScored} convertidos) | ${sp.penaltiesConceded} en contra`,
-    `- **Goles a Balón Parado:** ${sp.setPieceGoals} a favor (${sp.setPieceGoalsAvg.toFixed(2)}/pj, ${sp.cornerGoals} de córner) | ${sp.setPieceGoalsConceded} concedidos (${sp.setPieceGoalsConcededAvg.toFixed(2)}/pj, ${sp.cornerGoalsConceded} de córner)`,
-    ...(sp.crossesAvailable
+    `- **Cumplimiento Línea +8.5 Córners:** ${formatNullablePct(sp.over85CornersPct)} (${sp.over85CornersCount} de ${sp.over85CornersTotal} PJ)`,
+    `- **Cumplimiento Línea +9.5 Córners:** ${formatNullablePct(sp.over95CornersPct)} (${sp.over95CornersCount} de ${sp.over95CornersTotal} PJ)`,
+    `- **Concesión +4.5 Córners Rivales:** ${formatNullablePct(sp.concededOver45Pct)} (${sp.concededOver45Count} de ${sp.concededOver45Total} PJ)`,
+    penaltiesLine,
+    setPieceGoalsLine,
+    ...(!isAgainst && sp.crossesAvailable
       ? [
-          `- **Centros por Partido:** ${formatNullableFixed(sp.avgCrossesTotal, 1)} / pj (${formatNullableFixed(sp.avgCrossesCompleted, 1)} compl. — ${formatNullableFixed(sp.crossAccuracyPct, 1)}% acierto) | Goles de Cabeza: ${sp.headedGoals != null ? sp.headedGoals : '—'}`,
+          `- **Centros por Partido:** ${formatNullableFixed(sp.avgCrossesTotal, 1)} / pj (${formatNullableFixed(sp.avgCrossesCompleted, 1)} compl. — ${formatNullablePct(sp.crossAccuracyPct, 1)} acierto) | Goles de Cabeza: ${sp.headedGoals != null ? sp.headedGoals : '—'}`,
         ]
       : []),
   ];
@@ -37,19 +47,22 @@ export function buildSetPiecesSectionLines(data: ClubReportData): string[] {
 /** Builds Section 4 Markdown lines: Match Dynamics & 1T vs 2T Splits. */
 export function buildPeriodDynamicsSectionLines(data: ClubReportData): string[] {
   const pd = data.periodDynamics;
+  const isAgainst = data.perspective === 'against';
+  const xgUnit = isAgainst ? 'xGA' : 'xG';
+
   return [
     '### 4. DINÁMICA DE PARTIDO & ESTADOS DE JUEGO (1T vs 2T)',
-    `- **Distribución Temporal:** ${pd.goals1T} goles en 1T vs ${pd.goals2T} goles en 2T (${pd.pctGoals2T}% en el complemento)`,
-    `- **xG Medio por Período:** ${pd.xg1T} xG en 1T vs ${pd.xg2T} xG en 2T`,
-    `- **Córners por Mitad:** 1T: ${pd.corners1T ?? 'N/D'} vs 2T: ${pd.corners2T ?? 'N/D'}`,
-    `- **Intervalo Pico de Gol:** ${pd.peakScoringInterval}`,
-    `- **Ambos Anotan (BTTS):** ${pd.bttsPct}% (${pd.bttsCount} de ${pd.bttsTotal} PJ)`,
-    `- **Valla Invicta:** ${pd.cleanSheetsCount} de ${pd.cleanSheetsTotal} PJ (${pd.cleanSheetsPct}%)`,
-    `- **Sin Anotar (0 Goles):** ${pd.failedToScoreCount} de ${pd.failedToScoreTotal} PJ (${pd.failedToScorePct}%)`,
-    `- **Gol Concedido Temprano (0-20'):** ${pd.earlyConcededCount} de ${pd.earlyConcededTotal} PJ (${pd.earlyConcededPct}%)`,
+    `- **Distribución Temporal${isAgainst ? ' (Concedidos)' : ''}:** ${pd.goals1T} goles ${isAgainst ? 'concedidos ' : ''}en 1T vs ${pd.goals2T} goles ${isAgainst ? 'concedidos ' : ''}en 2T (${formatNullablePct(pd.pctGoals2T)} en el complemento)`,
+    `- **${xgUnit} Medio por Período:** ${pd.xg1T} ${xgUnit} en 1T vs ${pd.xg2T} ${xgUnit} en 2T`,
+    `- **Córners por Mitad:** 1T: ${pd.corners1T ?? '—'} vs 2T: ${pd.corners2T ?? '—'}`,
+    `- **${isAgainst ? 'Intervalo Pico de Gol Concedido' : 'Intervalo Pico de Gol'}:** ${pd.peakScoringInterval}`,
+    `- **Ambos Anotan (BTTS):** ${formatNullablePct(pd.bttsPct)} (${pd.bttsCount} de ${pd.bttsTotal} PJ)`,
+    `- **${isAgainst ? 'Sin Anotar (0 Goles Propios)' : 'Valla Invicta'}:** ${pd.cleanSheetsCount} de ${pd.cleanSheetsTotal} PJ (${formatNullablePct(pd.cleanSheetsPct)})`,
+    `- **${isAgainst ? 'Valla Invicta (Rival 0 Goles)' : 'Sin Anotar (0 Goles)'}:** ${pd.failedToScoreCount} de ${pd.failedToScoreTotal} PJ (${formatNullablePct(pd.failedToScorePct)})`,
+    `- **${isAgainst ? "Gol Anotado Temprano (0-20')" : "Gol Concedido Temprano (0-20')"}:** ${pd.earlyConcededCount} de ${pd.earlyConcededTotal} PJ (${formatNullablePct(pd.earlyConcededPct)})`,
     `- **Marcador al Descanso (HT):** ${pd.htWon}V - ${pd.htDrawn}E - ${pd.htLost}D (Lideraba en ${pd.htWon} de ${pd.htTotal} PJ)`,
-    `- **Al Anotar Primero:** ${pd.scored1stCount} de ${pd.scored1stTotal} PJ (${pd.scored1stPct}%) — Récord: ${pd.scored1stRecord}`,
-    `- **Al Conceder Primero:** ${pd.conceded1stCount} de ${pd.conceded1stTotal} PJ (${pd.conceded1stPct}%) — Récord: ${pd.conceded1stRecord}`,
+    `- **Al Anotar Primero:** ${pd.scored1stCount} de ${pd.scored1stTotal} PJ (${formatNullablePct(pd.scored1stPct)}) — Récord: ${pd.scored1stRecord}`,
+    `- **Al Conceder Primero:** ${pd.conceded1stCount} de ${pd.conceded1stTotal} PJ (${formatNullablePct(pd.conceded1stPct)}) — Récord: ${pd.conceded1stRecord}`,
   ];
 }
 
@@ -66,7 +79,9 @@ export function buildDisciplineSectionLines(data: ClubReportData): string[] {
   const cardsTotStr = formatNullableFixed(disc.cardsTotalAvg, 1);
   const redAvgStr = formatNullableFixed(disc.redCardsAvg, 2);
   const cards2hStr =
-    typeof disc.cards2hPct === 'number' ? `${disc.cards2hPct}%` : `${disc.cards2hPct}`;
+    typeof disc.cards2hPct === 'number' && Number.isFinite(disc.cards2hPct)
+      ? `${disc.cards2hPct}%`
+      : '—';
 
   return [
     '### 5. DISCIPLINA & FALTAS',
@@ -74,7 +89,7 @@ export function buildDisciplineSectionLines(data: ClubReportData): string[] {
     `- **Tarjetas Provocadas:** ${cardsForcedStr} / pj | Total partido: ${cardsMatchTotStr} / pj`,
     `- **Tarjetas Rojas:** ${disc.redCardsTotal} totales (${redAvgStr} / pj)`,
     `- **Concentración 2T:** ${cards2hStr} de las tarjetas recibidas en el segundo tiempo`,
-    `- **Líneas de Tarjetas:** Línea +3.5 (${disc.over35CardsPct}%) | Línea +4.5 (${disc.over45CardsPct}%)`,
+    `- **Líneas de Tarjetas:** Línea +3.5 (${formatNullablePct(disc.over35CardsPct)}) | Línea +4.5 (${formatNullablePct(disc.over45CardsPct)})`,
     `- **Faltas / PJ:** ${foulsCommittedStr} cometidas vs ${foulsDrawnStr} recibidas (${disc.foulsNetStr})`,
   ];
 }
@@ -95,7 +110,7 @@ export function buildMostUsedXISectionLines(data: ClubReportData): string[] {
           p.disciplineStr,
           p.setPieceRolesStr,
         ])
-      : [['-', 'Sin datos de alineación base disponibles', '-', '-', '-', '-', '-', '-', '-', '-']];
+      : [['—', 'Sin datos de alineación base disponibles', '—', '—', '—', '—', '—', '—', '—', '—']];
 
   return [
     `### 6. ONCE BASE MÁS UTILIZADO (${data.mostUsedXI.formation})`,
