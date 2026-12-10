@@ -19,7 +19,7 @@ flowchart LR
    - Calcula distancia (`distance_m`) y ángulo visible de portería (`angle_rad`) sobre dimensiones FIFA (`105 × 68 m`) e infiere la probabilidad de gol con `xg_model_pipeline.pkl`.
 2. **Almacenamiento relacional (`liga1.db`, `migrations/`)**:
    - Base SQLite en modo `WAL` con integridad referencial activa (`PRAGMA foreign_keys=ON`).
-   - El esquema evoluciona mediante archivos secuenciales en `migrations/001_*.sql` a `024_*.sql`, controlados por la tabla `schema_version` (`scraper/db.py:run_migrations`).
+   - El esquema evoluciona mediante archivos secuenciales en `migrations/001_*.sql` a `032_*.sql`, controlados por la tabla `schema_version` (`scraper/db.py:run_migrations`).
 3. **Capa de servicios REST (`api/`)**:
    - Abre `liga1.db` exclusivamente en modo solo lectura (`file:liga1.db?mode=ro`, `uri=True`).
    - Ejecuta consultas SQL parametrizadas (`sqlite3.Row`, sin ORM) y valida respuestas mediante esquemas Pydantic v2.
@@ -40,8 +40,7 @@ l1scan/
 │   ├── routers/                        # Endpoints REST (players, teams, rankings, matches, referees)
 │   ├── services/                       # Agregaciones analíticas (flashscore_service.py)
 │   └── main.py                         # Punto de entrada ASGI y configuración CORS
-├── docs/
-│   └── ARCHITECTURE.md                 # Diseño interno y estructura de módulos
+├── docs/                               # Documentación técnica (ARCHITECTURE.md, DATA.md, XG_MODEL.md, SCRAPER.md, assets/)
 ├── frontend/
 │   ├── public/                         # Escudos de clubes (teams/) y fotos de jugadores (players/)
 │   └── src/
@@ -65,13 +64,10 @@ l1scan/
 │       │   └── clubReport/             # Generador modular de reportes Markdown por secciones
 │       ├── i18n/                       # Diccionario tipado ES/EN (scoutingReport.ts)
 │       └── utils/                      # Formateo de nombres Opta, geometría de radares y exportación PNG
-├── migrations/                         # Migraciones SQL secuenciales (001 .. 024)
-├── docs/                               # Documentación técnica (ARCHITECTURE.md, DATA.md, XG_MODEL.md, SCRAPER.md, assets/)
+├── migrations/                         # Migraciones SQL secuenciales (001 .. 032)
 ├── scraper/                            # Clientes HTTP, parsers y orquestador de ingesta
 │   └── sources/                        # Módulos de extracción por entidad y cálculo de xG
-├── scripts/                            # Inicialización de BD (init_db.py), sincronización y backfill
-├── shared/                             # Modelos compartidos entre ingesta y API
-├── specs/                              # Especificaciones de diseño de pipeline, backend y frontend
+├── scripts/                            # Inicialización de BD (init_db.py), entrenamiento xG, sincronización y backfill
 ├── tests/                              # Suite pytest y fixtures JSON offline (tests/fixtures/)
 ├── .env.example                        # Plantilla de variables de entorno
 ├── LICENSE                             # Licencia MIT

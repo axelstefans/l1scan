@@ -724,7 +724,7 @@ def test_stadium_campeones_del_36_altitude_unified():
 def test_real_db_cross_sheet_parity_and_edge_matches():
     """
     Read-only verification on real Liga 1 2026 matches in liga1.db:
-    - 16280844: Sheet 01 and Sheet 02 box_entries match (19 vs 13); GoalIncident.score serialized.
+    - 16280844: Sheet 01 and Sheet 02 box_entries match (20 vs 12); GoalIncident.score serialized.
     - 15445910: Missing Flashscore ALL -> no "/0", no fake 0.0 xGOT, Option B Sofascore saves.
     - 16281112: Zero passes/carries -> Sheet 02 KPIs are None, Module 05 preserves unclamped box shots.
     - 15929228: GK sub at 8' -> starter (1 save, 0 conceded), sub (4 saves, 2 conceded), Option B saves=5 vs 2.
@@ -739,8 +739,8 @@ def test_real_db_cross_sheet_parity_and_edge_matches():
     # 1. Cross-sheet box_entries parity on 16280844
     s1 = _build_sheet_01_chances(conn, 16280844)
     s2 = _build_sheet_02_buildup(conn, 16280844)
-    assert s1["module_02_chance_balance"]["home"]["box_entries"] == s2["kpis"]["box_entries"]["home"] == 19
-    assert s1["module_02_chance_balance"]["away"]["box_entries"] == s2["kpis"]["box_entries"]["away"] == 13
+    assert s1["module_02_chance_balance"]["home"]["box_entries"] == s2["kpis"]["box_entries"]["home"] == 20
+    assert s1["module_02_chance_balance"]["away"]["box_entries"] == s2["kpis"]["box_entries"]["away"] == 12
 
     # 2. Missing Flashscore ALL (15445910)
     s3_no_fs = build_match_sheet_03_datahub(conn, 15445910)

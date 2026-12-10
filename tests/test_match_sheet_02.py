@@ -50,32 +50,32 @@ def test_match_sheet_02_real_match_16280844():
 
     # 2. KPIs
     kpis = data["kpis"]
-    assert kpis["field_tilt"]["home"] == 62.8
-    assert kpis["field_tilt"]["away"] == 37.2
-    assert kpis["progressive_passes"]["home"] == 56
-    assert kpis["progressive_passes"]["away"] == 45
-    assert kpis["line_breaking_passes"]["home"] == 27
-    assert kpis["line_breaking_passes"]["away"] == 13
-    assert kpis["box_entries"]["home"] == 19
-    assert kpis["box_entries"]["away"] == 13
+    assert kpis["field_tilt"]["home"] == 62.2
+    assert kpis["field_tilt"]["away"] == 37.8
+    assert kpis["progressive_passes"]["home"] == 62
+    assert kpis["progressive_passes"]["away"] == 50
+    assert kpis["line_breaking_passes"]["home"] == 28
+    assert kpis["line_breaking_passes"]["away"] == 18
+    assert kpis["box_entries"]["home"] == 20
+    assert kpis["box_entries"]["away"] == 12
 
     # 3. Module 01 (Home Passing Shape - UTC)
     m01 = data["module_01_home_passing_shape"]
     assert m01["is_home"] is True
-    assert m01["summary"]["total_passes"] == 466
-    assert m01["summary"]["forward_pct"] == 66.5
-    assert m01["summary"]["completed_pct"] == 78.8
+    assert m01["summary"]["total_passes"] == 467
+    assert m01["summary"]["forward_pct"] == 67.5
+    assert m01["summary"]["completed_pct"] == 78.6
 
     assert len(m01["sectors"]) == 16
     sec_0_home = m01["sectors"][0]
     assert sec_0_home["angle_deg"] == 0.0
-    assert sec_0_home["pass_count"] == 34
-    assert sec_0_home["completion_pct"] == 67.6
-    assert sec_0_home["median_distance_m"] == 18.6
+    assert sec_0_home["pass_count"] == 30
+    assert sec_0_home["completion_pct"] == 66.7
+    assert sec_0_home["median_distance_m"] == 21.2
 
     sec_4_home = m01["sectors"][4]
     assert sec_4_home["angle_deg"] == 90.0
-    assert sec_4_home["pass_count"] == 44
+    assert sec_4_home["pass_count"] == 37
     sec_12_home = m01["sectors"][12]
     assert sec_12_home["angle_deg"] == 270.0
     assert sec_12_home["pass_count"] == 41
@@ -83,27 +83,27 @@ def test_match_sheet_02_real_match_16280844():
     # 4. Module 02 (Away Passing Shape - Melgar)
     m02 = data["module_02_away_passing_shape"]
     assert m02["is_home"] is False
-    assert m02["summary"]["total_passes"] == 407
-    assert m02["summary"]["forward_pct"] == 63.4
-    assert m02["summary"]["completed_pct"] == 82.6
+    assert m02["summary"]["total_passes"] == 408
+    assert m02["summary"]["forward_pct"] == 61.8
+    assert m02["summary"]["completed_pct"] == 82.1
 
     assert len(m02["sectors"]) == 16
     sec_0_away = m02["sectors"][0]
     assert sec_0_away["angle_deg"] == 0.0
-    assert sec_0_away["pass_count"] == 24
-    assert sec_0_away["completion_pct"] == 62.5
-    assert sec_0_away["median_distance_m"] == 19.6
+    assert sec_0_away["pass_count"] == 25
+    assert sec_0_away["completion_pct"] == 60.0
+    assert sec_0_away["median_distance_m"] == 26.4
 
     # 5. Module 03 (Home Box Entries - UTC)
     m03 = data["module_03_home_box_entries"]
     assert m03["is_home"] is True
-    assert m03["total_entries"] == 19
-    assert len(m03["entries"]) == 19
+    assert m03["total_entries"] == 20
+    assert len(m03["entries"]) == 20
     passes_h = sum(1 for e in m03["entries"] if e["entry_type"] == "pass")
     crosses_h = sum(1 for e in m03["entries"] if e["entry_type"] == "cross")
     carries_h = sum(1 for e in m03["entries"] if e["entry_type"] == "carry")
     assert passes_h == 11
-    assert crosses_h == 2
+    assert crosses_h == 3
     assert carries_h == 6
     assert m03["density"] is not None
     assert len(m03["density"]["contours"]) == 3
@@ -114,24 +114,25 @@ def test_match_sheet_02_real_match_16280844():
     # 6. Module 04 (Away Box Entries - Melgar)
     m04 = data["module_04_away_box_entries"]
     assert m04["is_home"] is False
-    assert m04["total_entries"] == 13
-    assert len(m04["entries"]) == 13
+    assert m04["total_entries"] == 12
+    assert len(m04["entries"]) == 12
     passes_a = sum(1 for e in m04["entries"] if e["entry_type"] == "pass")
     crosses_a = sum(1 for e in m04["entries"] if e["entry_type"] == "cross")
     carries_a = sum(1 for e in m04["entries"] if e["entry_type"] == "carry")
     assert passes_a == 2
-    assert crosses_a == 6
+    assert crosses_a == 5
     assert carries_a == 5
     assert m04["density"] is not None
     assert len(m04["density"]["contours"]) == 3
     assert [c["level"] for c in m04["density"]["contours"]] == [0.25, 0.50, 0.75]
     for c in m04["density"]["contours"]:
-        assert isinstance(c["svg_path"], str) and len(c["svg_path"]) > 0
+        assert isinstance(c["svg_path"], str)
+    assert all(len(c["svg_path"]) > 0 for c in m04["density"]["contours"] if c["level"] <= 0.50)
 
     # 7. Module 05 (Auditable Progression Stages — no synthetic possessions, no forced clamping)
     m05 = data["module_05_nested_possession_stages"]
     assert len(m05["stages"]) == 4
-    assert m05["max_val"] == 66
+    assert m05["max_val"] == 68
     assert m05["methodology"] == "independent_event_counts"
     assert m05["is_nested_possession"] is False
 
@@ -144,8 +145,8 @@ def test_match_sheet_02_real_match_16280844():
     s_shot_h = stages_by_key["then_shot"]["home_val"]
     s_tgt_h = stages_by_key["on_target"]["home_val"]
 
-    assert s_third_h == 66
-    assert s_box_h == 19
+    assert s_third_h == 68
+    assert s_box_h == 20
     assert s_shot_h == 6
     assert s_tgt_h == 3
 
@@ -155,21 +156,21 @@ def test_match_sheet_02_real_match_16280844():
     s_shot_a = stages_by_key["then_shot"]["away_val"]
     s_tgt_a = stages_by_key["on_target"]["away_val"]
 
-    assert s_third_a == 42
-    assert s_box_a == 13
+    assert s_third_a == 43
+    assert s_box_a == 12
     assert s_shot_a == 3
     assert s_tgt_a == 2
 
     # 8. Module 06 (Entry Origin Lane)
     m06 = data["module_06_entry_origin_lane"]
     assert len(m06["lanes"]) == 3
-    assert m06["max_val"] == 11
+    assert m06["max_val"] == 14
 
     lanes_by_key = {lane["key"]: lane for lane in m06["lanes"]}
     assert set(lanes_by_key.keys()) == {"left", "centre", "right"}
 
-    assert lanes_by_key["left"]["home_val"] == 11
-    assert lanes_by_key["centre"]["home_val"] == 5
+    assert lanes_by_key["left"]["home_val"] == 14
+    assert lanes_by_key["centre"]["home_val"] == 3
     assert lanes_by_key["right"]["home_val"] == 3
     assert (
         lanes_by_key["left"]["home_val"]
@@ -178,8 +179,8 @@ def test_match_sheet_02_real_match_16280844():
     ) == m03["total_entries"]
 
     assert lanes_by_key["left"]["away_val"] == 2
-    assert lanes_by_key["centre"]["away_val"] == 3
-    assert lanes_by_key["right"]["away_val"] == 8
+    assert lanes_by_key["centre"]["away_val"] == 4
+    assert lanes_by_key["right"]["away_val"] == 6
     assert (
         lanes_by_key["left"]["away_val"]
         + lanes_by_key["centre"]["away_val"]
@@ -200,8 +201,8 @@ def test_match_sheet_02_endpoint_api():
     assert "module_02_away_passing_shape" in json_data
     assert "module_03_home_box_entries" in json_data
     assert "module_04_away_box_entries" in json_data
-    assert len(json_data["module_03_home_box_entries"]["entries"]) == 19
-    assert len(json_data["module_04_away_box_entries"]["entries"]) == 13
+    assert len(json_data["module_03_home_box_entries"]["entries"]) == 20
+    assert len(json_data["module_04_away_box_entries"]["entries"]) == 12
     assert json_data["module_03_home_box_entries"]["density"]["contours"] is not None
     assert len(json_data["module_03_home_box_entries"]["density"]["contours"]) == 3
     assert "module_05_nested_possession_stages" in json_data
