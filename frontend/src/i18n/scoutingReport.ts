@@ -560,6 +560,8 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
         'Open Play': 'J. Abierto',
         Cross: 'Centro',
         'Set Play': 'B. Parado',
+        'ball-touch': 'Toque / desvío',
+        miss: 'Desvío / remate',
       },
       chanceDestinations: {
         Box: 'Al área',
@@ -1186,6 +1188,8 @@ export const TRANSLATIONS: Record<ScoutingLang, ScoutingTranslations> = {
         'Open Play': 'Open Play',
         Cross: 'Cross',
         'Set Play': 'Set Play',
+        'ball-touch': 'Touch / deflection',
+        miss: 'Shot deflection',
       },
       chanceDestinations: {
         Box: 'Into Box',

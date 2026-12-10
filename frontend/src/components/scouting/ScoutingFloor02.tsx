@@ -123,22 +123,17 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
       return [];
     }
 
-    const validPasses = passesData.filter(
-      (p) =>
-        (p.is_successful || p.is_assist === true || p.is_key_pass === true) &&
-        typeof p.x_start === 'number' &&
-        Number.isFinite(p.x_start) &&
-        typeof p.y_start === 'number' &&
-        Number.isFinite(p.y_start) &&
-        typeof p.x_end === 'number' &&
-        Number.isFinite(p.x_end) &&
-        typeof p.y_end === 'number' &&
-        Number.isFinite(p.y_end)
-    );
+    const hasFiniteStart = (p: PlayerPass): boolean =>
+      typeof p.x_start === 'number' &&
+      Number.isFinite(p.x_start) &&
+      typeof p.y_start === 'number' &&
+      Number.isFinite(p.y_start);
 
-    if (validPasses.length === 0) {
-      return [];
-    }
+    const hasFiniteEnd = (p: PlayerPass): boolean =>
+      typeof p.x_end === 'number' &&
+      Number.isFinite(p.x_end) &&
+      typeof p.y_end === 'number' &&
+      Number.isFinite(p.y_end);
 
     const buildChanceRecord = (
       p: PlayerPass,
@@ -147,6 +142,36 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
     ): { chance: PitchChanceEvent; score: number } => {
       const xs = p.x_start as number;
       const ys = p.y_start as number;
+      const isPointOnly = !hasFiniteEnd(p);
+      const rawActionType =
+        typeof p.event_action_type === 'string' && p.event_action_type.trim().length > 0
+          ? p.event_action_type.trim().toLowerCase()
+          : null;
+
+      if (isPointOnly) {
+        // Exact FIFA inverse bounds evaluated on (x_start, y_start) without fabricating end coordinates
+        const inBox = xs >= 84.286 && ys >= 20.353 && ys <= 79.647;
+        const destination: PitchChanceEvent['destination'] = inBox ? 'Box' : 'Final 3rd';
+
+        return {
+          chance: {
+            id: p.id || `chance-${idx}`,
+            x_start: xs,
+            y_start: ys,
+            x_end: null,
+            y_end: null,
+            type: 'Open Play',
+            destination,
+            isAssist: isUnbackfilledFallback ? false : p.is_assist === true,
+            isKeyPassVerified: isUnbackfilledFallback ? false : p.is_key_pass === true,
+            isLongBall: p.is_long_ball === true,
+            isPointOnly: true,
+            rawActionType,
+          },
+          score: 0,
+        };
+      }
+
       const xe = p.x_end as number;
       const ye = p.y_end as number;
 
@@ -160,17 +185,13 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
       // Preserve corner detection for Set Play (Sofascore does not separate corners from crosses in eventActionType)
       const isCorner = xs >= 94 && (ys <= 10 || ys >= 90);
       const isGeometricCross = (ys <= 25 || ys >= 75) && ye >= 25 && ye <= 75 && xe >= 75;
-      const actionType =
-        typeof p.event_action_type === 'string' && p.event_action_type.trim().length > 0
-          ? p.event_action_type.trim().toLowerCase()
-          : null;
 
       let type: PitchChanceEvent['type'] = 'Open Play';
       if (isCorner) {
         type = 'Set Play';
-      } else if (actionType === 'cross') {
+      } else if (rawActionType === 'cross') {
         type = 'Cross';
-      } else if (actionType === 'pass') {
+      } else if (rawActionType === 'pass') {
         type = 'Open Play';
       } else if (isGeometricCross) {
         type = 'Cross';
@@ -190,6 +211,8 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
           isAssist: isUnbackfilledFallback ? false : p.is_assist === true,
           isKeyPassVerified: isUnbackfilledFallback ? false : p.is_key_pass === true,
           isLongBall: p.is_long_ball === true,
+          isPointOnly: false,
+          rawActionType,
         },
         score,
       };
@@ -198,15 +221,18 @@ const ScoutingFloor02: React.FC<ScoutingFloor02Props> = ({
     const verifiedChances: PitchChanceEvent[] = [];
     const unbackfilledPasses: PlayerPass[] = [];
 
-    for (let idx = 0; idx < validPasses.length; idx++) {
-      const p = validPasses[idx];
+    for (let idx = 0; idx < passesData.length; idx++) {
+      const p = passesData[idx];
+      if (!hasFiniteStart(p)) {
+        continue;
+      }
       const isVerified = p.is_key_pass != null || p.is_assist != null;
       if (isVerified) {
         if (p.is_assist === true || p.is_key_pass === true) {
           verifiedChances.push(buildChanceRecord(p, idx, false).chance);
         }
         // Passes verified as false/false never enter the geometric fallback
-      } else if (p.is_key_pass == null && p.is_assist == null) {
+      } else if (p.is_successful === true && hasFiniteEnd(p)) {
         unbackfilledPasses.push(p);
       }
     }

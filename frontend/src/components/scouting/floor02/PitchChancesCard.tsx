@@ -5,10 +5,14 @@ import {
   AttackingHalfPitchMarkings,
 } from './scoutingFloor02Utils';
 
-export interface PitchChanceEvent extends BaseChanceEvent {
+export interface PitchChanceEvent extends Omit<BaseChanceEvent, 'x_end' | 'y_end'> {
+  x_end: number | null;
+  y_end: number | null;
   isAssist: boolean;
   isKeyPassVerified: boolean;
   isLongBall: boolean;
+  isPointOnly: boolean;
+  rawActionType?: string | null;
 }
 
 export interface PitchChancesCardProps {
@@ -31,7 +35,14 @@ export const PitchChancesCard: React.FC<PitchChancesCardProps> = ({
   const [hoveredChance, setHoveredChance] = useState<PitchChanceEvent | null>(null);
   const rawClipId = useId();
   const pitchClipId = `pitch-chances-clip-${rawClipId.replace(/:/g, '')}`;
-  const hasAssists = chancesList.some((c) => c.isAssist);
+  const hasAssists = chancesList.some(
+    (c) =>
+      c.isAssist &&
+      (c.x_start >= 49.05 || (c.x_end != null && c.x_end >= 49.05))
+  );
+  const isDenseWithAssists = hasAssists && chancesList.length >= 30;
+  const greenStrokeOpacity = isDenseWithAssists ? 0.48 : hasAssists ? 0.65 : 0.78;
+  const greenFillOpacity = isDenseWithAssists ? 0.72 : 0.92;
 
   return (
     <div className="bg-white rounded-xl border border-slate-200/80 p-2.5 flex flex-col justify-between shadow-sm h-full">
@@ -94,7 +105,7 @@ export const PitchChancesCard: React.FC<PitchChancesCardProps> = ({
 
           <AttackingHalfPitchMarkings />
 
-          {/* Chance Vectors (green key passes + amber verified assists on top, clipped naturally to SVG viewBox) */}
+          {/* Chance Vectors & Point-Only Markers (green key passes + amber verified assists on top, clipped naturally to SVG viewBox) */}
           <g clipPath={`url(#${pitchClipId})`}>
             {[...chancesList]
               .sort((a, b) => {
@@ -104,28 +115,138 @@ export const PitchChancesCard: React.FC<PitchChancesCardProps> = ({
                 if (a.destination !== b.destination) {
                   return a.destination === 'Box' ? 1 : -1;
                 }
+                if (a.isPointOnly !== b.isPointOnly) {
+                  return a.isPointOnly ? 1 : -1;
+                }
                 return 0;
               })
               .map((chance) => {
                 const xStart = (1.0 - chance.y_start / 100) * 68;
                 const yStart = (1.0 - chance.x_start / 100) * 105;
-                const xEnd = (1.0 - chance.y_end / 100) * 68;
-                const yEnd = (1.0 - chance.x_end / 100) * 105;
+                const isPointOnly =
+                  chance.isPointOnly || chance.x_end == null || chance.y_end == null;
 
                 const isHovered = hoveredChance?.id === chance.id;
+                const isDimmed = hoveredChance !== null && !isHovered;
 
                 const strokeColor = chance.isAssist ? '#F59E0B' : '#10B981';
-                const strokeWidth = 0.55;
-                let strokeDasharray: string | undefined;
 
+                if (isPointOnly) {
+                  const pointRadius = chance.isAssist
+                    ? isHovered
+                      ? 1.8
+                      : 1.45
+                    : isHovered
+                      ? 1.4
+                      : 1.05;
+                  const haloRadius = chance.isAssist
+                    ? isHovered
+                      ? 2.85
+                      : 2.35
+                    : isHovered
+                      ? 2.2
+                      : 1.75;
+                  const pointFillOpacity = isHovered
+                    ? 1
+                    : chance.isAssist
+                      ? 0.98
+                      : greenFillOpacity;
+
+                  return (
+                    <g
+                      key={chance.id}
+                      className="cursor-pointer"
+                      opacity={isDimmed ? 0.28 : 1}
+                    >
+                      <circle
+                        cx={xStart}
+                        cy={yStart}
+                        r={2.6}
+                        fill="transparent"
+                        onMouseEnter={() => setHoveredChance(chance)}
+                        onMouseLeave={() => setHoveredChance(null)}
+                      />
+                      <circle
+                        cx={xStart}
+                        cy={yStart}
+                        r={haloRadius}
+                        fill={strokeColor}
+                        fillOpacity={isHovered ? 0.24 : chance.isAssist ? 0.2 : 0.16}
+                        stroke={strokeColor}
+                        strokeWidth={0.28}
+                        strokeOpacity={isHovered ? 0.65 : chance.isAssist ? 0.48 : 0.38}
+                        pointerEvents="none"
+                      />
+                      <circle
+                        cx={xStart}
+                        cy={yStart}
+                        r={pointRadius}
+                        fill={strokeColor}
+                        fillOpacity={pointFillOpacity}
+                        stroke="#FFFFFF"
+                        strokeWidth={
+                          chance.isAssist
+                            ? isHovered
+                              ? 0.45
+                              : 0.38
+                            : isHovered
+                              ? 0.35
+                              : 0.28
+                        }
+                        pointerEvents="none"
+                      />
+                    </g>
+                  );
+                }
+
+                const xEnd = (1.0 - (chance.y_end as number) / 100) * 68;
+                const yEnd = (1.0 - (chance.x_end as number) / 100) * 105;
+
+                let strokeDasharray: string | undefined;
                 if (chance.type === 'Cross') {
                   strokeDasharray = '1.3,1.3';
                 } else if (chance.type === 'Set Play') {
                   strokeDasharray = '3.0,1.2,0.8,1.2';
                 }
 
+                const lineStrokeWidth = chance.isAssist
+                  ? isHovered
+                    ? 1.25
+                    : 0.95
+                  : isHovered
+                    ? 0.8
+                    : 0.55;
+                const lineStrokeOpacity = isHovered
+                  ? 1
+                  : chance.isAssist
+                    ? 0.98
+                    : greenStrokeOpacity;
+                const dotRadius = chance.isAssist
+                  ? isHovered
+                    ? 1.75
+                    : 1.35
+                  : isHovered
+                    ? 1.35
+                    : 0.95;
+                const dotFillOpacity = isHovered
+                  ? 1
+                  : chance.isAssist
+                    ? 0.98
+                    : greenFillOpacity;
+                const dotBorderWidth = chance.isAssist
+                  ? isHovered
+                    ? 0.45
+                    : 0.35
+                  : isHovered
+                    ? 0.35
+                    : 0.25;
+
                 return (
-                  <g key={chance.id} className="cursor-pointer">
+                  <g
+                    key={chance.id}
+                    className="cursor-pointer"
+                    opacity={isDimmed ? 0.28 : 1}
+                  >
                     <line
                       x1={xStart}
                       y1={yStart}
@@ -136,25 +257,39 @@ export const PitchChancesCard: React.FC<PitchChancesCardProps> = ({
                       onMouseEnter={() => setHoveredChance(chance)}
                       onMouseLeave={() => setHoveredChance(null)}
                     />
+                    {chance.isAssist && (
+                      <line
+                        x1={xStart}
+                        y1={yStart}
+                        x2={xEnd}
+                        y2={yEnd}
+                        stroke="#FFFFFF"
+                        strokeWidth={isHovered ? 1.95 : 1.55}
+                        strokeOpacity={0.72}
+                        strokeLinecap="round"
+                        pointerEvents="none"
+                      />
+                    )}
                     <line
                       x1={xStart}
                       y1={yStart}
                       x2={xEnd}
                       y2={yEnd}
                       stroke={strokeColor}
-                      strokeWidth={isHovered ? strokeWidth + 0.25 : strokeWidth}
+                      strokeWidth={lineStrokeWidth}
                       strokeDasharray={strokeDasharray}
-                      strokeOpacity={isHovered ? 1 : chance.isAssist ? 0.92 : 0.78}
+                      strokeOpacity={lineStrokeOpacity}
+                      strokeLinecap={chance.isAssist ? 'round' : undefined}
                       pointerEvents="none"
                     />
                     <circle
                       cx={xEnd}
                       cy={yEnd}
-                      r={isHovered ? 1.35 : 0.95}
+                      r={dotRadius}
                       fill={strokeColor}
-                      fillOpacity={isHovered ? 1 : chance.isAssist ? 0.96 : 0.92}
+                      fillOpacity={dotFillOpacity}
                       stroke="#FFFFFF"
-                      strokeWidth={isHovered ? 0.35 : 0.25}
+                      strokeWidth={dotBorderWidth}
                       pointerEvents="none"
                     />
                   </g>
@@ -165,13 +300,30 @@ export const PitchChancesCard: React.FC<PitchChancesCardProps> = ({
 
         {/* Hover Tooltip */}
         {hoveredChance && (() => {
-          const rawXEnd = (1.0 - hoveredChance.y_end / 100) * 68;
-          const rawYEnd = (1.0 - hoveredChance.x_end / 100) * 105;
-          const xEnd = Math.max(2.0, Math.min(66.0, rawXEnd));
-          const yEnd = Math.max(2.0, Math.min(51.0, rawYEnd));
+          const isPointOnly =
+            hoveredChance.isPointOnly ||
+            hoveredChance.x_end == null ||
+            hoveredChance.y_end == null;
+          const anchorOptaX = isPointOnly ? hoveredChance.x_start : (hoveredChance.x_end as number);
+          const anchorOptaY = isPointOnly ? hoveredChance.y_start : (hoveredChance.y_end as number);
+          const rawAnchorX = (1.0 - anchorOptaY / 100) * 68;
+          const rawAnchorY = (1.0 - anchorOptaX / 100) * 105;
+          const xAnchor = Math.max(2.0, Math.min(66.0, rawAnchorX));
+          const yAnchor = Math.max(2.0, Math.min(51.0, rawAnchorY));
 
-          const leftPct = Math.max(12, Math.min(88, (xEnd / 68) * 100));
-          const topPct = Math.max(6, Math.min(92, (yEnd / 52.5) * 100));
+          const leftPct = Math.max(12, Math.min(88, (xAnchor / 68) * 100));
+          const topPct = Math.max(6, Math.min(92, (yAnchor / 52.5) * 100));
+
+          const rawActionKey = hoveredChance.rawActionType ?? null;
+          const typeLabel = isPointOnly
+            ? rawActionKey === 'ball-touch'
+              ? t.floor2.chanceTypes['ball-touch']
+              : rawActionKey === 'miss'
+                ? t.floor2.chanceTypes['miss']
+                : rawActionKey && t.floor2.chanceTypes[rawActionKey]
+                  ? t.floor2.chanceTypes[rawActionKey]
+                  : null
+            : t.floor2.chanceTypes[hoveredChance.type] || hoveredChance.type;
 
           return (
             <div
@@ -181,23 +333,25 @@ export const PitchChancesCard: React.FC<PitchChancesCardProps> = ({
               {hoveredChance.isAssist ? (
                 <>
                   <span className="text-amber-400 font-semibold">{t.floor2.assist}</span>
-                  <span className="text-slate-500">·</span>
-                  <span className="text-amber-200 font-medium">
-                    {t.floor2.chanceTypes[hoveredChance.type] || hoveredChance.type}
-                  </span>
+                  {typeLabel && (
+                    <>
+                      <span className="text-slate-500">·</span>
+                      <span className="text-amber-200 font-medium">{typeLabel}</span>
+                    </>
+                  )}
                 </>
               ) : hoveredChance.isKeyPassVerified ? (
                 <>
                   <span className="text-emerald-400 font-semibold">{t.floor2.keyPass}</span>
-                  <span className="text-slate-500">·</span>
-                  <span className="text-emerald-300 font-medium">
-                    {t.floor2.chanceTypes[hoveredChance.type] || hoveredChance.type}
-                  </span>
+                  {typeLabel && (
+                    <>
+                      <span className="text-slate-500">·</span>
+                      <span className="text-emerald-300 font-medium">{typeLabel}</span>
+                    </>
+                  )}
                 </>
               ) : (
-                <span className="text-emerald-400 font-medium">
-                  {t.floor2.chanceTypes[hoveredChance.type] || hoveredChance.type}
-                </span>
+                typeLabel && <span className="text-emerald-400 font-medium">{typeLabel}</span>
               )}
               <span className="text-slate-500">·</span>
               <span className="text-slate-200">
